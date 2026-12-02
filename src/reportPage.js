@@ -31,6 +31,7 @@ let sort = { key: null, dir: 'asc' }; // column header clicks: A to Z, Z to A, t
 let session = null;
 let access = null; // "Only what … users can see": Map code → loadLanguageAccess entry, read when first turned on
 let scoped = null; // scopeItems(report.items, access)
+let runId = 0; // a new run drops what an older run's access read returns
 
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
@@ -52,6 +53,7 @@ async function run() {
   $('filters').hidden = true;
   $('table-wrap').hidden = true;
   report = null;
+  runId++;
   access = null;
   scoped = null;
   $('scope-info').hidden = true;
@@ -118,21 +120,32 @@ async function loadScope() {
   if (!report?.items.length || access) return;
   const box = $('f-scope');
   box.disabled = true;
+  $('run').disabled = true;
   const before = $('status').textContent;
+  const mine = ++runId;
+  const forReport = report;
   try {
-    access = await loadReportScope(session, report, { onProgress: (t) => ($('status').textContent = t) });
-    scoped = scopeItems(report.items, access);
+    const read = await loadReportScope(session, forReport, { onProgress: (t) => ($('status').textContent = t) });
+    if (mine !== runId) return;
+    access = read;
+    scoped = scopeItems(forReport.items, access);
     $('status').textContent = before;
     log('info', `Report scope: ${[...access].map(([c, a]) => `${c} ${a.users} users, ${scoped.hidden.get(c) || 0} hidden${a.unchecked.length ? ', not checked' : ''}`).join('; ')}`, {
       unchecked: Object.fromEntries([...access].filter(([, a]) => a.unchecked.length).map(([c, a]) => [c, a.unchecked])),
     });
   } catch (e) {
+    if (mine !== runId) return;
     $('status').textContent = before;
     box.checked = false;
     notice('error', `Only what users can see: ${e.message || e}`);
     log('error', `Report scope: ${e.message || e}`);
   } finally {
-    box.disabled = masterChosen();
+    if (mine === runId) {
+      box.disabled = masterChosen();
+      $('run').disabled = false;
+      shownCount = PAGE_SIZE;
+      renderRows();
+    }
   }
 }
 
@@ -159,12 +172,14 @@ function showScope() {
       const a = access.get(l.code);
       const hidden = scoped.hidden.get(l.code) || 0;
       if (!a) return `${l.name}: not checked. Nothing hidden.`;
-      if (a.unchecked.length) return `${l.name}: nothing hidden. Could not check: ${a.unchecked.join('; ')}.`;
       if (!a.users) return `${l.name}: no active users have ${l.name} as their language. Nothing hidden.`;
-      const rows = `${hidden} ${hidden === 1 ? 'row' : 'rows'} hidden`;
+      if (!a.access) return `${l.name}: nothing hidden. Could not check: ${a.unchecked.join('; ')}.`;
+      const partly = a.unchecked.length ? ` Could not check: ${a.unchecked.join('; ')}. The rows that depend on it stay.` : '';
+      const total = report.items.filter((i) => i.language === l.code).length;
+      const rows = `${hidden} of its ${total} rows hidden`;
       const them = hidden === 1 ? 'it' : 'them';
-      if (!hidden) return `${l.name}: nothing hidden: the ${a.users === 1 ? 'one active user' : `${a.users} active users`} with this language can see every row.`;
-      return a.users === 1 ? `${l.name}: ${rows}: the one active ${l.name} user cannot see ${them}.` : `${l.name}: ${rows}: none of the ${a.users} active ${l.name} users can see ${them}.`;
+      if (!hidden) return `${l.name}: nothing hidden: the ${a.users === 1 ? 'one active user' : `${a.users} active users`} with this language can see every row.${partly}`;
+      return (a.users === 1 ? `${l.name}: ${rows}: the one active ${l.name} user cannot see ${them}.` : `${l.name}: ${rows}: none of the ${a.users} active ${l.name} users can see ${them}.`) + partly;
     });
   info.replaceChildren(...lines.map((t) => el('div', null, t)));
   info.hidden = false;

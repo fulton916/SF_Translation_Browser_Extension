@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { combineAccess, orgScope, itemScope, scopeItems, loadLanguageAccess } from '../src/accessScope.js';
+import { combineAccess, orgScope, itemScope, scopeItems, loadLanguageAccess, userLanguages } from '../src/accessScope.js';
 import { scopeTargets } from '../src/reportApi.js';
 import { ITEM_TYPE } from '../src/report.js';
 
@@ -118,18 +118,31 @@ test('a part of the access that could not be read never hides a row', () => {
 });
 
 test('scope items: hides per language; no users or access not read keeps every row of that language', () => {
-  const items = [field('SFTL_Widget__c', 'SFTL_Color__c'), field('SFTL_Widget__c', 'SFTL_Notes__c'), { ...field('SFTL_Widget__c', 'SFTL_Notes__c'), language: 'de' }, { ...field('SFTL_Widget__c', 'SFTL_Notes__c'), language: 'it' }];
+  const notes = field('SFTL_Widget__c', 'SFTL_Notes__c');
+  const vr = row(ITEM_TYPE.VALIDATION_MESSAGE, 'SFTL_Widget__c', 'SFTL_Widget__c.R');
+  const items = [field('SFTL_Widget__c', 'SFTL_Color__c'), notes, { ...notes, language: 'de' }, { ...notes, language: 'es' }, { ...notes, language: 'it' }, { ...vr, language: 'it' }];
   const byLanguage = new Map([
     ['fr', { users: 2, access: FRENCH, scope: SCOPE, unchecked: [] }],
     ['de', { users: 0, access: null, scope: null, unchecked: [] }],
-    ['it', { users: 1, access: FRENCH, scope: SCOPE, unchecked: ['Tab visibility: no access'] }],
+    ['es', { users: 1, access: null, scope: null, unchecked: ['Permission set group G (status Outdated: Salesforce is recalculating it)'] }],
+    // Field permissions not read: field rows stay, the validation message is still decided.
+    ['it', { users: 1, access: { ...FRENCH, fields: null }, scope: SCOPE, unchecked: ['Field permissions: no access'] }],
   ]);
   const out = scopeItems(items, byLanguage);
-  assert.deepEqual(out.items.map((i) => `${i.language} ${i.name}`), ['fr SFTL_Widget__c.SFTL_Color__c', 'de SFTL_Widget__c.SFTL_Notes__c', 'it SFTL_Widget__c.SFTL_Notes__c']);
-  assert.deepEqual([...out.hidden], [['fr', 1]]);
+  assert.deepEqual(out.items.map((i) => `${i.language} ${i.name}`), ['fr SFTL_Widget__c.SFTL_Color__c', 'de SFTL_Widget__c.SFTL_Notes__c', 'es SFTL_Widget__c.SFTL_Notes__c', 'it SFTL_Widget__c.SFTL_Notes__c']);
+  assert.deepEqual([...out.hidden], [['fr', 1], ['it', 1]]);
   assert.deepEqual(out.items[0].scope, { scoped: true, why: null });
   assert.equal(out.items[1].scope, null);
-  assert.equal(scopeItems(items, new Map()).items.length, 4);
+  assert.equal(out.items[3].scope.scoped, false);
+  assert.equal(scopeItems(items, new Map()).items.length, 6);
+});
+
+test('user languages: the key itself and, for a regional variant, its base language', () => {
+  assert.deepEqual(userLanguages('es_MX', ['es', 'fr']), ['es']);
+  assert.deepEqual(userLanguages('es_MX', ['es', 'es_MX']), ['es_MX', 'es']);
+  assert.deepEqual(userLanguages('fr', ['fr']), ['fr']);
+  assert.deepEqual(userLanguages('zh_CN', ['zh_TW']), []);
+  assert.deepEqual(userLanguages(null, ['fr']), []);
 });
 
 test('scope targets: the report objects and tab names', () => {
@@ -198,8 +211,15 @@ test('load: each language gets the combined access of its own users only', async
   assert.equal(itemScope(row(ITEM_TYPE.TAB, 'SFTL_Widget__c', 'SFTL_Widget__c'), de.access, de.scope).keep, false);
   assert.equal(itemScope(row(ITEM_TYPE.VALIDATION_MESSAGE, 'SFTL_Widget__c', 'SFTL_Widget__c.R'), de.access, de.scope).keep, true);
   assert.deepEqual(out.get('it'), { users: 0, access: null, scope: null, unchecked: [] });
-  assert.ok(urls.some((u) => /FROM User WHERE IsActive = true AND LanguageLocaleKey IN \('fr','de','it'\)$/.test(u)));
+  assert.ok(urls.some((u) => u.endsWith("FROM User WHERE IsActive = true AND (LanguageLocaleKey IN ('fr','de','it') OR LanguageLocaleKey LIKE 'fr\\_%' OR LanguageLocaleKey LIKE 'de\\_%' OR LanguageLocaleKey LIKE 'it\\_%')")));
   assert.ok(urls.every((u) => !/\/tooling\//.test(u)), 'REST queries, not Tooling');
+});
+
+test('load: a regional variant user counts for the base language', async () => {
+  org({ users: [{ Id: '005000000000001AAA', LanguageLocaleKey: 'fr_CA' }] });
+  const out = await loadLanguageAccess(session, ['fr'], TARGETS);
+  assert.equal(out.get('fr').users, 1);
+  assert.equal(itemScope(field('SFTL_Widget__c', 'SFTL_Color__c'), out.get('fr').access, out.get('fr').scope).keep, true);
 });
 
 test('load: no users with the language reads nothing else', async () => {
@@ -214,6 +234,7 @@ test('load: a group being recalculated leaves that language unchecked', async ()
   const out = await loadLanguageAccess(session, ['fr', 'de'], TARGETS);
   assert.deepEqual(out.get('fr').unchecked, ['Permission set group Widget_Group (status Outdated: Salesforce is recalculating it)']);
   assert.deepEqual(out.get('de').unchecked, []);
+  assert.equal(out.get('fr').access, null);
   const { hidden } = scopeItems([field('SFTL_Widget__c', 'SFTL_Notes__c')], out);
   assert.equal(hidden.size, 0);
 });

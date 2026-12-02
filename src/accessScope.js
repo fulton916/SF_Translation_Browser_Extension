@@ -144,15 +144,15 @@ export function itemScope(item, access, scope) {
 
 /**
  * Rows of `items` the users of their language can see. `byLanguage`: Map code → loadLanguageAccess entry
- * ({ users, access, scope, unchecked }). A language with no users, or whose access could not be fully read,
- * keeps every row (their `scope` is null). Returns { items: kept rows, each with `scope` ({ scoped, why }), hidden: Map code → count }.
+ * ({ users, access, scope, unchecked }). A language with no users, or whose access could not be read, keeps every
+ * row (their `scope` is null); a part that could not be read (null in access or scope) keeps the rows it decides. Returns { items: kept rows, each with `scope` ({ scoped, why }), hidden: Map code → count }.
  */
 export function scopeItems(items, byLanguage) {
   const hidden = new Map();
   const out = [];
   for (const i of items || []) {
     const lang = byLanguage?.get(i.language);
-    if (!lang || !lang.users || !lang.access || lang.unchecked?.length) {
+    if (!lang || !lang.users || !lang.access) {
       out.push({ ...i, scope: null }); // the language is not scoped: every row stays, unmarked
       continue;
     }
@@ -163,12 +163,19 @@ export function scopeItems(items, byLanguage) {
   return { items: out, hidden };
 }
 
+/** The report languages a user with LanguageLocaleKey `key` reads: the key itself and, for a regional variant
+ * (es_MX), the base language (es), which Salesforce shows where the variant has no translation. */
+export function userLanguages(key, codes) {
+  const base = String(key || '').split('_')[0];
+  return [...new Set([key, base])].filter((c) => codes.includes(c));
+}
+
 /**
- * Combined access of the active users of each language in `codes` (their LanguageLocaleKey). `objects`: the object
+ * Combined access of the active users of each language in `codes` (their LanguageLocaleKey, or a regional variant of it). `objects`: the object
  * names whose permissions and fields matter (the report's objects); `tabs`: the tab names that matter (a custom
  * object's tab has the object's name). Nothing else is read.
  * Returns Map code → { users: count, access: combineAccess | null, scope: orgScope, unchecked: [what could not be
- * read] }. Never throws for a missing permission or an API error: what failed is in `unchecked` (a 401 is thrown).
+ * read] }; access is null when it could not be read at all. Never throws for a missing permission or an API error: what failed is in `unchecked` (a 401 is thrown).
  */
 export async function loadLanguageAccess(session, codes, { objects = [], tabs = [], onProgress } = {}) {
   const say = (t) => onProgress?.(t);
@@ -187,9 +194,11 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
   };
 
   say('Reading the users of each language…');
-  const users = await queryAll(session, `SELECT Id, LanguageLocaleKey FROM User WHERE IsActive = true AND LanguageLocaleKey IN (${quote(langs)})`).catch(failed('Users'));
+  const variants = langs.filter((c) => !c.includes('_')).map((c) => ` OR LanguageLocaleKey LIKE '${c}\\_%'`).join('');
+  const users = await queryAll(session, `SELECT Id, LanguageLocaleKey FROM User WHERE IsActive = true AND (LanguageLocaleKey IN (${quote(langs)})${variants})`).catch(failed('Users'));
   if (users.failed) return allUnchecked(users.failed);
-  for (const u of users) if (out.has(u.LanguageLocaleKey)) out.get(u.LanguageLocaleKey).users++;
+  const langOf = new Map(users.map((u) => [u.Id, userLanguages(u.LanguageLocaleKey, langs)]));
+  for (const codesOfUser of langOf.values()) for (const c of codesOfUser) out.get(c).users++;
   const userIds = users.map((u) => u.Id).filter((id) => ID.test(id));
   if (!userIds.length) return out;
 
@@ -200,17 +209,19 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
     userIds
   ).catch(failed('Permission set assignments'));
   if (assignments.failed) return allUnchecked(assignments.failed);
-  const langOf = new Map(users.map((u) => [u.Id, u.LanguageLocaleKey]));
   const setsOf = new Map(langs.map((c) => [c, new Set()]));
+  const blocked = new Set(); // languages with a group being recalculated: their access is not read
   for (const a of assignments) {
-    const c = langOf.get(a.AssigneeId);
-    if (!setsOf.has(c) || !ID.test(a.PermissionSetId || '')) continue;
-    setsOf.get(c).add(a.PermissionSetId);
-    // A group whose permissions are being recalculated (Outdated, Updating, Failed) has no reliable combined set.
-    const st = a.PermissionSetGroupId && a.PermissionSetGroup?.Status;
-    if (st && st !== 'Updated') {
-      const what = `Permission set group ${a.PermissionSetGroup.DeveloperName || a.PermissionSetGroupId} (status ${st}: Salesforce is recalculating it)`;
-      if (!out.get(c).unchecked.includes(what)) out.get(c).unchecked.push(what);
+    if (!ID.test(a.PermissionSetId || '')) continue;
+    for (const c of langOf.get(a.AssigneeId) || []) {
+      setsOf.get(c).add(a.PermissionSetId);
+      // A group whose permissions are being recalculated (Outdated, Updating, Failed) has no reliable combined set.
+      const st = a.PermissionSetGroupId && a.PermissionSetGroup?.Status;
+      if (st && st !== 'Updated') {
+        const what = `Permission set group ${a.PermissionSetGroup.DeveloperName || a.PermissionSetGroupId} (status ${st}: Salesforce is recalculating it)`;
+        if (!out.get(c).unchecked.includes(what)) out.get(c).unchecked.push(what);
+        blocked.add(c);
+      }
     }
   }
   const setIds = [...new Set([...setsOf.values()].flatMap((s) => [...s]))];
@@ -258,7 +269,7 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
   const [objBy, fieldBy, tabBy] = [byParent(objRows), byParent(fieldRows), byParent(tabRows)];
   for (const [c, sets] of setsOf) {
     const entry = out.get(c);
-    if (!entry.users) continue;
+    if (!entry.users || blocked.has(c)) continue;
     for (const p of problems) if (!entry.unchecked.includes(p)) entry.unchecked.push(p);
     const pick = (rows, by) => (ok(rows) ? [...sets].flatMap((id) => by.get(id) || []) : null);
     entry.access = combineAccess({
