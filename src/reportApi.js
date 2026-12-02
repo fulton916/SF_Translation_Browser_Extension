@@ -6,7 +6,9 @@
 
 import { queryAll, soapCall, loadOrgData, SfError } from './sfApi.js';
 import { layoutName, loadButtons } from './orgIndex.js';
+import { loadLanguageAccess } from './accessScope.js';
 import {
+  ITEM_TYPE,
   activeLanguages,
   metadataRecords,
   parseObjectTranslation,
@@ -211,4 +213,23 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
     }
   }
   return { orgDefault, ...summarize(languages, items), warnings };
+}
+
+/** The objects and tab names whose permissions decide the report's rows (a custom object's tab has its name). */
+export function scopeTargets(items) {
+  const objects = new Set();
+  const tabs = new Set();
+  for (const i of items || []) {
+    if (i.object) objects.add(i.object);
+    if (i.type === ITEM_TYPE.TAB) tabs.add(i.object || i.name);
+  }
+  return { objects: [...objects].sort(), tabs: [...tabs].sort() };
+}
+
+/**
+ * What the active users of each report language can see (accessScope.js loadLanguageAccess), for the
+ * "Only what … users can see" option. Read-only. Returns Map code → { users, access, scope, unchecked }.
+ */
+export function loadReportScope(session, report, { onProgress } = {}) {
+  return loadLanguageAccess(session, (report?.languages || []).map((l) => l.code), { ...scopeTargets(report?.items), onProgress });
 }

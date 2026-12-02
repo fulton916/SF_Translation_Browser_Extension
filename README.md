@@ -103,6 +103,13 @@ section names and action labels (Salesforce translates them), page layout sectio
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
+**Only what [language] users can see** hides rows that no active user with that language can see. It reads their profiles,
+permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
+labels, help texts, picklist values and related list labels need Read on the field, and validation messages need Create or Edit on
+the object. Custom labels, record types, layout sections, quick actions, buttons and global value set values stay, marked "not scoped".
+A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access
+cannot be read (a missing permission, an API error), nothing is hidden for that language and the line says what could not be checked.
+
 ### Edit a custom label translation in the panel
 
 1. On a custom label card, click **Edit translations**. The editor reads the label from the org and shows one

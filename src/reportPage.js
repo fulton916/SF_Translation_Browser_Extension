@@ -7,7 +7,8 @@
 
 import { getSession } from './sfApi.js';
 import { buildGotoUrl, languageName } from './locator.js';
-import { loadMissingTranslations } from './reportApi.js';
+import { loadMissingTranslations, loadReportScope } from './reportApi.js';
+import { scopeItems } from './accessScope.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +28,9 @@ let report = null;
 let masters = []; // the org default language's rows (masterItems)
 let shownCount = PAGE_SIZE;
 let sort = { key: null, dir: 'asc' }; // column header clicks: A to Z, Z to A, then the report order
+let session = null;
+let access = null; // "Only what … users can see": Map code → loadLanguageAccess entry, read when first turned on
+let scoped = null; // scopeItems(report.items, access)
 
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
@@ -48,9 +52,12 @@ async function run() {
   $('filters').hidden = true;
   $('table-wrap').hidden = true;
   report = null;
+  access = null;
+  scoped = null;
+  $('scope-info').hidden = true;
   const started = Date.now();
   try {
-    const session = await getSession(origin + '/');
+    session = await getSession(origin + '/');
     $('org').textContent = `${session.host} · Reads only: nothing in the org changes.`;
     report = await loadMissingTranslations(session, { onProgress: (t) => ($('status').textContent = t) });
     const secs = Math.round((Date.now() - started) / 1000);
@@ -60,6 +67,7 @@ async function run() {
       warnings: report.warnings,
     });
     render();
+    if ($('f-scope').checked) await loadScope();
   } catch (e) {
     $('status').textContent = '';
     notice('error', e.message || String(e));
@@ -105,6 +113,63 @@ function render() {
   renderRows();
 }
 
+/** Reads what the users of each language can see (once per report), then shows the rows again. */
+async function loadScope() {
+  if (!report?.items.length || access) return;
+  const box = $('f-scope');
+  box.disabled = true;
+  const before = $('status').textContent;
+  try {
+    access = await loadReportScope(session, report, { onProgress: (t) => ($('status').textContent = t) });
+    scoped = scopeItems(report.items, access);
+    $('status').textContent = before;
+    log('info', `Report scope: ${[...access].map(([c, a]) => `${c} ${a.users} users, ${scoped.hidden.get(c) || 0} hidden${a.unchecked.length ? ', not checked' : ''}`).join('; ')}`, {
+      unchecked: Object.fromEntries([...access].filter(([, a]) => a.unchecked.length).map(([c, a]) => [c, a.unchecked])),
+    });
+  } catch (e) {
+    $('status').textContent = before;
+    box.checked = false;
+    notice('error', `Only what users can see: ${e.message || e}`);
+    log('error', `Report scope: ${e.message || e}`);
+  } finally {
+    box.disabled = masterChosen();
+  }
+}
+
+const scopeOn = () => !!report && !masterChosen() && $('f-scope').checked && !!scoped;
+
+/** The option's text and, while it is on, what it hid per language. */
+function showScope() {
+  const lang = $('f-lang').value;
+  const box = $('f-scope');
+  const chosen = report?.languages.find((l) => l.code === lang);
+  $('f-scope-text').textContent = chosen ? `Only what ${chosen.name} users can see` : "Only what each language's users can see";
+  box.disabled = masterChosen() || (box.checked && !access);
+  box.parentElement.title = masterChosen()
+    ? 'The org default language holds the master texts: choose another language.'
+    : 'Hides rows that no active user with this language can see, from their profiles, permission sets and permission set groups';
+  const info = $('scope-info');
+  if (!scopeOn()) {
+    info.hidden = true;
+    return;
+  }
+  const lines = report.languages
+    .filter((l) => !lang || l.code === lang)
+    .map((l) => {
+      const a = access.get(l.code);
+      const hidden = scoped.hidden.get(l.code) || 0;
+      if (!a) return `${l.name}: not checked. Nothing hidden.`;
+      if (a.unchecked.length) return `${l.name}: nothing hidden. Could not check: ${a.unchecked.join('; ')}.`;
+      if (!a.users) return `${l.name}: no active users have ${l.name} as their language. Nothing hidden.`;
+      const rows = `${hidden} ${hidden === 1 ? 'row' : 'rows'} hidden`;
+      const them = hidden === 1 ? 'it' : 'them';
+      if (!hidden) return `${l.name}: nothing hidden: the ${a.users === 1 ? 'one active user' : `${a.users} active users`} with this language can see every row.`;
+      return a.users === 1 ? `${l.name}: ${rows}: the one active ${l.name} user cannot see ${them}.` : `${l.name}: ${rows}: none of the ${a.users} active ${l.name} users can see ${them}.`;
+    });
+  info.replaceChildren(...lines.map((t) => el('div', null, t)));
+  info.hidden = false;
+}
+
 /** The org default language is chosen: its rows are the master texts, so the Show filter does not apply. */
 const masterChosen = () => !!report && $('f-lang').value === report.orgDefault;
 
@@ -113,7 +178,7 @@ function filtered() {
   const type = $('f-type').value;
   const show = masterChosen() ? 'all' : $('f-show').value;
   const q = $('f-text').value.trim().toLowerCase();
-  const rows = (masterChosen() ? masters : report.items).filter(
+  const rows = (masterChosen() ? masters : scopeOn() ? scoped.items : report.items).filter(
     (i) =>
       (!lang || i.language === lang) &&
       (show === 'all' || (show === 'missing') === !i.translated) &&
@@ -137,6 +202,7 @@ function showSort() {
 }
 
 function renderRows() {
+  showScope();
   const items = filtered();
   const names = new Map(report.languages.map((l) => [l.code, l.name]));
   names.set(report.orgDefault, languageName(report.orgDefault) || report.orgDefault);
@@ -151,7 +217,7 @@ function renderRows() {
       const tr = el('tr');
       tr.append(
         el('td', null, names.get(i.language) || i.language),
-        el('td', null, i.type),
+        typeCell(i),
         el('td', null, i.objectLabel || ''),
         el('td', 'api', i.name),
         el('td', 'master', i.master),
@@ -178,6 +244,17 @@ function renderRows() {
     });
     more.append(b);
   }
+}
+
+/** The Type cell; with the option on, a row the access rules do not decide says "not scoped" and why. */
+function typeCell(i) {
+  const td = el('td', null, i.type);
+  if (scopeOn() && i.scope && !i.scope.scoped) {
+    const b = el('span', 'badge', 'not scoped');
+    b.title = `${i.scope.why}: shown whatever the users can see.`;
+    td.append(b);
+  }
+  return td;
 }
 
 /** Same as background.js openTranslation, from this page: open the screen next to this tab and leave the auto-fill entry. */
@@ -220,6 +297,14 @@ function exportCsv() {
 
 $('run').addEventListener('click', run);
 $('csv').addEventListener('click', exportCsv);
+$('f-scope').addEventListener('change', async () => {
+  if ($('f-scope').checked && !access) {
+    showScope();
+    await loadScope();
+  }
+  shownCount = PAGE_SIZE;
+  if (report?.items.length) renderRows();
+});
 for (const id of ['f-lang', 'f-show', 'f-type']) $(id).addEventListener('change', () => ((shownCount = PAGE_SIZE), renderRows()));
 for (const b of document.querySelectorAll('th button.sort')) {
   b.addEventListener('click', () => {
