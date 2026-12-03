@@ -483,3 +483,37 @@ test('load: a record page that comes back empty leaves only its object unscoped'
   assert.equal(out.get('fr').scope.recordPageActions.has('SFTL_Widget__c'), false);
   assert.equal(scopeItems([{ ...ROWS[5], language: 'fr' }], out).items[0].scope.why, 'Lightning record pages could not be read');
 });
+
+test('layout contents: a related list\'s list buttons are not the object\'s buttons', () => {
+  const c = layoutContents('<customButtons>Own_Button</customButtons><relatedLists><customButtons>Send_Mail</customButtons><relatedList>Contacts</relatedList></relatedLists>');
+  assert.deepEqual([...c.buttons], ['Own_Button']);
+});
+
+test('load: person account layouts give Account buttons; a managed layout is never read as the org\'s same-named one', async () => {
+  const { calls } = layoutOrg({
+    replies: [
+      [/FROM EntityDefinition/, [{ DurableId: 'Account', QualifiedApiName: 'Account' }]],
+      [/FROM ProfileLayout/, [
+        { ProfileId: IDS.profile, Layout: { Name: 'Person Account Layout', NamespacePrefix: null }, TableEnumOrId: 'PersonAccount' },
+        { ProfileId: IDS.profile, Layout: { Name: 'Account Layout', NamespacePrefix: 'pkg' }, TableEnumOrId: 'Account' },
+      ]],
+      [/FROM FlexiPage/, []],
+      [/FROM WebLink/, []],
+    ],
+  });
+  METADATA.Layout['PersonAccount-Person Account Layout'] = '<records><fullName>PersonAccount-Person Account Layout</fullName><customButtons>Call_Home</customButtons></records>';
+  METADATA.Layout['Account-Account Layout'] = '<records><fullName>Account-Account Layout</fullName></records>'; // the org's own, not assigned
+  METADATA.Layout['Account-pkg__Account Layout'] = '<records><fullName>Account-pkg__Account Layout</fullName><customButtons>Pkg_Button</customButtons></records>';
+  try {
+    const out = await loadLanguageAccess(session, ['fr'], { objects: ['Account'], tabs: [], layoutContents: ['Account'] });
+    const fr = out.get('fr');
+    assert.deepEqual([...fr.access.layouts.get('Account')].sort(), ['Person Account Layout', 'pkg__Account Layout']);
+    assert.deepEqual([...fr.scope.layoutContents.keys()].sort(), ['Account.Person Account Layout', 'Account.pkg__Account Layout']);
+    const btn = (name) => itemScope(row(ITEM_TYPE.BUTTON_LINK, 'Account', `Account.${name}`), { ...fr.access, objects: new Map([['Account', { read: true }]]) }, fr.scope);
+    assert.deepEqual(btn('Call_Home'), { keep: true, scoped: true, why: null });
+    assert.deepEqual(btn('Pkg_Button'), { keep: true, scoped: true, why: null });
+    assert.ok(calls.includes('read Layout'));
+  } finally {
+    for (const k of ['PersonAccount-Person Account Layout', 'Account-Account Layout', 'Account-pkg__Account Layout']) delete METADATA.Layout[k];
+  }
+});

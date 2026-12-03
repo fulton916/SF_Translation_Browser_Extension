@@ -15,7 +15,7 @@
 // record types they cannot create with, so every layout the profile assigns for the object counts. For the same
 // reason a record type's name shows to everyone who can read the object. Permission sets assign no layouts.
 
-import { queryAll, soapCall, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
+import { queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks } from './sfApi.js';
 import { ITEM_TYPE, metadataRecords } from './report.js';
 import { layoutName, LAYOUT_OBJECTS } from './orgIndex.js';
 
@@ -36,6 +36,13 @@ const chunks = (list, size = IN_CHUNK) => {
   return out;
 };
 const id15 = (id) => String(id || '').slice(0, 15);
+// Layout tables listed under another object: orgIndex.js LAYOUT_OBJECTS, and person account layouts under Account.
+const TABLE_OBJECTS = { ...LAYOUT_OBJECTS, PersonAccount: 'Account' };
+/** A Layout fullName → { object, layout }, with the tables above under their object. */
+const layoutKey = (fullName) => {
+  const n = layoutName(fullName);
+  return n && { object: TABLE_OBJECTS[n.object] || n.object, layout: n.layout };
+};
 /** `soql(a, b)` for every chunk of `list` (and of `list2`, when given): the rows of all of them. */
 async function queryIn(session, soql, list, list2 = null, size = IN_CHUNK, options = {}) {
   const out = [];
@@ -92,7 +99,8 @@ export function orgScope({ objects = [], fields = [], tabs = [] } = {}) {
  */
 export function layoutContents(xml) {
   const s = String(xml || '');
-  const buttons = new Set(xmlBlocks(s, 'customButtons').map((b) => b.trim()).filter(Boolean));
+  // A related list's customButtons are the child object's list buttons, not this object's.
+  const buttons = new Set(xmlBlocks(dropBlocks(s, ['relatedLists']), 'customButtons').map((b) => b.trim()).filter(Boolean));
   for (const l of xmlBlocks(s, 'customLink')) if (l.trim()) buttons.add(l.trim());
   const actions = new Set(xmlBlocks(s, 'quickActionName').map((a) => a.trim()).filter(Boolean));
   for (const b of xmlBlocks(s, 'platformActionListItems')) {
@@ -273,7 +281,12 @@ async function readMetadata(session, type, names, batch) {
     while (next < list.length) {
       const part = list[next++];
       const body = `<s:readMetadata><s:type>${type}</s:type>${part.map((n) => `<s:fullNames>${escapeXml(n)}</s:fullNames>`).join('')}</s:readMetadata>`;
-      Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
+      try {
+        Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
+      } catch (e) {
+        next = list.length; // the read failed: the other workers send no more calls
+        throw e;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, list.length) }, worker));
@@ -305,7 +318,7 @@ async function loadLayoutAccess(session, users, { layoutObjects, contentObjects,
     : [];
   // Some layouts belong to a table of their own that Translation Workbench lists under the object (CaseClose under
   // Case, see orgIndex.js LAYOUT_OBJECTS); person account layouts are assigned under PersonAccount.
-  const aliases = Object.entries({ ...LAYOUT_OBJECTS, PersonAccount: 'Account' }).map(([table, object]) => ({ DurableId: table, QualifiedApiName: object }));
+  const aliases = Object.entries(TABLE_OBJECTS).map(([table, object]) => ({ DurableId: table, QualifiedApiName: object }));
   const known = entities.failed ? [] : [...entities, ...aliases.filter((a) => entities.some((e) => e.QualifiedApiName === a.QualifiedApiName))];
   const objectOf = new Map(known.flatMap((e) => [[e.DurableId, e.QualifiedApiName], [id15(e.DurableId), e.QualifiedApiName]]));
   const tablesOf = (list) => [...new Set(known.filter((e) => list.includes(e.QualifiedApiName)).map((e) => e.DurableId).filter((d) => API_NAME.test(d || '')))];
@@ -315,13 +328,14 @@ async function loadLayoutAccess(session, users, { layoutObjects, contentObjects,
     const read = entities.failed ? entities : await (async () => {
       const tables = tablesOf(layoutObjects);
       if (!tables.length || !profileIds.length) return new Map();
-      const rows = await queryIn(session, (ids, names) => `SELECT ProfileId, Layout.Name, TableEnumOrId FROM ProfileLayout WHERE ProfileId IN (${ids}) AND TableEnumOrId IN (${names})`, profileIds, tables, IN_CHUNK, { tooling: true });
+      const rows = await queryIn(session, (ids, names) => `SELECT ProfileId, Layout.Name, Layout.NamespacePrefix, TableEnumOrId FROM ProfileLayout WHERE ProfileId IN (${ids}) AND TableEnumOrId IN (${names})`, profileIds, tables, IN_CHUNK, { tooling: true });
       const m = new Map();
       for (const r of rows) {
         const object = objectOf.get(r.TableEnumOrId) || objectOf.get(id15(r.TableEnumOrId));
         if (!object || !r.Layout?.Name) continue;
         if (!m.has(r.ProfileId)) m.set(r.ProfileId, []);
-        m.get(r.ProfileId).push({ object, layout: r.Layout.Name });
+        // A managed package's layout is named with its namespace, as listMetadata names it: never the org's own same-named layout.
+        m.get(r.ProfileId).push({ object, layout: r.Layout.NamespacePrefix ? `${r.Layout.NamespacePrefix}__${r.Layout.Name}` : r.Layout.Name });
       }
       return m;
     })().catch(failed('Page layout assignments'));
@@ -355,12 +369,12 @@ async function loadLayoutAccess(session, users, { layoutObjects, contentObjects,
         const out = new Map();
         if (!wanted.size) return out;
         const full = (await listMetadata(session, 'Layout')).filter((l) => {
-          const n = layoutName(l.fullName);
+          const n = layoutKey(l.fullName);
           return n && wanted.has(`${n.object}.${n.layout}`);
         });
         const xml = await readMetadata(session, 'Layout', full.map((l) => l.fullName), LAYOUT_BATCH);
         for (const l of full) {
-          const n = layoutName(l.fullName);
+          const n = layoutKey(l.fullName);
           // A managed package's layout comes back empty: its contents stay unknown.
           if (xml[l.fullName]) out.set(`${n.object}.${n.layout}`, layoutContents(xml[l.fullName]));
         }
