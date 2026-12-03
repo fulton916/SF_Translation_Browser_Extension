@@ -217,24 +217,22 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
 
 /**
  * What decides the report's rows: the objects and tab names whose permissions matter (a custom object's tab has its
- * name), the objects of record type rows, of layout section rows, and of button and quick action rows (their layouts' contents).
+ * name), the objects of layout section rows, and of button and quick action rows (their layouts' contents).
  */
 export function scopeTargets(items) {
   const objects = new Set();
   const tabs = new Set();
-  const recordTypes = new Set();
   const layouts = new Set();
   const layoutContents = new Set();
   for (const i of items || []) {
     if (i.object) objects.add(i.object);
     if (i.type === ITEM_TYPE.TAB) tabs.add(i.object || i.name);
     if (!i.object) continue;
-    if (i.type === ITEM_TYPE.RECORD_TYPE) recordTypes.add(i.object);
     if (i.type === ITEM_TYPE.LAYOUT_SECTION) layouts.add(i.object);
     if (i.type === ITEM_TYPE.BUTTON_LINK || i.type === ITEM_TYPE.QUICK_ACTION) layoutContents.add(i.object);
   }
   const sorted = (s) => [...s].sort();
-  return { objects: sorted(objects), tabs: sorted(tabs), recordTypes: sorted(recordTypes), layouts: sorted(layouts), layoutContents: sorted(layoutContents) };
+  return { objects: sorted(objects), tabs: sorted(tabs), layouts: sorted(layouts), layoutContents: sorted(layoutContents) };
 }
 
 /**

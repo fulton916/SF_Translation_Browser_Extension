@@ -76,7 +76,7 @@
       </select>
       <select id="f-type" aria-label="Type"></select>
       <input type="search" id="f-text" placeholder="Filter by object, API name, master text or translation" aria-label="Filter">
-      <label class="scope-opt" title="Hides rows that no active user with this language can see, from their profiles, permission sets, permission set groups, record types and page layouts"><input type="checkbox" id="f-scope"> <span id="f-scope-text">Only what each language's users can see</span></label>
+      <label class="scope-opt" title="Hides rows that no active user with this language can see, from their profiles, permission sets, permission set groups and page layouts"><input type="checkbox" id="f-scope"> <span id="f-scope-text">Only what each language's users can see</span></label>
       <button id="csv" title="Saves the rows that match the filter as a CSV file">Export CSV</button>
       <span class="status" id="shown"></span>
     </div>
@@ -98,7 +98,7 @@
     </div>
     <p class="foot">Checked: custom labels, custom field labels and help texts, picklist values (custom fields and global value sets), related list labels, record types, messages of active validation rules, page layout sections, object quick actions, buttons and links, custom object tabs and web tabs.
       Not checked: global quick actions, help texts of standard fields, and page layout sections named "Custom Links". Salesforce's own section names and action labels are not listed: Salesforce translates them.
-      "Only what … users can see" reads the profiles, permission sets and permission set groups (muting applied) of the active users with that language. It hides object tabs, field labels, help texts, picklist values and related list labels nobody of them can read, validation messages of objects nobody of them can create or edit, record types nobody of them has, and layout sections, buttons, links and quick actions that are on no page layout they get (the layout their profile assigns to a record type they have). Custom labels, global value set values, list buttons, inactive record types, and buttons and quick actions a Lightning record page lists (Dynamic Actions) stay, marked "not scoped".
+      "Only what … users can see" reads the profiles, permission sets and permission set groups (muting applied) of the active users with that language. It hides object tabs, field labels, help texts, picklist values and related list labels nobody of them can read, validation messages of objects nobody of them can create or edit, record types of objects nobody of them can read, and layout sections, buttons, links and quick actions of such objects or on no page layout their profiles assign (for any record type). Custom labels, global value set values, list buttons, and buttons and quick actions a Lightning record page lists (Dynamic Actions) stay, marked "not scoped".
       Managed package items are not listed: their translations come with the package, and Translation Workbench → Override changes them.</p>
   </main>
   <script type="module" src="reportPage.js"></script>

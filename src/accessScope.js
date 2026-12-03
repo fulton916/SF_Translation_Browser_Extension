@@ -2,20 +2,18 @@
 // or distribute this software without written permission.
 
 // What the users of a language can see (issues #65, #66): their profiles, permission sets and permission set
-// groups, combined, and the record types and page layouts these give them. Read-only: queries, listMetadata and
-// readMetadata. The report uses it to hide rows nobody of that language sees.
+// groups, combined, and the page layouts their profiles give them. Read-only: queries, listMetadata and readMetadata.
+// The report uses it to hide rows nobody of that language sees.
 //
 // Checked live on the dev org: a permission set group has a PermissionSet of its own (Type 'Group',
 // PermissionSetGroupId set) whose ObjectPermissions, FieldPermissions and PermissionSetTabSetting rows are the
 // group's combined permissions with its muting permission set applied. A profile's permissions are in the
 // PermissionSet it owns (IsOwnedByProfile), and every one of these reaches the user as a PermissionSetAssignment.
 //
-// Record types (dev org, checked live): no query reads who has one. A profile's and a permission set's
-// recordTypeVisibilities are in their metadata (readMetadata Profile / PermissionSet). A group's own permission set
-// cannot be read that way, so a group gives the record types of the permission sets in it (PermissionSetGroupComponent;
-// a muting permission set has no record type settings). Page layouts: ProfileLayout (Tooling) assigns one layout per
-// profile, object and record type (RecordTypeId null: the master record type, the only one of an object without
-// record types). Permission sets assign no layouts.
+// Page layouts: ProfileLayout (Tooling) assigns one layout per profile, object and record type (RecordTypeId null:
+// the master record type). The record type of the record a user opens picks the layout, and a user reads records of
+// record types they cannot create with, so every layout the profile assigns for the object counts. For the same
+// reason a record type's name shows to everyone who can read the object. Permission sets assign no layouts.
 
 import { queryAll, soapCall, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
 import { ITEM_TYPE, metadataRecords } from './report.js';
@@ -28,9 +26,6 @@ const IN_CHUNK = 100; // names or ids per IN list: keeps the query URL short
 const VISIBLE_TABS = new Set(['DefaultOn', 'DefaultOff', 'Visible', 'Available']);
 // Activities have no object permissions; their fields are set on Task and on Event.
 const ACTIVITY = { Activity: ['Task', 'Event'] };
-const MASTER_RECORD_TYPE = '012000000000000'; // how some orgs name the master record type instead of null
-const PROFILE_BATCH = 2; // a profile's metadata holds every permission of the org: few per call
-const SET_BATCH = 5;
 const LAYOUT_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 3;
 
@@ -89,16 +84,6 @@ export function orgScope({ objects = [], fields = [], tabs = [] } = {}) {
 
 // ---------- record types and page layouts: metadata parsing (pure) ----------
 
-/** A Profile or PermissionSet readMetadata record → Set of the record types it makes available ('Object.DeveloperName'). */
-export function visibleRecordTypes(xml) {
-  const out = new Set();
-  for (const b of xmlBlocks(xml, 'recordTypeVisibilities')) {
-    const rt = xmlValue(b, 'recordType');
-    if (rt && xmlValue(b, 'visible') === 'true') out.add(rt);
-  }
-  return out;
-}
-
 /**
  * A Layout readMetadata record → what it shows: `buttons` (custom detail page buttons and custom links, by API name,
  * as in the Lightning action bar and in Classic) and `actions` (quick actions, 'Object.Name' for an object's own).
@@ -129,24 +114,12 @@ export function recordPageValues(xml) {
   return new Set(xmlBlocks(xml, 'valueListItems').map((b) => xmlValue(b, 'value')).filter(Boolean).map((v) => v.trim()));
 }
 
-/**
- * The layouts one user gets: Map object → Set of layout names. `rows`: the ProfileLayout rows of the user's profile
- * ({ object, layout, recordTypeId }); `available`: Set of the record type ids (15 characters) the user has, or null
- * when not known (then every layout assigned to the profile counts); `recordTypesOf`: Map object → Set of its active
- * record type ids. An object without a record type the user has gives the master record type's layout.
- */
-export function userLayouts(rows, available, recordTypesOf) {
+/** The layouts a profile assigns: Map object → Set of layout names. `rows`: its ProfileLayout rows ({ object, layout }). */
+export function profileLayoutSets(rows) {
   const out = new Map();
-  const byObject = new Map();
   for (const r of rows || []) {
-    if (!byObject.has(r.object)) byObject.set(r.object, []);
-    byObject.get(r.object).push(r);
-  }
-  for (const [object, list] of byObject) {
-    const mine = available ? [...(recordTypesOf.get(object) || [])].filter((id) => available.has(id)) : null;
-    const isMaster = (id) => !id || id15(id) === MASTER_RECORD_TYPE;
-    const pick = !mine ? list : mine.length ? list.filter((r) => !isMaster(r.recordTypeId) && mine.includes(id15(r.recordTypeId))) : list.filter((r) => isMaster(r.recordTypeId));
-    out.set(object, new Set(pick.map((r) => r.layout)));
+    if (!out.has(r.object)) out.set(r.object, new Set());
+    out.get(r.object).add(r.layout);
   }
   return out;
 }
@@ -163,8 +136,8 @@ const NOT_SCOPED = {
 };
 
 /**
- * Does someone with `access` (combineAccess, plus `recordTypes` and `layouts` from loadLanguageAccess) see `item`
- * (a report row)? `scope`: orgScope, plus `recordTypes`, `layoutContents`, `listButtons` and `recordPageActions` from loadLanguageAccess.
+ * Does someone with `access` (combineAccess, plus `layouts` from loadLanguageAccess) see `item`
+ * (a report row)? `scope`: orgScope, plus `layoutContents`, `listButtons` and `recordPageActions` from loadLanguageAccess.
  * Returns { keep, scoped, why }: scoped false means the rules do not decide this row (it is kept, with `why`);
  * keep false means none of the access shows it.
  */
@@ -197,14 +170,19 @@ export function itemScope(item, access, scope) {
     return result(o.create || o.edit);
   }
 
+  // A record type's name shows on every record of that type, to whoever can read the record.
   if (item.type === ITEM_TYPE.RECORD_TYPE) {
-    if (!scope.recordTypes || !access.recordTypes) return kept('Record type access could not be read');
-    if (!scope.recordTypes.has(item.name)) return kept('Inactive record type: records that have it still show its name');
-    return result(access.recordTypes.has(item.name));
+    const o = objectOf(item.object);
+    if (o.unknown) return kept('Object permissions could not be read');
+    if (o.free) return kept('No object permission decides this object');
+    return result(o.read);
   }
 
   if ([ITEM_TYPE.LAYOUT_SECTION, ITEM_TYPE.BUTTON_LINK, ITEM_TYPE.QUICK_ACTION].includes(item.type)) {
     if (item.type === ITEM_TYPE.QUICK_ACTION && (!item.object || item.object === 'Global')) return kept('Global quick action: the global publisher layout decides where it shows');
+    const o = objectOf(item.object);
+    if (o.unknown) return kept('Object permissions could not be read');
+    if (!o.free && !o.read) return result(false); // nobody of them opens a record of the object
     if (!access.layouts) return kept('Page layout assignments could not be read');
     if (item.type === ITEM_TYPE.BUTTON_LINK) {
       if (!scope.listButtons) return kept('Button types could not be read');
@@ -309,78 +287,17 @@ const failed = (what) => (e) => {
 };
 
 /**
- * Record types each user has: Map user id → Set of record type ids (15 characters), from their profile and their
- * own permission sets (directly or in a group). Only the org's own permission sets: Salesforce's and managed
- * packages' sets cannot give the org's own record types. `users`: [{ id, profileId, sets: [{ name, namespace, type,
- * groupId }] }]; `activeIds`: Map 'Object.DeveloperName' → id of the active record types that matter.
- * Returns the Map, or { failed } when something could not be read.
+ * Page layouts of each language's users (issue #66). `users`: [{ id, profileId, languages }]; `layoutObjects`:
+ * objects whose layouts matter; `contentObjects`: objects whose layouts' buttons and actions matter. Returns
+ * { scope: { layoutContents, listButtons, recordPageActions }, byLanguage: Map code → layouts (Map object → Set of
+ * layout names), problems: [what could not be read] }; null values: not read.
  */
-async function loadUserRecordTypes(session, users, activeIds, say) {
-  const own = (s) => !s.namespace && s.name && (s.type === 'Regular' || s.type === 'Session');
-  const groupIds = [...new Set(users.flatMap((u) => u.sets.map((s) => s.groupId)).filter((id) => ID.test(id || '')))];
-  say('Reading record types of their profiles and permission sets…');
-  const components = groupIds.length
-    ? await queryIn(session, (ids) => `SELECT PermissionSetGroupId, PermissionSet.Name, PermissionSet.NamespacePrefix, PermissionSet.Type FROM PermissionSetGroupComponent WHERE PermissionSetGroupId IN (${ids})`, groupIds).catch(failed('Record type access (permission set groups)'))
-    : [];
-  if (components.failed) return components;
-  const inGroup = new Map();
-  for (const c of components) {
-    const ps = c.PermissionSet; // null: the group's muting permission set
-    if (!ps) continue;
-    if (!inGroup.has(c.PermissionSetGroupId)) inGroup.set(c.PermissionSetGroupId, []);
-    inGroup.get(c.PermissionSetGroupId).push({ name: ps.Name, namespace: ps.NamespacePrefix, type: ps.Type });
-  }
-  const setsOf = new Map(users.map((u) => [u.id, [...new Set(u.sets.flatMap((s) => (s.groupId ? inGroup.get(s.groupId) || [] : [s])).filter(own).map((s) => s.name))]]));
-  const setNames = [...new Set([...setsOf.values()].flat())];
-  const profileIds = new Set(users.map((u) => u.profileId).filter(Boolean));
-  const profiles = await listMetadata(session, 'Profile').catch(failed('Record type access (profiles)'));
-  if (profiles.failed) return profiles;
-  const profileName = new Map(profiles.filter((p) => profileIds.has(p.id)).map((p) => [p.id, p.fullName]));
-  const missing = [...profileIds].filter((id) => !profileName.has(id));
-  if (missing.length) return { failed: `Record type access (profiles): ${missing.length} ${missing.length === 1 ? 'profile' : 'profiles'} not listed by the Metadata API` };
-  const [profileXml, setXml] = await Promise.all([
-    readMetadata(session, 'Profile', [...profileName.values()], PROFILE_BATCH).catch(failed('Record type access (profiles)')),
-    setNames.length ? readMetadata(session, 'PermissionSet', setNames, SET_BATCH).catch(failed('Record type access (permission sets)')) : {},
-  ]);
-  for (const r of [profileXml, setXml]) if (r.failed) return r;
-  const unread = [...[...profileName.values()].filter((n) => !profileXml[n]), ...setNames.filter((n) => !setXml[n])];
-  if (unread.length) return { failed: `Record type access: not read for ${unread.join(', ')}` };
-  // Metadata names a person account record type 'PersonAccount.X'; the RecordType row has SobjectType Account.
-  const idsOf = (xml) => [...visibleRecordTypes(xml)].map((n) => activeIds.get(n) || activeIds.get(n.replace(/^PersonAccount\./, 'Account.'))).filter(Boolean);
-  return new Map(users.map((u) => [u.id, new Set([...idsOf(profileXml[profileName.get(u.profileId)]), ...setsOf.get(u.id).flatMap((n) => idsOf(setXml[n]))])]));
-}
-
-/**
- * Record types and page layouts of each language's users (issue #66). `users`: [{ id, profileId, sets, languages }];
- * `rtObjects`: objects whose record types matter; `layoutObjects`: objects whose layouts matter; `contentObjects`:
- * objects whose layouts' buttons and actions matter. Returns { scope: { recordTypes, layoutContents, listButtons, recordPageActions },
- * byLanguage: Map code → { recordTypes, layouts }, problems: [what could not be read] }; null values: not read.
- */
-async function loadLayoutAccess(session, users, { rtObjects, layoutObjects, contentObjects, say }) {
+async function loadLayoutAccess(session, users, { layoutObjects, contentObjects, say }) {
   const problems = [];
-  const scope = { recordTypes: null, layoutContents: null, listButtons: null, recordPageActions: null };
-  const objects = [...new Set([...rtObjects, ...layoutObjects])];
-  const rtRows = objects.length
-    ? await queryIn(session, (names) => `SELECT Id, SobjectType, DeveloperName FROM RecordType WHERE IsActive = true AND SobjectType IN (${names})`, objects).catch(failed('Record types'))
-    : [];
-  let userRts = null; // Map user id → Set of record type ids; null: not known
-  const recordTypesOf = new Map(); // object → Set of active record type ids
-  if (rtRows.failed) problems.push(rtRows.failed);
-  else {
-    const activeIds = new Map(rtRows.map((r) => [`${r.SobjectType}.${r.DeveloperName}`, id15(r.Id)]));
-    for (const r of rtRows) {
-      if (!recordTypesOf.has(r.SobjectType)) recordTypesOf.set(r.SobjectType, new Set());
-      recordTypesOf.get(r.SobjectType).add(id15(r.Id));
-    }
-    scope.recordTypes = new Set(activeIds.keys());
-    // No active record type on these objects: nobody has one, and every layout is the master record type's.
-    const read = activeIds.size ? await loadUserRecordTypes(session, users, activeIds, say) : new Map(users.map((u) => [u.id, new Set()]));
-    if (read.failed) problems.push(read.failed);
-    else userRts = read;
-  }
+  const scope = { layoutContents: null, listButtons: null, recordPageActions: null };
 
   // Page layouts: ProfileLayout of the users' profiles, for the report's objects.
-  let profileLayouts = null; // Map profile id → [{ object, layout, recordTypeId }]
+  let profileLayouts = null; // Map profile id → [{ object, layout }]
   // A custom object's layouts and record pages name it by its id (TableEnumOrId, EntityDefinitionId), a standard
   // object's by its name.
   const entities = layoutObjects.length
@@ -398,13 +315,13 @@ async function loadLayoutAccess(session, users, { rtObjects, layoutObjects, cont
     const read = entities.failed ? entities : await (async () => {
       const tables = tablesOf(layoutObjects);
       if (!tables.length || !profileIds.length) return new Map();
-      const rows = await queryIn(session, (ids, names) => `SELECT ProfileId, Layout.Name, RecordTypeId, TableEnumOrId FROM ProfileLayout WHERE ProfileId IN (${ids}) AND TableEnumOrId IN (${names})`, profileIds, tables, IN_CHUNK, { tooling: true });
+      const rows = await queryIn(session, (ids, names) => `SELECT ProfileId, Layout.Name, TableEnumOrId FROM ProfileLayout WHERE ProfileId IN (${ids}) AND TableEnumOrId IN (${names})`, profileIds, tables, IN_CHUNK, { tooling: true });
       const m = new Map();
       for (const r of rows) {
         const object = objectOf.get(r.TableEnumOrId) || objectOf.get(id15(r.TableEnumOrId));
         if (!object || !r.Layout?.Name) continue;
         if (!m.has(r.ProfileId)) m.set(r.ProfileId, []);
-        m.get(r.ProfileId).push({ object, layout: r.Layout.Name, recordTypeId: r.RecordTypeId });
+        m.get(r.ProfileId).push({ object, layout: r.Layout.Name });
       }
       return m;
     })().catch(failed('Page layout assignments'));
@@ -415,29 +332,23 @@ async function loadLayoutAccess(session, users, { rtObjects, layoutObjects, cont
   const byLanguage = new Map();
   const langs = [...new Set(users.flatMap((u) => u.languages))];
   for (const c of langs) {
-    const mine = users.filter((u) => u.languages.includes(c));
-    const recordTypes = userRts && scope.recordTypes ? new Set() : null;
-    if (recordTypes) {
-      const nameOf = new Map(rtRows.map((r) => [id15(r.Id), `${r.SobjectType}.${r.DeveloperName}`]));
-      for (const u of mine) for (const id of userRts.get(u.id) || []) recordTypes.add(nameOf.get(id));
-    }
     let layouts = null;
     if (profileLayouts) {
       layouts = new Map();
-      for (const u of mine) {
-        for (const [object, names] of userLayouts(profileLayouts.get(u.profileId), userRts ? userRts.get(u.id) : null, recordTypesOf)) {
+      for (const u of users.filter((x) => x.languages.includes(c))) {
+        for (const [object, names] of profileLayoutSets(profileLayouts.get(u.profileId))) {
           if (!layouts.has(object)) layouts.set(object, new Set());
           for (const n of names) layouts.get(object).add(n);
         }
       }
     }
-    byLanguage.set(c, { recordTypes, layouts });
+    byLanguage.set(c, layouts);
   }
 
   // What the layouts the users get show: only the layouts of objects with buttons or actions in the report.
   if (contentObjects.length && profileLayouts) {
     const wanted = new Set();
-    for (const { layouts } of byLanguage.values()) for (const o of contentObjects) for (const n of layouts?.get(o) || []) wanted.add(`${o}.${n}`);
+    for (const layouts of byLanguage.values()) for (const o of contentObjects) for (const n of layouts?.get(o) || []) wanted.add(`${o}.${n}`);
     say('Reading the buttons and actions of their page layouts…');
     const [contents, listButtons, pageValues] = await Promise.all([
       (async () => {
@@ -489,19 +400,19 @@ async function loadLayoutAccess(session, users, { rtObjects, layoutObjects, cont
 /**
  * Combined access of the active users of each language in `codes` (their LanguageLocaleKey, or a regional variant of it). `objects`: the object
  * names whose permissions and fields matter (the report's objects); `tabs`: the tab names that matter (a custom
- * object's tab has the object's name); `recordTypes`: objects whose record types matter; `layouts`: objects whose
- * layout sections matter; `layoutContents`: objects whose buttons and quick actions matter. Nothing else is read.
- * Returns Map code → { users: count, access: combineAccess (+ recordTypes, layouts) | null, scope: orgScope (+
- * recordTypes, layoutContents, listButtons, recordPageActions), unchecked: [what could not be read] }; access is null when it could
+ * object's tab has the object's name); `layouts`: objects whose layout sections matter; `layoutContents`: objects whose
+ * buttons and quick actions matter. Nothing else is read.
+ * Returns Map code → { users: count, access: combineAccess (+ layouts) | null, scope: orgScope (+ layoutContents,
+ * listButtons, recordPageActions), unchecked: [what could not be read] }; access is null when it could
  * not be read at all. Never throws for a missing permission or an API error: what failed is in `unchecked` (a 401 is thrown).
  */
-export async function loadLanguageAccess(session, codes, { objects = [], tabs = [], recordTypes = [], layouts = [], layoutContents: contentObjects = [], onProgress } = {}) {
+export async function loadLanguageAccess(session, codes, { objects = [], tabs = [], layouts = [], layoutContents: contentObjects = [], onProgress } = {}) {
   const say = (t) => onProgress?.(t);
   const langs = [...new Set(codes || [])].filter((c) => LANGUAGE.test(c));
   const names = (list) => [...new Set(list || [])].filter((o) => API_NAME.test(o));
   const objectNames = names((objects || []).flatMap((o) => ACTIVITY[o] || [o]));
   const tabNames = names(tabs);
-  const [rtObjects, layoutObjects] = [names(recordTypes), names([...(layouts || []), ...(contentObjects || [])])];
+  const layoutObjects = names([...(layouts || []), ...(contentObjects || [])]);
   const contentNames = names(contentObjects);
   const out = new Map(langs.map((c) => [c, { users: 0, access: null, scope: null, unchecked: [] }]));
   if (!langs.length) return out;
@@ -523,7 +434,7 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
   const assignments = await queryIn(
     session,
     (ids) =>
-      `SELECT AssigneeId, PermissionSetId, PermissionSet.Name, PermissionSet.NamespacePrefix, PermissionSet.Type, PermissionSetGroupId, PermissionSetGroup.DeveloperName, PermissionSetGroup.Status FROM PermissionSetAssignment WHERE AssigneeId IN (${ids})`,
+      `SELECT AssigneeId, PermissionSetId, PermissionSetGroupId, PermissionSetGroup.DeveloperName, PermissionSetGroup.Status FROM PermissionSetAssignment WHERE AssigneeId IN (${ids})`,
     userIds
   ).catch(failed('Permission set assignments'));
   if (assignments.failed) return allUnchecked(assignments.failed);
@@ -577,9 +488,9 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
   const scope = orgScope({ objects: ok(scopedObjects), fields: ok(scopedFields), tabs: ok(scopedTabs) });
   const problems = [objRows, fieldRows, tabRows, scopedObjects, scopedFields, scopedTabs].filter((r) => r?.failed).map((r) => r.failed);
 
-  // Record types and page layouts, per user (a layout comes with the user's profile and record types together).
+  // Page layouts, from each user's profile.
   let layoutAccess = null;
-  if (rtObjects.length || layoutObjects.length) {
+  if (layoutObjects.length) {
     const scopedLangs = langs.filter((c) => out.get(c).users && !blocked.has(c));
     const layoutUsers = users
       .filter((u) => ID.test(u.Id) && (langOf.get(u.Id) || []).some((c) => scopedLangs.includes(c)))
@@ -587,12 +498,9 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
         id: u.Id,
         profileId: u.ProfileId,
         languages: (langOf.get(u.Id) || []).filter((c) => scopedLangs.includes(c)),
-        sets: assignments
-          .filter((a) => a.AssigneeId === u.Id)
-          .map((a) => ({ name: a.PermissionSet?.Name, namespace: a.PermissionSet?.NamespacePrefix || null, type: a.PermissionSet?.Type, groupId: a.PermissionSetGroupId || null })),
       }));
     if (layoutUsers.length) {
-      layoutAccess = await loadLayoutAccess(session, layoutUsers, { rtObjects, layoutObjects, contentObjects: contentNames, say });
+      layoutAccess = await loadLayoutAccess(session, layoutUsers, { layoutObjects, contentObjects: contentNames, say });
       Object.assign(scope, layoutAccess.scope);
       problems.push(...layoutAccess.problems);
     }
@@ -617,9 +525,7 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
       fields: ok(fieldRows) ? pick(fieldRows, fieldBy).map((r) => ({ ...r, PermissionsRead: true })) : null,
       tabs: pick(tabRows, tabBy),
     });
-    const extra = layoutAccess?.byLanguage.get(c);
-    entry.access.recordTypes = extra?.recordTypes ?? null;
-    entry.access.layouts = extra?.layouts ?? null;
+    entry.access.layouts = layoutAccess?.byLanguage.get(c) ?? null;
     entry.scope = scope;
   }
   return out;
