@@ -240,10 +240,12 @@ export function objectItems({ object, objectLabel = null, language, translation,
     // A layout name is free text ("My_Object__c Layout"): what looks like a package prefix may not be one.
     if (!s.layout || !s.section || !s.label || !(isOwnItem(s.layout) || ownLayouts.has(s.layout))) continue;
     // Each layout has its own copy of a section name; the layout is the section's node in the Workbench tree.
-    out.push(
-      item(ITEM_TYPE.LAYOUT_SECTION, `${object}.${s.layout}: ${s.section}`, s.section, s.label,
-        wb({ component: 'Layout Section', object, objectLabel: label, row: s.section, parent: s.layout }))
-    );
+    // `layout`: the page layout's name, which the "Only what … users can see" option checks.
+    out.push({
+      ...item(ITEM_TYPE.LAYOUT_SECTION, `${object}.${s.layout}: ${s.section}`, s.section, s.label,
+        wb({ component: 'Layout Section', object, objectLabel: label, row: s.section, parent: s.layout })),
+      layout: s.layout,
+    });
   }
   for (const qa of translation.quickActions || []) {
     const key = `${object}.${qa.name}`;

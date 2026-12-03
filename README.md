@@ -107,7 +107,11 @@ The language list also has the org default language (for example English): it li
 such as French (Canada) for French) can see. It reads their profiles,
 permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
 labels, help texts, picklist values and related list labels need Read on the field, and validation messages need Create or Edit on
-the object. Custom labels, record types, layout sections, quick actions, buttons and global value set values stay, marked "not scoped".
+the object. Record types need one of the users to have the record type (profile, or a permission set, directly or in a group). Layout
+sections, buttons, links and quick actions need to be on a page layout one of the users gets: the layout their profile assigns to a record
+type they have (the master record type's layout when they have none of the object's record types). Custom labels, global value set
+values, list buttons (they show on list views and related lists), inactive record types, objects with no layout assignment, and buttons
+and quick actions that a Lightning record page of the object lists (Dynamic Actions) stay, marked "not scoped".
 A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access
 cannot be read (a missing permission, an API error), nothing is hidden for that language, and the line says what could not be checked.
 When only one part cannot be read (for example field permissions), the rows that depend on it stay.

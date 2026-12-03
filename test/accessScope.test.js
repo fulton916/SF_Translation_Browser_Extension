@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { combineAccess, orgScope, itemScope, scopeItems, loadLanguageAccess, userLanguages } from '../src/accessScope.js';
+import { combineAccess, orgScope, itemScope, scopeItems, loadLanguageAccess, userLanguages, visibleRecordTypes, layoutContents, userLayouts, recordPageValues } from '../src/accessScope.js';
 import { scopeTargets } from '../src/reportApi.js';
 import { ITEM_TYPE } from '../src/report.js';
 
@@ -92,7 +92,7 @@ test('validation messages need Create or Edit on the object', () => {
   }
 });
 
-test('custom labels, record types, layout sections, quick actions, buttons and global value sets are kept, not scoped', () => {
+test('custom labels and global value sets are kept, not scoped; so are record types and layout items without their access', () => {
   const none = combineAccess({ objects: [], fields: [], tabs: [] });
   for (const i of [
     row(ITEM_TYPE.CUSTOM_LABEL, null, 'Greeting'),
@@ -149,7 +149,17 @@ test('scope targets: the report objects and tab names', () => {
   assert.deepEqual(scopeTargets([field('B__c', 'X__c'), row(ITEM_TYPE.TAB, 'A__c', 'A__c'), row(ITEM_TYPE.TAB, null, 'Web_Home'), row(ITEM_TYPE.CUSTOM_LABEL, null, 'L')]), {
     objects: ['A__c', 'B__c'],
     tabs: ['A__c', 'Web_Home'],
+    recordTypes: [],
+    layouts: [],
+    layoutContents: [],
   });
+  const t = scopeTargets([
+    row(ITEM_TYPE.RECORD_TYPE, 'A__c', 'A__c.Big'),
+    { ...row(ITEM_TYPE.LAYOUT_SECTION, 'B__c', 'B__c.B Layout: Extra'), layout: 'B Layout' },
+    row(ITEM_TYPE.BUTTON_LINK, 'C__c', 'C__c.Go'),
+    row(ITEM_TYPE.QUICK_ACTION, 'D__c', 'D__c.Do'),
+  ]);
+  assert.deepEqual([t.recordTypes, t.layouts, t.layoutContents], [['A__c'], ['B__c'], ['C__c', 'D__c']]);
 });
 
 // ---------- loadLanguageAccess (fetch mocked) ----------
@@ -261,4 +271,250 @@ test('load: long id lists are split so the query URL stays short', async () => {
   await loadLanguageAccess(session, ['fr'], TARGETS);
   assert.equal(urls.filter((u) => /FROM PermissionSetAssignment/.test(u)).length, 2);
   assert.ok(urls.every((u) => u.length < 8000));
+});
+
+// ---------- record types and page layouts (issue #66) ----------
+
+test('record types in profile and permission set metadata: only the visible ones', () => {
+  const xml =
+    '<records><fullName>StandardAul</fullName>' +
+    '<recordTypeVisibilities><default>true</default><recordType>SFTL_Widget__c.SFTL_Standard_Widget</recordType><visible>true</visible></recordTypeVisibilities>' +
+    '<recordTypeVisibilities><default>false</default><recordType>SFTL_Widget__c.SFTL_Premium_Widget</recordType><visible>false</visible></recordTypeVisibilities>' +
+    '<recordTypeVisibilities><recordType>SFTL_Widget__c.SFTL_Deluxe_Widget</recordType><visible>true</visible></recordTypeVisibilities></records>';
+  assert.deepEqual([...visibleRecordTypes(xml)], ['SFTL_Widget__c.SFTL_Standard_Widget', 'SFTL_Widget__c.SFTL_Deluxe_Widget']);
+  assert.equal(visibleRecordTypes('').size, 0);
+});
+
+test('layout contents: detail buttons, custom links, Lightning and Classic actions', () => {
+  const c = layoutContents(
+    '<customButtons>SFTL_Open_Docs</customButtons>' +
+      '<layoutSections><layoutColumns><layoutItems><customLink>Billing</customLink></layoutItems></layoutColumns></layoutSections>' +
+      '<platformActionList><platformActionListItems><actionName>SFTL_Widget__c.SFTL_Archive</actionName><actionType>QuickAction</actionType></platformActionListItems>' +
+      '<platformActionListItems><actionName>SFTL_Test_Only_Docs</actionName><actionType>CustomButton</actionType></platformActionListItems>' +
+      '<platformActionListItems><actionName>Edit</actionName><actionType>StandardButton</actionType></platformActionListItems></platformActionList>' +
+      '<quickActionList><quickActionListItems><quickActionName>Case.LogACall</quickActionName></quickActionListItems></quickActionList>'
+  );
+  assert.deepEqual([...c.buttons].sort(), ['Billing', 'SFTL_Open_Docs', 'SFTL_Test_Only_Docs']);
+  assert.deepEqual([...c.actions].sort(), ['Case.LogACall', 'SFTL_Widget__c.SFTL_Archive']);
+});
+
+const STANDARD_RT = '012000000000001';
+const PREMIUM_RT = '012000000000002';
+const PROFILE_ROWS = [
+  { object: 'SFTL_Widget__c', layout: 'Widget Layout', recordTypeId: null },
+  { object: 'SFTL_Widget__c', layout: 'Widget Layout', recordTypeId: `${STANDARD_RT}AAA` },
+  { object: 'SFTL_Widget__c', layout: 'SFTL Widget (Test) Layout', recordTypeId: `${PREMIUM_RT}AAA` },
+  { object: 'Account', layout: 'Account Layout', recordTypeId: null },
+];
+const RT_OF = new Map([['SFTL_Widget__c', new Set([STANDARD_RT, PREMIUM_RT])]]);
+
+test('user layouts: the layouts of the record types the user has; the master layout without one', () => {
+  const layoutsOf = (available) => Object.fromEntries([...userLayouts(PROFILE_ROWS, available, RT_OF)].map(([o, s]) => [o, [...s].sort()]));
+  assert.deepEqual(layoutsOf(new Set([STANDARD_RT])), { SFTL_Widget__c: ['Widget Layout'], Account: ['Account Layout'] });
+  assert.deepEqual(layoutsOf(new Set([STANDARD_RT, PREMIUM_RT])), { SFTL_Widget__c: ['SFTL Widget (Test) Layout', 'Widget Layout'], Account: ['Account Layout'] });
+  assert.deepEqual(layoutsOf(new Set()), { SFTL_Widget__c: ['Widget Layout'], Account: ['Account Layout'] }, 'no record type: master');
+  assert.deepEqual(layoutsOf(null), { SFTL_Widget__c: ['SFTL Widget (Test) Layout', 'Widget Layout'], Account: ['Account Layout'] }, 'record types not known: every assigned layout');
+  const masterId = userLayouts([{ object: 'X__c', layout: 'M', recordTypeId: '012000000000000AAA' }], new Set(), new Map());
+  assert.deepEqual([...masterId.get('X__c')], ['M'], 'the master record type by its id');
+});
+
+const LAYOUT_SCOPE = {
+  ...SCOPE,
+  recordTypes: new Set(['SFTL_Widget__c.SFTL_Standard_Widget', 'SFTL_Widget__c.SFTL_Premium_Widget']),
+  layoutContents: new Map([
+    ['SFTL_Widget__c.Widget Layout', { buttons: new Set(['SFTL_Open_Docs']), actions: new Set(['SFTL_Widget__c.SFTL_Mark_Reviewed']) }],
+    ['SFTL_Widget__c.SFTL Widget (Test) Layout', { buttons: new Set(['SFTL_Test_Only_Docs']), actions: new Set(['SFTL_Widget__c.SFTL_Archive']) }],
+  ]),
+  listButtons: new Set(['SFTL_Widget__c.SFTL_Bulk_Tag']),
+  recordPageActions: new Map([['SFTL_Widget__c', new Set(['SFTL_Widget__c.SFTL_Flag', 'Edit'])], ['Incident', new Set()]]),
+};
+const LAYOUT_FRENCH = { ...FRENCH, recordTypes: new Set(['SFTL_Widget__c.SFTL_Standard_Widget']), layouts: new Map([['SFTL_Widget__c', new Set(['Widget Layout'])]]) };
+const section = (layout, name = 'Widget Basics') => ({ ...row(ITEM_TYPE.LAYOUT_SECTION, 'SFTL_Widget__c', `SFTL_Widget__c.${layout}: ${name}`), layout });
+
+test('record types: kept when one of the users has it; an inactive one is not scoped', () => {
+  assert.deepEqual(itemScope(row(ITEM_TYPE.RECORD_TYPE, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Standard_Widget'), LAYOUT_FRENCH, LAYOUT_SCOPE), { keep: true, scoped: true, why: null });
+  assert.equal(itemScope(row(ITEM_TYPE.RECORD_TYPE, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Premium_Widget'), LAYOUT_FRENCH, LAYOUT_SCOPE).keep, false);
+  const old = itemScope(row(ITEM_TYPE.RECORD_TYPE, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Old_Widget'), LAYOUT_FRENCH, LAYOUT_SCOPE);
+  assert.deepEqual([old.keep, old.scoped], [true, false]);
+  assert.match(old.why, /Inactive/);
+  assert.deepEqual(itemScope(row(ITEM_TYPE.RECORD_TYPE, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Premium_Widget'), { ...LAYOUT_FRENCH, recordTypes: null }, LAYOUT_SCOPE), {
+    keep: true,
+    scoped: false,
+    why: 'Record type access could not be read',
+  });
+});
+
+test('layout sections, buttons and quick actions: kept when on a layout the users get', () => {
+  const keep = (i) => itemScope(i, LAYOUT_FRENCH, LAYOUT_SCOPE).keep;
+  assert.equal(keep(section('Widget Layout')), true);
+  assert.equal(keep(section('SFTL Widget (Test) Layout')), false);
+  assert.equal(keep(row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Open_Docs')), true);
+  assert.equal(keep(row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Test_Only_Docs')), false);
+  assert.equal(keep(row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Mark_Reviewed')), true);
+  assert.equal(keep(row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Archive')), false);
+});
+
+test('global quick actions, list buttons and objects without a layout assignment stay, not scoped', () => {
+  const why = (i, access = LAYOUT_FRENCH, scope = LAYOUT_SCOPE) => {
+    const s = itemScope(i, access, scope);
+    assert.deepEqual([s.keep, s.scoped], [true, false], i.name);
+    return s.why;
+  };
+  assert.match(why(row(ITEM_TYPE.QUICK_ACTION, null, 'LogACall')), /Global quick action/);
+  assert.match(why(row(ITEM_TYPE.QUICK_ACTION, 'Global', 'Global.New_Note')), /Global quick action/);
+  assert.match(why(row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Bulk_Tag')), /List button/);
+  assert.match(why(row(ITEM_TYPE.BUTTON_LINK, 'Incident', 'Incident.IncidentSource')), /No page layout assignment/);
+  assert.match(why({ ...section('Widget Layout'), layout: undefined }), /not known/);
+  assert.match(why(row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Flag')), /Dynamic Actions/);
+});
+
+test('record page values: the value lists of its components (Dynamic Actions)', () => {
+  const xml =
+    '<records><fullName>SFTL_Widget_Dynamic_Page</fullName><flexiPageRegions><itemInstances><componentInstance>' +
+    '<componentInstanceProperties><name>actionNames</name><valueList><valueListItems><value>SFTL_Widget__c.SFTL_Flag</value></valueListItems>' +
+    '<valueListItems><value>Edit</value><visibilityRule><criteria><value>Closed</value></criteria></visibilityRule></valueListItems></valueList></componentInstanceProperties>' +
+    '<componentInstanceProperties><name>collapsed</name><value>false</value></componentInstanceProperties>' +
+    '<componentName>force:highlightsPanel</componentName></componentInstance></itemInstances></flexiPageRegions></records>';
+  assert.deepEqual([...recordPageValues(xml)], ['SFTL_Widget__c.SFTL_Flag', 'Edit']);
+});
+
+test('layout access that could not be read never hides a row', () => {
+  const why = (i, access, scope = LAYOUT_SCOPE) => {
+    const s = itemScope(i, access, scope);
+    assert.equal(s.keep, true, i.name);
+    return s.why;
+  };
+  const noLayouts = { ...LAYOUT_FRENCH, layouts: null };
+  assert.match(why(section('SFTL Widget (Test) Layout'), noLayouts), /assignments could not be read/);
+  assert.match(why(row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Archive'), noLayouts), /assignments could not be read/);
+  assert.match(why(row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Test_Only_Docs'), LAYOUT_FRENCH, { ...LAYOUT_SCOPE, layoutContents: null }), /contents could not be read/);
+  assert.match(why(row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Test_Only_Docs'), LAYOUT_FRENCH, { ...LAYOUT_SCOPE, listButtons: null }), /Button types/);
+  assert.match(why(row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Archive'), LAYOUT_FRENCH, { ...LAYOUT_SCOPE, recordPageActions: null }), /record pages could not be read/);
+  // One of the users' layouts was not read (a managed package's layout): its buttons may be there.
+  const partly = { ...LAYOUT_SCOPE, layoutContents: new Map([...LAYOUT_SCOPE.layoutContents].filter(([k]) => k !== 'SFTL_Widget__c.Widget Layout')) };
+  assert.match(why(row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Archive'), LAYOUT_FRENCH, partly), /contents could not be read/);
+});
+
+// ---------- loadLanguageAccess with record types and layouts (fetch mocked) ----------
+
+const IDS = { standard: `${STANDARD_RT}AAA`, premium: `${PREMIUM_RT}AAA`, profile: '00e000000000001AAA' };
+const soapReply = (body) => ({ ok: true, text: async () => `<soapenv:Envelope><soapenv:Body>${body}</soapenv:Body></soapenv:Envelope>` });
+const rtXml = (name, ...visible) => `<records><fullName>${name}</fullName>${visible.map((rt) => `<recordTypeVisibilities><recordType>SFTL_Widget__c.${rt}</recordType><visible>true</visible></recordTypeVisibilities>`).join('')}</records>`;
+const METADATA = {
+  Profile: { StandardAul: rtXml('StandardAul', 'SFTL_Standard_Widget') },
+  PermissionSet: { SFTL_Scope_German: rtXml('SFTL_Scope_German', 'SFTL_Premium_Widget'), SFTL_Scope_Widget_A: rtXml('SFTL_Scope_Widget_A') },
+  Layout: {
+    'SFTL_Widget__c-Widget Layout': '<records><fullName>SFTL_Widget__c-Widget Layout</fullName><customButtons>SFTL_Open_Docs</customButtons></records>',
+    'SFTL_Widget__c-SFTL Widget %28Test%29 Layout':
+      '<records><fullName>SFTL_Widget__c-SFTL Widget %28Test%29 Layout</fullName><platformActionList><platformActionListItems><actionName>SFTL_Widget__c.SFTL_Archive</actionName><actionType>QuickAction</actionType></platformActionListItems></platformActionList></records>',
+  },
+  FlexiPage: { SFTL_Widget_Dynamic_Page: '<records><fullName>SFTL_Widget_Dynamic_Page</fullName><valueList><valueListItems><value>SFTL_Widget__c.SFTL_Flag</value></valueListItems></valueList></records>' },
+};
+function layoutOrg({ failOn = null, failSoap = null } = {}) {
+  const base = org({ failOn });
+  const queries = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (u, opts = {}) => {
+    const q = decodeURIComponent(u);
+    if (opts.method === 'POST') {
+      const type = /<s:type>(\w+)<\/s:type>/.exec(opts.body)[1];
+      calls.push(`${/listMetadata/.test(opts.body) ? 'list' : 'read'} ${type}`);
+      if (failSoap && failSoap.test(type)) return { ok: false, status: 500, text: async () => '<faultstring>INSUFFICIENT_ACCESS: no</faultstring>' };
+      if (/listMetadata/.test(opts.body)) {
+        const list = type === 'Profile' ? [{ fullName: 'StandardAul', id: IDS.profile }] : Object.keys(METADATA.Layout).map((fullName) => ({ fullName, id: '00h' }));
+        return soapReply(list.map((r) => `<result><fullName>${r.fullName}</fullName><id>${r.id}</id></result>`).join(''));
+      }
+      const names = [...opts.body.matchAll(/<s:fullNames>([^<]+)<\/s:fullNames>/g)].map((m) => m[1]);
+      return soapReply(names.map((n) => METADATA[type][n] || '').join(''));
+    }
+    base.push(q);
+    if (failOn && failOn.test(q)) return fail(403, 'insufficient access rights on cross-reference id');
+    if (/FROM User /.test(q))
+      return reply([
+        { Id: '005000000000001AAA', LanguageLocaleKey: 'fr', ProfileId: IDS.profile },
+        { Id: '005000000000002AAA', LanguageLocaleKey: 'de', ProfileId: IDS.profile },
+      ]);
+    if (/FROM PermissionSetAssignment/.test(q))
+      return reply([
+        { AssigneeId: '005000000000001AAA', PermissionSetId: PROFILE_SET, PermissionSet: { Name: 'X00e', Type: 'Profile' }, PermissionSetGroupId: null },
+        { AssigneeId: '005000000000001AAA', PermissionSetId: GROUP_SET, PermissionSet: { Name: 'Widget_Group', Type: 'Group' }, PermissionSetGroupId: '0PG000000000001AAA', PermissionSetGroup: { DeveloperName: 'Widget_Group', Status: 'Updated' } },
+        { AssigneeId: '005000000000002AAA', PermissionSetId: PROFILE_SET, PermissionSet: { Name: 'X00e', Type: 'Profile' }, PermissionSetGroupId: null },
+        { AssigneeId: '005000000000002AAA', PermissionSetId: GERMAN_SET, PermissionSet: { Name: 'SFTL_Scope_German', Type: 'Regular' }, PermissionSetGroupId: null },
+        { AssigneeId: '005000000000002AAA', PermissionSetId: '0PS000000000009AAA', PermissionSet: { Name: 'EnablementUser', NamespacePrefix: 'force', Type: 'Standard' }, PermissionSetGroupId: null },
+      ]);
+    if (/FROM PermissionSetGroupComponent/.test(q))
+      return reply([
+        { PermissionSetGroupId: '0PG000000000001AAA', PermissionSet: { Name: 'SFTL_Scope_Widget_A', NamespacePrefix: null, Type: 'Regular' } },
+        { PermissionSetGroupId: '0PG000000000001AAA', PermissionSet: null },
+      ]);
+    if (/FROM RecordType /.test(q))
+      return reply([
+        { Id: IDS.standard, SobjectType: 'SFTL_Widget__c', DeveloperName: 'SFTL_Standard_Widget' },
+        { Id: IDS.premium, SobjectType: 'SFTL_Widget__c', DeveloperName: 'SFTL_Premium_Widget' },
+      ]);
+    if (/FROM EntityDefinition/.test(q)) return reply([{ DurableId: '01I000000000001', QualifiedApiName: 'SFTL_Widget__c' }]);
+    if (/FROM ProfileLayout/.test(q))
+      return reply([
+        { ProfileId: IDS.profile, Layout: { Name: 'Widget Layout' }, RecordTypeId: null, TableEnumOrId: '01I000000000001AAA' },
+        { ProfileId: IDS.profile, Layout: { Name: 'Widget Layout' }, RecordTypeId: IDS.standard, TableEnumOrId: '01I000000000001AAA' },
+        { ProfileId: IDS.profile, Layout: { Name: 'SFTL Widget (Test) Layout' }, RecordTypeId: IDS.premium, TableEnumOrId: '01I000000000001AAA' },
+      ]);
+    if (/FROM WebLink/.test(q)) return reply([{ Name: 'SFTL_Bulk_Tag', PageOrSobjectType: 'SFTL_Widget__c' }]);
+    if (/FROM FlexiPage/.test(q)) return reply([{ DeveloperName: 'SFTL_Widget_Dynamic_Page', NamespacePrefix: null, EntityDefinitionId: '01I000000000001' }]);
+    return queries(u, opts);
+  };
+  return { urls: base, calls };
+}
+const LAYOUT_TARGETS = { ...TARGETS, recordTypes: ['SFTL_Widget__c'], layouts: ['SFTL_Widget__c'], layoutContents: ['SFTL_Widget__c'] };
+const ROWS = [
+  row(ITEM_TYPE.RECORD_TYPE, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Standard_Widget'),
+  row(ITEM_TYPE.RECORD_TYPE, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Premium_Widget'),
+  section('Widget Layout'),
+  section('SFTL Widget (Test) Layout'),
+  row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Open_Docs'),
+  row(ITEM_TYPE.BUTTON_LINK, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Bulk_Tag'),
+  row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Archive'),
+  row(ITEM_TYPE.QUICK_ACTION, 'SFTL_Widget__c', 'SFTL_Widget__c.SFTL_Flag'),
+];
+const kept = (out, language) => scopeItems(ROWS.map((r) => ({ ...r, language })), out).items.map((i) => i.name.replace('SFTL_Widget__c.', ''));
+
+test('load: record types from the profile, permission sets and groups; layouts for the record types each user has', async () => {
+  const { urls, calls } = layoutOrg();
+  const out = await loadLanguageAccess(session, ['fr', 'de'], LAYOUT_TARGETS);
+  assert.deepEqual(out.get('fr').unchecked, []);
+  assert.deepEqual(kept(out, 'fr'), ['SFTL_Standard_Widget', 'Widget Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Flag']);
+  assert.deepEqual(kept(out, 'de'), ['SFTL_Standard_Widget', 'SFTL_Premium_Widget', 'Widget Layout: Widget Basics', 'SFTL Widget (Test) Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Archive', 'SFTL_Flag']);
+  assert.ok(calls.includes('read Profile') && calls.includes('read PermissionSet') && calls.includes('read Layout') && calls.includes('read FlexiPage'));
+  assert.equal(scopeItems([{ ...ROWS[7], language: 'fr' }], out).items[0].scope.why, 'A Lightning record page shows it with Dynamic Actions');
+  assert.ok(urls.some((u) => /\/tooling\/.*FROM ProfileLayout WHERE ProfileId IN \('00e000000000001AAA'\) AND TableEnumOrId IN \('01I000000000001'\)/.test(u)));
+  assert.ok(urls.every((u) => !/EnablementUser/.test(u)), 'Salesforce permission sets are not read');
+});
+
+test('load: record types and layouts are read only for the rows that need them', async () => {
+  const { calls, urls } = layoutOrg();
+  await loadLanguageAccess(session, ['fr'], TARGETS);
+  assert.deepEqual(calls, []);
+  assert.ok(urls.every((u) => !/RecordType|ProfileLayout|WebLink/.test(u)));
+  const only = layoutOrg();
+  await loadLanguageAccess(session, ['fr'], { ...TARGETS, layouts: ['SFTL_Widget__c'] });
+  assert.ok(!only.calls.includes('read Layout'), 'sections need no layout contents');
+});
+
+test('load: record type metadata that cannot be read keeps record types and counts every assigned layout', async () => {
+  layoutOrg({ failSoap: /Profile/ });
+  const out = await loadLanguageAccess(session, ['fr'], LAYOUT_TARGETS);
+  assert.deepEqual(out.get('fr').unchecked, ['Record type access (profiles): INSUFFICIENT_ACCESS: no']);
+  assert.deepEqual(kept(out, 'fr'), ['SFTL_Standard_Widget', 'SFTL_Premium_Widget', 'Widget Layout: Widget Basics', 'SFTL Widget (Test) Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Archive', 'SFTL_Flag']);
+});
+
+test('load: layout assignments or contents that cannot be read keep their rows and say so', async () => {
+  layoutOrg({ failOn: /FROM ProfileLayout/ });
+  const noAssign = await loadLanguageAccess(session, ['fr'], LAYOUT_TARGETS);
+  assert.deepEqual(noAssign.get('fr').unchecked, ['Page layout assignments: insufficient access rights on cross-reference id']);
+  assert.deepEqual(kept(noAssign, 'fr'), ['SFTL_Standard_Widget', 'Widget Layout: Widget Basics', 'SFTL Widget (Test) Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Archive', 'SFTL_Flag']);
+
+  layoutOrg({ failSoap: /Layout/ });
+  const noContents = await loadLanguageAccess(session, ['fr'], LAYOUT_TARGETS);
+  assert.deepEqual(noContents.get('fr').unchecked, ['Page layout contents: INSUFFICIENT_ACCESS: no']);
+  assert.deepEqual(kept(noContents, 'fr'), ['SFTL_Standard_Widget', 'Widget Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Archive', 'SFTL_Flag']);
 });
