@@ -518,3 +518,54 @@ test('load: layout assignments or contents that cannot be read keep their rows a
   assert.deepEqual(noContents.get('fr').unchecked, ['Page layout contents: INSUFFICIENT_ACCESS: no']);
   assert.deepEqual(kept(noContents, 'fr'), ['SFTL_Standard_Widget', 'Widget Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Archive', 'SFTL_Flag']);
 });
+
+/** layoutOrg with some replies replaced: { pattern → rows } for queries, or { soap: { type → { name → xml } } }. */
+function layoutOrgWith(replies, soap = {}) {
+  const r = layoutOrg();
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (u, opts = {}) => {
+    if (opts.method === 'POST') {
+      const type = /<s:type>(\w+)<\/s:type>/.exec(opts.body)[1];
+      if (soap[type] && /readMetadata/.test(opts.body)) {
+        const names = [...opts.body.matchAll(/<s:fullNames>([^<]+)<\/s:fullNames>/g)].map((m) => m[1]);
+        return soapReply(names.map((n) => soap[type][n] ?? METADATA[type]?.[n] ?? '').join(''));
+      }
+      return inner(u, opts);
+    }
+    const q = decodeURIComponent(u);
+    for (const [re, rows] of replies) if (re.test(q)) return (r.urls.push(q), reply(rows));
+    return inner(u, opts);
+  };
+  return r;
+}
+
+test('load: a section on a layout of its own table (Close Case) counts for the object it is listed under', async () => {
+  const { urls } = layoutOrgWith([
+    [/FROM EntityDefinition/, [{ DurableId: 'Case', QualifiedApiName: 'Case' }]],
+    [/FROM RecordType /, []],
+    [/FROM ProfileLayout/, [
+      { ProfileId: IDS.profile, Layout: { Name: 'Case Layout' }, RecordTypeId: null, TableEnumOrId: 'Case' },
+      { ProfileId: IDS.profile, Layout: { Name: 'Close Case Layout' }, RecordTypeId: null, TableEnumOrId: 'CaseClose' },
+    ]],
+  ]);
+  const out = await loadLanguageAccess(session, ['fr'], { ...TARGETS, layouts: ['Case'] });
+  assert.deepEqual([...out.get('fr').access.layouts.get('Case')].sort(), ['Case Layout', 'Close Case Layout']);
+  assert.ok(urls.some((u) => /FROM ProfileLayout .*TableEnumOrId IN \(.*'CaseClose'/.test(u)));
+});
+
+test('load: a person account record type in metadata (PersonAccount.X) is the Account record type', async () => {
+  layoutOrgWith(
+    [[/FROM RecordType /, [{ Id: IDS.standard, SobjectType: 'Account', DeveloperName: 'Consumer' }]]],
+    { Profile: { StandardAul: '<records><fullName>StandardAul</fullName><recordTypeVisibilities><recordType>PersonAccount.Consumer</recordType><visible>true</visible></recordTypeVisibilities></records>' } }
+  );
+  const out = await loadLanguageAccess(session, ['fr'], { ...TARGETS, recordTypes: ['Account'] });
+  assert.deepEqual([...out.get('fr').access.recordTypes], ['Account.Consumer']);
+});
+
+test('load: a record page that comes back empty leaves only its object unscoped', async () => {
+  layoutOrgWith([], { FlexiPage: { SFTL_Widget_Dynamic_Page: '' } });
+  const out = await loadLanguageAccess(session, ['fr'], LAYOUT_TARGETS);
+  assert.deepEqual(out.get('fr').unchecked, []);
+  assert.equal(out.get('fr').scope.recordPageActions.has('SFTL_Widget__c'), false);
+  assert.equal(scopeItems([{ ...ROWS[6], language: 'fr' }], out).items[0].scope.why, 'Lightning record pages could not be read');
+});

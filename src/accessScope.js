@@ -19,7 +19,7 @@
 
 import { queryAll, soapCall, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
 import { ITEM_TYPE, metadataRecords } from './report.js';
-import { layoutName } from './orgIndex.js';
+import { layoutName, LAYOUT_OBJECTS } from './orgIndex.js';
 
 const ID = /^[a-zA-Z0-9]{15,18}$/;
 const API_NAME = /^[A-Za-z0-9_]+$/;
@@ -102,8 +102,8 @@ export function visibleRecordTypes(xml) {
 /**
  * A Layout readMetadata record → what it shows: `buttons` (custom detail page buttons and custom links, by API name,
  * as in the Lightning action bar and in Classic) and `actions` (quick actions, 'Object.Name' for an object's own).
- * Lightning shows the "Mobile and Lightning actions" (platformActionList), or the Classic publisher actions
- * (quickActionList) when the layout does not set them.
+ * Both action lists count: Lightning shows the "Mobile and Lightning actions" (platformActionList), or the Classic
+ * publisher actions (quickActionList) when the layout does not set them, and Classic users see the publisher.
  */
 export function layoutContents(xml) {
   const s = String(xml || '');
@@ -205,6 +205,7 @@ export function itemScope(item, access, scope) {
 
   if ([ITEM_TYPE.LAYOUT_SECTION, ITEM_TYPE.BUTTON_LINK, ITEM_TYPE.QUICK_ACTION].includes(item.type)) {
     if (item.type === ITEM_TYPE.QUICK_ACTION && (!item.object || item.object === 'Global')) return kept('Global quick action: the global publisher layout decides where it shows');
+    if (!access.layouts) return kept('Page layout assignments could not be read');
     if (item.type === ITEM_TYPE.BUTTON_LINK) {
       if (!scope.listButtons) return kept('Button types could not be read');
       if (scope.listButtons.has(item.name)) return kept('List button: it shows on list views and related lists, not on page layouts');
@@ -215,7 +216,6 @@ export function itemScope(item, access, scope) {
       if (!onPage) return kept('Lightning record pages could not be read');
       if (onPage.has(item.name) || onPage.has(item.name.slice(item.object.length + 1))) return kept('A Lightning record page shows it with Dynamic Actions');
     }
-    if (!access.layouts) return kept('Page layout assignments could not be read');
     const mine = access.layouts.get(item.object);
     if (!mine) return kept('No page layout assignment found for this object');
     if (item.type === ITEM_TYPE.LAYOUT_SECTION) return item.layout ? result(mine.has(item.layout)) : kept('The layout of this section is not known');
@@ -345,7 +345,8 @@ async function loadUserRecordTypes(session, users, activeIds, say) {
   for (const r of [profileXml, setXml]) if (r.failed) return r;
   const unread = [...[...profileName.values()].filter((n) => !profileXml[n]), ...setNames.filter((n) => !setXml[n])];
   if (unread.length) return { failed: `Record type access: not read for ${unread.join(', ')}` };
-  const idsOf = (xml) => [...visibleRecordTypes(xml)].map((n) => activeIds.get(n)).filter(Boolean);
+  // Metadata names a person account record type 'PersonAccount.X'; the RecordType row has SobjectType Account.
+  const idsOf = (xml) => [...visibleRecordTypes(xml)].map((n) => activeIds.get(n) || activeIds.get(n.replace(/^PersonAccount\./, 'Account.'))).filter(Boolean);
   return new Map(users.map((u) => [u.id, new Set([...idsOf(profileXml[profileName.get(u.profileId)]), ...setsOf.get(u.id).flatMap((n) => idsOf(setXml[n]))])]));
 }
 
@@ -385,8 +386,12 @@ async function loadLayoutAccess(session, users, { rtObjects, layoutObjects, cont
   const entities = layoutObjects.length
     ? await queryIn(session, (names) => `SELECT DurableId, QualifiedApiName FROM EntityDefinition WHERE QualifiedApiName IN (${names})`, layoutObjects, null, 50, { tooling: true }).catch(failed('Page layout assignments'))
     : [];
-  const objectOf = new Map((entities.failed ? [] : entities).flatMap((e) => [[e.DurableId, e.QualifiedApiName], [id15(e.DurableId), e.QualifiedApiName]]));
-  const tablesOf = (list) => [...new Set((entities.failed ? [] : entities).filter((e) => list.includes(e.QualifiedApiName)).map((e) => e.DurableId).filter((d) => API_NAME.test(d || '')))];
+  // Some layouts belong to a table of their own that Translation Workbench lists under the object (CaseClose under
+  // Case, see orgIndex.js LAYOUT_OBJECTS); person account layouts are assigned under PersonAccount.
+  const aliases = Object.entries({ ...LAYOUT_OBJECTS, PersonAccount: 'Account' }).map(([table, object]) => ({ DurableId: table, QualifiedApiName: object }));
+  const known = entities.failed ? [] : [...entities, ...aliases.filter((a) => entities.some((e) => e.QualifiedApiName === a.QualifiedApiName))];
+  const objectOf = new Map(known.flatMap((e) => [[e.DurableId, e.QualifiedApiName], [id15(e.DurableId), e.QualifiedApiName]]));
+  const tablesOf = (list) => [...new Set(known.filter((e) => list.includes(e.QualifiedApiName)).map((e) => e.DurableId).filter((d) => API_NAME.test(d || '')))];
   if (layoutObjects.length) {
     say('Reading page layout assignments…');
     const profileIds = [...new Set(users.map((u) => u.profileId).filter((id) => ID.test(id || '')))];
@@ -458,14 +463,15 @@ async function loadLayoutAccess(session, users, { rtObjects, layoutObjects, cont
         const out = new Map(contentObjects.map((o) => [o, new Set()]));
         const tables = tablesOf(contentObjects);
         if (!tables.length) return out;
-        const pages = await queryIn(session, (ids) => `SELECT DeveloperName, NamespacePrefix, EntityDefinitionId FROM FlexiPage WHERE Type = 'RecordPage' AND EntityDefinitionId IN (${ids})`, tables, null, IN_CHUNK, { tooling: true });
-        const nameOf = (p) => (p.NamespacePrefix ? `${p.NamespacePrefix}__${p.DeveloperName}` : p.DeveloperName);
-        const xml = pages.length ? await readMetadata(session, 'FlexiPage', pages.map(nameOf), LAYOUT_BATCH) : {};
+        // A managed package's record page cannot list the org's own actions and buttons.
+        const pages = await queryIn(session, (ids) => `SELECT DeveloperName, EntityDefinitionId FROM FlexiPage WHERE Type = 'RecordPage' AND NamespacePrefix = null AND EntityDefinitionId IN (${ids})`, tables, null, IN_CHUNK, { tooling: true });
+        const xml = pages.length ? await readMetadata(session, 'FlexiPage', pages.map((p) => p.DeveloperName), LAYOUT_BATCH) : {};
         for (const p of pages) {
           const object = objectOf.get(p.EntityDefinitionId) || objectOf.get(id15(p.EntityDefinitionId));
           if (!out.has(object)) continue;
-          if (!xml[nameOf(p)]) throw new Error(`record page ${nameOf(p)} not read`);
-          for (const v of recordPageValues(xml[nameOf(p)])) out.get(object).add(v);
+          // A page that came back empty: that object's buttons and actions stay unknown (not scoped).
+          if (!xml[p.DeveloperName]) out.delete(object);
+          else for (const v of recordPageValues(xml[p.DeveloperName])) out.get(object).add(v);
         }
         return out;
       })().catch(failed('Lightning record pages')),
