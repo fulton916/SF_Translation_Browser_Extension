@@ -35,7 +35,7 @@ const decodeName = (s) => {
  * Case. The others follow the same naming (the object the layout belongs to). Global (the global publisher
  * layout) has no sections.
  */
-const LAYOUT_OBJECTS = {
+export const LAYOUT_OBJECTS = {
   CaseClose: 'Case',
   CaseInteraction: 'Case',
   CommunityMemberLayout: 'User',

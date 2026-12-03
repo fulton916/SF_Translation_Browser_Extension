@@ -160,7 +160,7 @@ function showScope() {
   box.disabled = masterChosen() || (box.checked && !access);
   box.parentElement.title = masterChosen()
     ? 'The org default language holds the master texts: choose another language.'
-    : 'Hides rows that no active user with this language can see, from their profiles, permission sets and permission set groups';
+    : 'Hides rows that no active user with this language can see, from their profiles, permission sets, permission set groups and page layouts';
   const info = $('scope-info');
   if (!scopeOn()) {
     info.hidden = true;
