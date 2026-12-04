@@ -398,7 +398,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
-| `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (unit tested) |
+| `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (`version.mjs` is unit tested) |
 | `src/logStore.js`, `src/log.html`, `src/log.js` | Test log storage and viewer |
 
 ## License
