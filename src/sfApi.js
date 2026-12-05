@@ -826,10 +826,11 @@ const FREE_TEXT = new Set(['layout', 'section', 'value']);
 
 export const WORKBENCH_MESSAGES = {
   noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
-  noFieldAccess: 'Saving a field translation needs read access to that field (field-level security).',
+  noField: 'Salesforce did not find this field for you. Either your user cannot read it (field-level security), or it was renamed or deleted: click Refresh org data.',
   empty: 'Type a translation before saving.',
   tooLong: `A translation holds at most ${MAX_WORKBENCH_VALUE} characters.`,
   notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',
+  notKept: 'Salesforce accepted the save but did not keep it: this item is translated in another place. Use Go to translation.',
 };
 
 /**
@@ -843,15 +844,17 @@ export const WORKBENCH_MESSAGES = {
 export function workbenchEntry(target, language, value = '') {
   const t = target || {};
   if (!LANGUAGE_CODE.test(language || '')) throw new Error('Pick a language.');
-  const val = (tag) => `<s:${tag}>${escapeXml(value)}</s:${tag}>`;
+  // Control characters are not allowed in XML 1.0: Salesforce would answer with a parse fault.
+  const val = (tag) => `<s:${tag}>${escapeXml(String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''))}</s:${tag}>`;
   const name = (n) => `<s:name>${escapeXml(n)}</s:name>`;
   const need = (...keys) => {
     // Layout, section and picklist value are master labels (free text); the rest are API names.
     for (const k of keys) if (typeof t[k] !== 'string' || !t[k] || (!FREE_TEXT.has(k) && !API_NAME.test(t[k]))) throw new Error(`Unexpected ${k} for a Workbench translation.`);
   };
   const named = (blocks, n, drop = []) => blocks.find((b) => xmlValue(dropBlocks(b, drop), 'name') === n);
-  // An untranslated entry reads as an XML comment (<label><!-- Widget --></label>): xmlValue gives null.
-  const own = (b, tag, drop = []) => (b == null ? null : xmlValue(dropBlocks(b, drop), tag));
+  // An untranslated entry reads as an XML comment (<label><!-- Widget --></label>): null. An entry that is not in
+  // the record at all: undefined (Salesforce ignored the save, e.g. a value of a global value set).
+  const own = (b, tag, drop = []) => (b == null ? undefined : xmlValue(dropBlocks(b, drop), tag));
   const cot = (xml, read) => ({ type: 'CustomObjectTranslation', fullName: `${t.object}-${language}`, xml, read });
   const tr = (xml, read) => ({ type: 'Translations', fullName: language, xml, read });
   // Entries follow the Metadata API schema order (the value tag before <name>, except relationshipLabel).
@@ -904,9 +907,9 @@ export function checkUpsertResult(xml) {
 export function plainWorkbenchError(e) {
   const code = e?.code || '';
   // "use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions" (dev org).
-  if (/^INSUFFICIENT_ACCESS/.test(code) || /ModifyMetadata/.test(e?.message || '')) return WORKBENCH_MESSAGES.noPermission;
-  // A field the user cannot read: "In field: fullName - no CustomField named Obj.Field__c found" (dev org).
-  if (code === 'INVALID_CROSS_REFERENCE_KEY' && /CustomField/.test(e?.message || '')) return WORKBENCH_MESSAGES.noFieldAccess;
+  if (code === 'INSUFFICIENT_ACCESS' || /ModifyMetadata/.test(e?.message || '')) return WORKBENCH_MESSAGES.noPermission;
+  // A field the user cannot read, or one that is gone: "In field: fullName - no CustomField named Obj.Field__c found" (dev org).
+  if (code === 'INVALID_CROSS_REFERENCE_KEY' && /CustomField/.test(e?.message || '')) return WORKBENCH_MESSAGES.noField;
   if (code === 'INVALID_CROSS_REFERENCE_KEY') return WORKBENCH_MESSAGES.notFound;
   return e?.message || String(e);
 }
@@ -918,10 +921,12 @@ const asWorkbenchError = (e) => {
 
 /**
  * The current translation of one target in each of `languages`, read fresh (readMetadata, 10 records a call).
- * Returns { [language]: value or null }. Throws an SfError in plain words (no permission, …).
+ * Returns { [language]: value, null (no translation) or undefined (not in the record) }; a language code
+ * that is not one is left out. Throws an SfError in plain words (no permission, …).
  */
 export async function loadWorkbenchTranslations(session, target, languages) {
-  const entries = (languages || []).map((l) => workbenchEntry(target, l));
+  languages = (languages || []).filter((l) => LANGUAGE_CODE.test(l || ''));
+  const entries = languages.map((l) => workbenchEntry(target, l));
   const out = {};
   for (let i = 0; i < entries.length; i += 10) {
     const part = entries.slice(i, i + 10);
@@ -930,17 +935,18 @@ export async function loadWorkbenchTranslations(session, target, languages) {
       throw asWorkbenchError(e);
     });
     const records = new Map(xmlBlocks(xml, 'records').map((r) => [xmlValue(r, 'fullName'), r]));
-    part.forEach((e, j) => (out[languages[i + j]] = records.has(e.fullName) ? e.read(records.get(e.fullName)) : null));
+    part.forEach((e, j) => (out[languages[i + j]] = records.has(e.fullName) ? e.read(records.get(e.fullName)) : undefined));
   }
   return out;
 }
 
 /**
  * Saves one Translation Workbench translation, then reads it back from the org.
- * Returns { language, saved } where `saved` is the value Salesforce now has (null if the read-back misses it).
+ * Returns { language, saved, readBack } where `saved` is the value Salesforce now has; `readBack` is false
+ * when the save worked but the read-back failed (then `saved` is null).
  */
 export async function saveWorkbenchTranslation(session, target, language, value) {
-  const text = String(value ?? '');
+  const text = String(value ?? '').trim();
   if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
   if (text.length > MAX_WORKBENCH_VALUE) throw new Error(WORKBENCH_MESSAGES.tooLong);
   const e = workbenchEntry(target, language, text);
@@ -951,6 +957,12 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   }
   // Translated labels change what these caches hold for this org.
   for (const cache of [sectionCache, describeCache, masterDescribeCache]) for (const k of cache.keys()) if (k.startsWith(`${session.host}|`)) cache.delete(k);
-  const back = await loadWorkbenchTranslations(session, target, [language]);
-  return { language, saved: back[language] };
+  let back;
+  try {
+    back = (await loadWorkbenchTranslations(session, target, [language]))[language];
+  } catch {
+    return { language, saved: null, readBack: false }; // saved: only the read-back failed
+  }
+  if (back === undefined) throw new SfError(400, WORKBENCH_MESSAGES.notKept);
+  return { language, saved: back, readBack: true };
 }

@@ -4,6 +4,7 @@
 // Saving a Translation Workbench translation (issue #29): upsertMetadata with one entry, then a read-back.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { forgetSectionTranslations, loadOrgSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 import { workbenchEntry, checkUpsertResult, plainWorkbenchError, loadWorkbenchTranslations, saveWorkbenchTranslation, WORKBENCH_MESSAGES, SfError } from '../src/sfApi.js';
 
 const session = { host: 'demo.my.salesforce.com', sid: 'sid' };
@@ -49,7 +50,8 @@ test('reads each kind of entry from a CustomObjectTranslation record', () => {
   assert.equal(read({ kind: 'recordType', object: 'Demo_Widget__c', name: 'Demo_Standard' }), 'Widget standard');
   assert.equal(read({ kind: 'validationRule', object: 'Demo_Widget__c', name: 'Demo_Color_Required' }), 'Il faut une couleur.');
   assert.equal(read({ kind: 'webLink', object: 'Demo_Widget__c', name: 'Demo_Open_Docs' }), null);
-  assert.equal(read({ kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Missing__c' }), null);
+  assert.equal(read({ kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Missing__c' }), undefined, 'not in the record');
+  assert.equal(read({ kind: 'picklistValue', object: 'Demo_Widget__c', field: 'Demo_Finish__c', value: 'Satin' }), undefined);
 });
 
 test('the upsert entry holds only the one item, escaped, in schema order', () => {
@@ -89,9 +91,10 @@ test('refusals in plain words name the missing permission', () => {
   const noMeta = new SfError(500, 'INSUFFICIENT_ACCESS: use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions', 'INSUFFICIENT_ACCESS');
   assert.equal(plainWorkbenchError(noMeta), WORKBENCH_MESSAGES.noPermission);
   assert.match(WORKBENCH_MESSAGES.noPermission, /Modify Metadata Through Metadata API Functions/);
-  assert.equal(plainWorkbenchError(new SfError(400, 'In field: fullName - no CustomField named A.B__c found', 'INVALID_CROSS_REFERENCE_KEY')), WORKBENCH_MESSAGES.noFieldAccess);
+  assert.equal(plainWorkbenchError(new SfError(400, 'In field: fullName - no CustomField named A.B__c found', 'INVALID_CROSS_REFERENCE_KEY')), WORKBENCH_MESSAGES.noField);
   assert.equal(plainWorkbenchError(new SfError(400, 'no Layout named X found', 'INVALID_CROSS_REFERENCE_KEY')), WORKBENCH_MESSAGES.notFound);
   assert.equal(plainWorkbenchError(new SfError(400, 'Label: value too long', 'STRING_TOO_LONG')), 'Label: value too long');
+  assert.equal(plainWorkbenchError(new SfError(400, 'insufficient access rights on cross-reference id', 'INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY')), 'insufficient access rights on cross-reference id', 'other access codes keep their own words');
 });
 
 test('save sends one partial upsert, then reads the value back', async () => {
@@ -99,7 +102,7 @@ test('save sends one partial upsert, then reads the value back', async () => {
   const calls = mockFetch([upsertOk, readReply(back)]);
   const target = { kind: 'picklistValue', object: 'Demo_Widget__c', field: 'Demo_Finish__c', value: 'Matte' };
   const res = await saveWorkbenchTranslation(session, target, 'fr', 'Mat');
-  assert.deepEqual(res, { language: 'fr', saved: 'Mat' });
+  assert.deepEqual(res, { language: 'fr', saved: 'Mat', readBack: true });
   assert.equal(calls.length, 2);
   assert.match(calls[0].url, /\/services\/Soap\/m\/67\.0$/);
   assert.match(calls[0].body, /xmlns:xsi="http:\/\/www\.w3\.org\/2001\/XMLSchema-instance"/);
@@ -118,7 +121,7 @@ test('without the permission the save names it and nothing more is called', asyn
 test('a refused upsert (success false) is an error, not a save', async () => {
   const refused = '<upsertMetadataResponse><result><errors><message>In field: fullName - no CustomField named Demo_Widget__c.Demo_Color__c found</message><statusCode>INVALID_CROSS_REFERENCE_KEY</statusCode></errors><success>false</success></result></upsertMetadataResponse>';
   const calls = mockFetch([refused]);
-  await assert.rejects(saveWorkbenchTranslation(session, { kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Color__c' }, 'fr', 'Teinte'), { message: WORKBENCH_MESSAGES.noFieldAccess });
+  await assert.rejects(saveWorkbenchTranslation(session, { kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Color__c' }, 'fr', 'Teinte'), { message: WORKBENCH_MESSAGES.noField });
   assert.equal(calls.length, 1);
 });
 
@@ -141,5 +144,46 @@ test('loadWorkbenchTranslations reads ten records a call and maps them by langua
   assert.equal(out.fr, 'Couleur');
   assert.equal(out.de, 'Farbe');
   assert.equal(out.da, 'Farve');
-  assert.equal(out.es, null);
+  assert.equal(out.es, undefined, 'no record in that language');
+});
+
+test('a save whose read-back fails still reports the save', async () => {
+  const calls = mockFetch([upsertOk, [503, 'Service Unavailable']]);
+  const res = await saveWorkbenchTranslation(session, { kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Color__c' }, 'fr', 'Teinte');
+  assert.deepEqual(res, { language: 'fr', saved: null, readBack: false });
+  assert.equal(calls.length, 2);
+});
+
+test('an entry Salesforce did not keep (not in the record after the save) is an error', async () => {
+  mockFetch([upsertOk, readReply(COT_FR)]);
+  await assert.rejects(saveWorkbenchTranslation(session, { kind: 'picklistValue', object: 'Demo_Widget__c', field: 'Demo_Region__c', value: 'North' }, 'fr', 'Nord'), { message: WORKBENCH_MESSAGES.notKept });
+});
+
+test('the value is trimmed and loses characters XML does not allow', async () => {
+  const calls = mockFetch([upsertOk, readReply(COT_FR)]);
+  await saveWorkbenchTranslation(session, { kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Color__c' }, 'fr', '  Cou\u000bleur\u0000 ');
+  assert.match(calls[0].body, /<s:label>Couleur<\/s:label>/);
+});
+
+test('a language code that is not one is left out of the read', async () => {
+  const calls = mockFetch([readReply()]);
+  const out = await loadWorkbenchTranslations(session, { kind: 'fieldLabel', object: 'A', field: 'B__c' }, ['fr', 'x-y-z', '']);
+  assert.deepEqual(Object.keys(out), ['fr']);
+  assert.equal(calls.length, 1);
+});
+
+test('forgetSectionTranslations drops one org and language from the org-wide memory', async () => {
+  clearOrgIndexMemory();
+  const index = { at: 1, layouts: [{ object: 'Demo_Widget__c', sections: ['Basics'] }] };
+  const calls = mockFetch([readReply(COT_FR)]);
+  await loadOrgSectionTranslations(session, index, 'fr');
+  await loadOrgSectionTranslations(session, index, 'fr');
+  assert.equal(calls.length, 1, 'kept in memory');
+  forgetSectionTranslations('other.my.salesforce.com', 'fr');
+  await loadOrgSectionTranslations(session, index, 'fr');
+  assert.equal(calls.length, 1, 'another org is not touched');
+  forgetSectionTranslations(session.host, 'fr');
+  await loadOrgSectionTranslations(session, index, 'fr');
+  assert.equal(calls.length, 2, 'read again after a save');
+  clearOrgIndexMemory();
 });
