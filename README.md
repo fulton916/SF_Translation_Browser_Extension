@@ -52,9 +52,17 @@ Log in to Salesforce. Your user needs:
   other than the org default, to name a page layout section by its master name and to confirm a translated
   validation message. Without it, the section card names the text you pointed at, and a translated message
   under a field lists that field's rules from the page area instead of confirming one.
+  Saving a Translation Workbench translation in the panel needs it too (see the next point).
 - **Manage Translation**: to save or remove a custom label translation in the panel (**Edit translations**).
   Without it, the panel shows "Saving needs the Manage Translation permission." and nothing is written.
   Salesforce requires View Setup and Configuration for Manage Translation, so a user who can save can also read.
+- **Modify Metadata Through Metadata API Functions** (or **Modify All Data**): to save a Translation Workbench
+  translation in the panel (field labels, help text, picklist values, record types, actions, validation messages,
+  page layout sections, custom tabs, apps). Manage Translation alone is not enough: Salesforce refuses every Metadata
+  API call without one of these two. Salesforce requires View Setup and Configuration and View Roles and Role
+  Hierarchy with Modify Metadata. Field items also need read access to that field (field-level security).
+  Without the permission, the panel says which one is missing and nothing is saved. Tested on a Developer Edition
+  org with a Minimum Access user.
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
   refuses the save (for example a validation rule on User), the panel shows the reason and nothing is written.
 - For **Go to translation**, the permissions of the screen it opens:
@@ -124,6 +132,20 @@ When only one part cannot be read (for example field permissions), the rows that
 3. The panel reads the value back from the org and shows it under the box. Salesforce pages show the new text
    after Lightning refreshes its label cache, which takes a few minutes.
 4. To delete a translation, click **Remove**, then **Click again to remove**.
+
+### Edit a Translation Workbench translation in the panel
+
+1. On a Translation Workbench card (custom field label or help text, picklist value, record type, action,
+   validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
+   item from the org and shows one box per active translation language. The org default language and inactive
+   languages are not offered. A page layout section shows one set of boxes per page layout that has it.
+2. Type the translation and click **Save**. Only that one translation is saved: the other translations of the
+   object stay as they are (Metadata API `upsertMetadata` with that one entry).
+3. The panel reads the value back from the org and shows it under the box.
+4. There is no **Remove** here: Salesforce keeps a translation when an empty one is saved. Clear it on the
+   Translate page (**Go to translation**).
+5. Not offered for package items (the Override page), standard fields and standard picklists (Rename Tabs and
+   Labels, Standard Value Set), and global value sets: use **Go to translation** for those.
 
 ### Switch your Salesforce language
 
@@ -270,7 +292,7 @@ Each one gets its own branch and PR.
 2. **Phase 2 (done):** "Go to translation" opens the exact screen and auto-fills it.
 3. **Phase 3:** edit the translation inside the panel.
    - **Part 1 (done):** custom label translations through the Tooling API (`ExternalStringLocalization`) (#25).
-   - Part 2: other translation types through the Metadata API (`CustomObjectTranslation`, `Translations`) (#29).
+   - **Part 2 (done):** Translation Workbench translations through the Metadata API (`CustomObjectTranslation`, `Translations`) (#29).
 4. **Phase 4 (done):** coverage report. List every label with a missing translation per active language (#14).
 5. **(done)** Search layout sections, flows, and buttons org-wide (Metadata API `readMetadata`, cached per org for 24 hours) (#24).
 
@@ -283,8 +305,10 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
 
 ## Known limits
 
-- **Edit translations** saves custom label translations only. Other translation types use **Go to translation** (#29).
-  A user set up only as a translator for a language (Translation Settings), without Manage Translation, is not tested.
+- **Edit translations** saves custom label translations and the Translation Workbench items listed above. Package
+  items, standard fields, standard picklists, global value sets and record data use **Go to translation**.
+  A user set up only as a translator for a language (Translation Settings), without Manage Translation, is not tested
+  for custom labels. For Workbench items such a user needs Modify Metadata (see Requirements).
 - Fields, picklists, record types, and actions are searched for the object on the current page only. In a
   related list's rows, the child object's field labels are searched too.
 - Page layout sections, custom buttons and links, and screen flows are searched org-wide when the current
@@ -389,8 +413,9 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
 | `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
-| `src/sfApi.js` | REST and Tooling API queries, and the write helper (`sfWrite`) |
+| `src/sfApi.js` | REST, Tooling and Metadata API calls, the write helper (`sfWrite`) and the Workbench save (`saveWorkbenchTranslation`) |
 | `src/labelEdit.js` | Custom label translation editor: requests, plain-word errors, save and read back (unit tested) |
+| `src/workbenchEdit.js` | Translation Workbench editor: which cards can be saved, the languages and values to show, save and read back (unit tested) |
 | `src/myLanguage.js` | Switch my language: reads and saves the signed-in user's own language, remembers the one before the first switch (unit tested) |
 | `src/popup.html`, `src/popup.js` | Toolbar menu: opens the missing translations report or the test log |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
