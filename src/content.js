@@ -489,8 +489,8 @@
       send: (op, text) =>
         ask({ type: 'sftl:labelEdit', op, labelId: r.goto.labelId, language: lang.code, value: op === 'remove' ? null : text }, 30000).then((res) => {
           if (res?.error) throw new Error(res.error);
-          // Show the org's values, read back after the write.
-          renderLabelEditor(box, r, res.editor);
+          // Show the org's values, read back after the write; text typed in the other boxes stays.
+          keepTyped(box, () => renderLabelEditor(box, r, res.editor));
           showRowStatus(
             box,
             lang.code,
@@ -503,6 +503,19 @@
         }),
       onError: (op, e) => logEvent('error', 'panel', `Label ${op} failed: ${e.message}`, { title: r.title, lang: lang.code }),
     });
+  }
+
+  /** Draws the editor again with `draw`, then puts back text typed but not saved in the other boxes. */
+  function keepTyped(box, draw) {
+    const key = (row) => `${row.dataset.group ?? ''}|${row.dataset.lang}`;
+    const typed = new Map([...box.querySelectorAll('.edit-row')].filter((row) => row.querySelector('textarea')?.dataset.dirty === '1').map((row) => [key(row), row.querySelector('textarea').value]));
+    draw();
+    for (const row of box.querySelectorAll('.edit-row')) {
+      const ta = row.querySelector('textarea');
+      if (!ta || !typed.has(key(row))) continue;
+      ta.value = typed.get(key(row));
+      ta.dispatchEvent(new Event('input'));
+    }
   }
 
   /** The saved message on the row of `code` (in group `group`) after the editor was drawn again. */
@@ -551,6 +564,7 @@
     const update = () => {
       count.textContent = `${ta.value.length} / ${max}`;
       save.disabled = !ta.value.trim() || ta.value === (current ?? '');
+      ta.dataset.dirty = ta.value === (current ?? '') ? '' : '1';
     };
     ta.addEventListener('input', update);
     update();
@@ -560,6 +574,8 @@
       if (remove) remove.disabled = true;
       status.className = 'muted edit-status';
       status.textContent = op === 'remove' ? 'Removing…' : 'Saving…';
+      // The row being saved is drawn fresh from the org: it is not typed text to keep.
+      ta.dataset.dirty = '';
       send(op, ta.value).catch((e) => {
         status.className = 'error edit-status';
         status.textContent = e.message;
@@ -596,12 +612,13 @@
     loadWorkbenchEditor(box, r);
   }
 
-  function loadWorkbenchEditor(box, r) {
+  function loadWorkbenchEditor(box, r, after = null) {
     box.replaceChildren(el('div', 'muted', 'Reading the translations…'));
     ask({ type: 'sftl:workbenchEdit', op: 'load', target: r.edit }, 30000)
       .then((res) => {
         if (res?.error) throw new Error(res.error);
         renderWorkbenchEditor(box, r, res);
+        after?.();
       })
       .catch((e) => {
         box.replaceChildren(el('div', 'error', e.message), button('Reload', 'link', 'Read the translations again', () => loadWorkbenchEditor(box, r)));
@@ -631,15 +648,17 @@
           send: (op, text) =>
             ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
               if (res?.error) throw new Error(res.error);
-              if (res.editor) renderWorkbenchEditor(box, r, res.editor);
-              showRowStatus(
-                box,
-                lang.code,
-                !res.readBack
-                  ? 'Saved, but the read-back failed. Click Reload.'
-                  : `Saved. Salesforce now has: "${res.saved}". ${WORKBENCH_CACHE_NOTE}`,
-                i
-              );
+              const message = !res.readBack
+                ? 'Saved, but the read-back failed. Click Reload.'
+                : res.saved == null
+                  ? 'Saved, but Salesforce shows no translation yet. Click Reload.'
+                  : `Saved. Salesforce now has: "${res.saved}". ${WORKBENCH_CACHE_NOTE}`;
+              const show = () => showRowStatus(box, lang.code, message, i);
+              // The editor read again after the save; when that read failed, read it once more.
+              if (res.editor) {
+                keepTyped(box, () => renderWorkbenchEditor(box, r, res.editor));
+                show();
+              } else loadWorkbenchEditor(box, r, show);
             }),
           onError: (op, e) => logEvent('error', 'panel', `Workbench save failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target }),
         });
