@@ -385,6 +385,11 @@ export function loadOrgSectionTranslations(session, index, language) {
   });
 }
 
+/** Forget one org's section translations in `language`, after a save changed them (issue #29). */
+export function forgetSectionTranslations(host, language) {
+  for (const k of translationMemory.keys()) if (k.startsWith(`${host}|${language}|`)) translationMemory.delete(k);
+}
+
 /** Forget the copies in memory (tests). */
 export function clearOrgIndexMemory() {
   memory.clear();
