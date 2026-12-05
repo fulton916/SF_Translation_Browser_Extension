@@ -671,7 +671,7 @@ export async function soapCall(session, kind, header, body) {
   const [path, ns] = kind === 'metadata' ? [`/services/Soap/m/${v}`, 'http://soap.sforce.com/2006/04/metadata'] : [`/services/Soap/u/${v}`, 'urn:partner.soap.sforce.com'];
   const envelope =
     '<?xml version="1.0" encoding="utf-8"?>' +
-    `<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns:s="${ns}">` +
+    `<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s="${ns}">` +
     `<env:Header><s:SessionHeader><s:sessionId>${escapeXml(session.sid)}</s:sessionId></s:SessionHeader>${header}</env:Header>` +
     `<env:Body>${body}</env:Body></env:Envelope>`;
   const res = await fetch(`https://${session.host}${path}`, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8', SOAPAction: '""' }, body: envelope });
@@ -809,4 +809,148 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
   })().catch(() => null);
   describeCache.set(key, { at: Date.now(), promise });
   return promise;
+}
+
+// ---------- saving a Translation Workbench translation (issue #29) ----------
+// Metadata API upsertMetadata with a partial CustomObjectTranslation or Translations record: Salesforce merges it,
+// so only the entry sent changes (dev org, Dec 2026: the whole record read before and after differs only there,
+// even the same field's help text stays). Synchronous, no zip, no deploy to poll.
+// An empty value does not clear a translation, so there is no remove here.
+// Permission (dev org test user): Manage Translation alone is refused. Saving needs "Modify Metadata Through
+// Metadata API Functions" or Modify All Data; field items also need read access to the field.
+
+export const MAX_WORKBENCH_VALUE = 1000;
+const LANGUAGE_CODE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
+const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const FREE_TEXT = new Set(['layout', 'section', 'value']);
+
+export const WORKBENCH_MESSAGES = {
+  noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
+  noFieldAccess: 'Saving a field translation needs read access to that field (field-level security).',
+  empty: 'Type a translation before saving.',
+  tooLong: `A translation holds at most ${MAX_WORKBENCH_VALUE} characters.`,
+  notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',
+};
+
+/**
+ * Where one translation lives. `kind` and its names:
+ * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
+ * recordType / quickAction / validationRule / webLink { object, name }, layoutSection { object, layout, section },
+ * globalQuickAction / customTab / customApplication { name } (these live in the Translations record).
+ * Returns { type, fullName, xml (the upsert entry), read (record XML → current value or null) }.
+ * Throws an Error with plain words when the target is not one this can save.
+ */
+export function workbenchEntry(target, language, value = '') {
+  const t = target || {};
+  if (!LANGUAGE_CODE.test(language || '')) throw new Error('Pick a language.');
+  const val = (tag) => `<s:${tag}>${escapeXml(value)}</s:${tag}>`;
+  const name = (n) => `<s:name>${escapeXml(n)}</s:name>`;
+  const need = (...keys) => {
+    // Layout, section and picklist value are master labels (free text); the rest are API names.
+    for (const k of keys) if (typeof t[k] !== 'string' || !t[k] || (!FREE_TEXT.has(k) && !API_NAME.test(t[k]))) throw new Error(`Unexpected ${k} for a Workbench translation.`);
+  };
+  const named = (blocks, n, drop = []) => blocks.find((b) => xmlValue(dropBlocks(b, drop), 'name') === n);
+  // An untranslated entry reads as an XML comment (<label><!-- Widget --></label>): xmlValue gives null.
+  const own = (b, tag, drop = []) => (b == null ? null : xmlValue(dropBlocks(b, drop), tag));
+  const cot = (xml, read) => ({ type: 'CustomObjectTranslation', fullName: `${t.object}-${language}`, xml, read });
+  const tr = (xml, read) => ({ type: 'Translations', fullName: language, xml, read });
+  // Entries follow the Metadata API schema order (the value tag before <name>, except relationshipLabel).
+  const field = (tag) => cot(`<s:fields>${tag === 'relationshipLabel' ? name(t.field) + val(tag) : val(tag) + name(t.field)}</s:fields>`, (x) => own(named(xmlBlocks(x, 'fields'), t.field, ['picklistValues']), tag, ['picklistValues']));
+  const item = (block, tag) => cot(`<s:${block}>${val(tag)}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), tag));
+  const global = (block) => tr(`<s:${block}>${val('label')}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), 'label'));
+  switch (t.kind) {
+    case 'fieldLabel': return need('object', 'field'), field('label');
+    case 'fieldHelp': return need('object', 'field'), field('help');
+    case 'relationshipLabel': return need('object', 'field'), field('relationshipLabel');
+    case 'picklistValue':
+      need('object', 'field', 'value');
+      return cot(
+        `<s:fields>${name(t.field)}<s:picklistValues><s:masterLabel>${escapeXml(t.value)}</s:masterLabel>${val('translation')}</s:picklistValues></s:fields>`,
+        (x) => {
+          const f = named(xmlBlocks(x, 'fields'), t.field, ['picklistValues']);
+          return own(xmlBlocks(f, 'picklistValues').find((p) => xmlValue(p, 'masterLabel') === t.value), 'translation');
+        }
+      );
+    case 'recordType': return need('object', 'name'), item('recordTypes', 'label');
+    case 'quickAction': return need('object', 'name'), item('quickActions', 'label');
+    case 'webLink': return need('object', 'name'), item('webLinks', 'label');
+    case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
+    case 'layoutSection':
+      need('object', 'layout', 'section');
+      return cot(
+        `<s:layouts><s:layout>${escapeXml(t.layout)}</s:layout><s:sections>${val('label')}<s:section>${escapeXml(t.section)}</s:section></s:sections></s:layouts>`,
+        (x) => {
+          const l = xmlBlocks(x, 'layouts').find((b) => xmlValue(dropBlocks(b, ['sections']), 'layout') === t.layout);
+          return own(xmlBlocks(l, 'sections').find((s) => xmlValue(s, 'section') === t.section), 'label');
+        }
+      );
+    case 'globalQuickAction': return need('name'), global('quickActions');
+    case 'customTab': return need('name'), global('customTabs');
+    case 'customApplication': return need('name'), global('customApplications');
+    default: throw new Error('This kind of translation cannot be saved from the panel.');
+  }
+}
+
+/** upsertMetadata response → nothing when it saved; throws an SfError (code: Salesforce's statusCode) when not. */
+export function checkUpsertResult(xml) {
+  const result = xmlBlocks(xml, 'result')[0];
+  if (result == null) throw new SfError(500, 'Salesforce did not answer the save.');
+  if (xmlValue(dropBlocks(result, ['errors']), 'success') === 'true') return;
+  const err = xmlBlocks(result, 'errors')[0] || '';
+  throw new SfError(400, (xmlValue(err, 'message') || 'Salesforce refused the save.').slice(0, 300), xmlValue(err, 'statusCode'));
+}
+
+/** Salesforce's refusal of a Workbench read or save in plain words. */
+export function plainWorkbenchError(e) {
+  const code = e?.code || '';
+  // "use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions" (dev org).
+  if (/^INSUFFICIENT_ACCESS/.test(code) || /ModifyMetadata/.test(e?.message || '')) return WORKBENCH_MESSAGES.noPermission;
+  // A field the user cannot read: "In field: fullName - no CustomField named Obj.Field__c found" (dev org).
+  if (code === 'INVALID_CROSS_REFERENCE_KEY' && /CustomField/.test(e?.message || '')) return WORKBENCH_MESSAGES.noFieldAccess;
+  if (code === 'INVALID_CROSS_REFERENCE_KEY') return WORKBENCH_MESSAGES.notFound;
+  return e?.message || String(e);
+}
+
+const asWorkbenchError = (e) => {
+  if (e?.status === 401) return e;
+  return new SfError(e?.status || 400, plainWorkbenchError(e), e?.code || null);
+};
+
+/**
+ * The current translation of one target in each of `languages`, read fresh (readMetadata, 10 records a call).
+ * Returns { [language]: value or null }. Throws an SfError in plain words (no permission, …).
+ */
+export async function loadWorkbenchTranslations(session, target, languages) {
+  const entries = (languages || []).map((l) => workbenchEntry(target, l));
+  const out = {};
+  for (let i = 0; i < entries.length; i += 10) {
+    const part = entries.slice(i, i + 10);
+    const names = part.map((e) => `<s:fullNames>${escapeXml(e.fullName)}</s:fullNames>`).join('');
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${part[0].type}</s:type>${names}</s:readMetadata>`).catch((e) => {
+      throw asWorkbenchError(e);
+    });
+    const records = new Map(xmlBlocks(xml, 'records').map((r) => [xmlValue(r, 'fullName'), r]));
+    part.forEach((e, j) => (out[languages[i + j]] = records.has(e.fullName) ? e.read(records.get(e.fullName)) : null));
+  }
+  return out;
+}
+
+/**
+ * Saves one Translation Workbench translation, then reads it back from the org.
+ * Returns { language, saved } where `saved` is the value Salesforce now has (null if the read-back misses it).
+ */
+export async function saveWorkbenchTranslation(session, target, language, value) {
+  const text = String(value ?? '');
+  if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
+  if (text.length > MAX_WORKBENCH_VALUE) throw new Error(WORKBENCH_MESSAGES.tooLong);
+  const e = workbenchEntry(target, language, text);
+  try {
+    checkUpsertResult(await soapCall(session, 'metadata', '', `<s:upsertMetadata><s:metadata xsi:type="s:${e.type}"><s:fullName>${escapeXml(e.fullName)}</s:fullName>${e.xml}</s:metadata></s:upsertMetadata>`));
+  } catch (err) {
+    throw asWorkbenchError(err);
+  }
+  // Translated labels change what these caches hold for this org.
+  for (const cache of [sectionCache, describeCache, masterDescribeCache]) for (const k of cache.keys()) if (k.startsWith(`${session.host}|`)) cache.delete(k);
+  const back = await loadWorkbenchTranslations(session, target, [language]);
+  return { language, saved: back[language] };
 }
