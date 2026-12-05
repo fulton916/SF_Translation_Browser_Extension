@@ -6,6 +6,7 @@ import { locate, contextObjects, objectFromTitle, buildGotoUrl, normalize, match
 import { loadOrgIndex, loadOrgSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
+import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
 
@@ -216,6 +217,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })
     .catch((e) => {
       log('error', 'label-edit', `${op} failed: ${e.message || e}`, { page, details: { labelId, language, code: e.code || null }, stack: e.stack });
+      sendResponse({ error: e.message || String(e) });
+    });
+  return true;
+});
+
+// Panel Translation Workbench editor (issue #29): op 'load' reads the item's translations in every active
+// language; 'save' writes one language (Metadata API upsertMetadata), then reads them back. Plain-word errors.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'sftl:workbenchEdit' || !sender.tab) return;
+  const page = pathOf(sender.tab.url);
+  const { op, target, language, value } = msg;
+  getSession(sender.tab.url)
+    .then((session) => {
+      if (op === 'load') return loadWorkbenchEditor(session, target);
+      if (op === 'save') return saveWorkbenchEdit(session, target, language, value);
+      throw new Error(`Unknown Workbench edit: ${op}`);
+    })
+    .then((res) => {
+      if (op === 'save') log('info', 'workbench-edit', `Saved ${language} translation of ${target?.kind} ${[target?.object, target?.field, target?.name, target?.layout, target?.section].filter(Boolean).join(' / ')}`, { page, details: { target, language, length: value?.length ?? null, readBack: res.readBack } });
+      sendResponse(res);
+    })
+    .catch((e) => {
+      log('error', 'workbench-edit', `${op} failed: ${e.message || e}`, { page, details: { target, language, code: e.code || null }, stack: e.stack });
       sendResponse({ error: e.message || String(e) });
     });
   return true;
@@ -480,6 +504,11 @@ async function lookup({ text, hints, urls, refresh = false }) {
   }
   return {
     ...located,
+    // Translation Workbench cards the panel can save (issue #29): the item to save, for the edit box.
+    results: (located.results || []).map((r) => {
+      const edit = workbenchTarget(r);
+      return edit ? { ...r, edit } : r;
+    }),
     orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows } : null,
     hints,
     contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,

@@ -1,0 +1,116 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Edit a Translation Workbench translation from the panel (issue #29, README Roadmap Phase 3 part 2).
+// The save itself is sfApi.saveWorkbenchTranslation (Metadata API upsertMetadata with one entry).
+// Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
+// read access to the field (dev org test user, Dec 2026).
+
+import { SfError, queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError } from './sfApi.js';
+import { SOURCE } from './locator.js';
+import { forgetSectionTranslations } from './orgIndex.js';
+import { activeLanguages } from './report.js';
+
+const API = /^[A-Za-z][A-Za-z0-9_]*$/;
+const CUSTOM_FIELD = /__c$/;
+
+/**
+ * The save target of one locator result, or null when the panel cannot save it (Override page, package
+ * items, standard fields and picklists, global value sets, standard apps). Pure, unit tested.
+ * Result keys: field:Obj.Field, help:Obj.Field, picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id,
+ * tab:Name, app:Name, section:Obj.Name, area:layoutSection.
+ */
+export function workbenchTarget(r) {
+  const g = r?.goto;
+  if (!g || g.page !== 'workbench' || r.source !== SOURCE.WORKBENCH || typeof r.key !== 'string') return null;
+  const [kind, rest = ''] = [r.key.slice(0, r.key.indexOf(':')), r.key.slice(r.key.indexOf(':') + 1)];
+  const dot = rest.indexOf('.');
+  const object = dot > 0 ? rest.slice(0, dot) : null;
+  const after = dot > 0 ? rest.slice(dot + 1) : '';
+  const ok = (t) => (Object.entries(t).every(([k, v]) => k === 'kind' || k === 'value' || k === 'section' || (typeof v === 'string' && API.test(v))) ? t : null);
+  switch (kind) {
+    case 'field':
+      if (g.componentLabel !== 'Custom Field' || !CUSTOM_FIELD.test(after)) return null;
+      return ok({ kind: g.aspect === 'relationshiplabel' ? 'relationshipLabel' : 'fieldLabel', object, field: after });
+    case 'help':
+      return g.componentLabel === 'Custom Field' && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
+    case 'picklist': {
+      // The value is the field's own; the Workbench row (rows[0]) is its master label.
+      if (g.componentLabel !== 'Picklist Value') return null;
+      const field = after.slice(0, after.indexOf('.') > 0 ? after.indexOf('.') : undefined);
+      const value = g.rows?.[0];
+      return CUSTOM_FIELD.test(field) && value ? ok({ kind: 'picklistValue', object, field, value }) : null;
+    }
+    case 'rt':
+      return g.componentLabel === 'Record Type' ? ok({ kind: 'recordType', object, name: after }) : null;
+    case 'qa': {
+      if (g.componentLabel !== 'Action') return null;
+      const name = rest.split('.').pop();
+      return !g.object || g.object === 'Global' ? ok({ kind: 'globalQuickAction', name }) : ok({ kind: 'quickAction', object: g.object, name });
+    }
+    case 'vr':
+      return g.componentLabel === 'Validation Error Message' && g.object ? ok({ kind: 'validationRule', object: g.object, name: g.rows?.[0] || '' }) : null;
+    case 'tab':
+      return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
+    case 'app':
+      // Standard and package apps carry a prefix in Translations that the key leaves out: only "App <Name>".
+      return g.componentLabel === 'App' && r.title === `App ${rest}` ? ok({ kind: 'customApplication', name: rest }) : null;
+    case 'section':
+      return g.componentLabel === 'Layout Section' && after ? ok({ kind: 'layoutSection', object, section: after }) : null;
+    case 'area': {
+      if (rest !== 'layoutSection' || !g.object || !g.rows?.length) return null;
+      return ok({ kind: 'layoutSection', object: g.object, section: g.rows[0] });
+    }
+    default:
+      return null;
+  }
+}
+
+/** The page layouts of `object` that hold a section named `section` (master name), read from a CustomObjectTranslation. */
+export function layoutsWithSection(xml, section) {
+  return xmlBlocks(xml, 'layouts')
+    .filter((b) => xmlBlocks(b, 'sections').some((s) => xmlValue(s, 'section') === section))
+    .map((b) => xmlValue(dropBlocks(b, ['sections']), 'layout'))
+    .filter(Boolean);
+}
+
+const asPlain = (e) => (e?.status === 401 || !(e instanceof SfError) ? e : new SfError(e.status, plainWorkbenchError(e), e.code));
+
+/**
+ * Everything the panel editor shows, read fresh: the languages to offer (active, not the org default) and,
+ * for each place the text lives, its translation in each language. A layout section can be in several page
+ * layouts, each with its own translation: one item per layout.
+ * Returns { languages: [{ code, name }], items: [{ layout, target, values: { [code]: value or null } }] }.
+ */
+export async function loadWorkbenchEditor(session, target) {
+  const [[org], rows] = await Promise.all([queryAll(session, 'SELECT LanguageLocaleKey FROM Organization'), queryAll(session, 'SELECT Language, IsActive FROM Translation')]).catch((e) => {
+    if (e?.code === 'INVALID_TYPE') throw new SfError(400, 'Translation Workbench is off in this org, so there are no translation languages.');
+    throw e;
+  });
+  const languages = activeLanguages(rows, org?.LanguageLocaleKey);
+  if (!languages.length) return { languages, items: [] };
+  let targets = [target];
+  if (target.kind === 'layoutSection' && !target.layout) {
+    if (!API.test(target.object || '')) throw new Error('Unexpected object for a Workbench translation.');
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${escapeXml(`${target.object}-${languages[0].code}`)}</s:fullNames></s:readMetadata>`).catch((e) => {
+      throw asPlain(e);
+    });
+    targets = layoutsWithSection(xml, target.section).map((layout) => ({ ...target, layout }));
+    if (!targets.length) throw new SfError(404, `No page layout of ${target.object} has a section named "${target.section}". Click Refresh org data.`);
+  }
+  const codes = languages.map((l) => l.code);
+  const items = [];
+  for (const t of targets) {
+    const values = await loadWorkbenchTranslations(session, t, codes);
+    items.push({ layout: t.layout || null, target: t, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) });
+  }
+  return { languages, items };
+}
+
+/** Saves one language's translation, then reads the editor back. Returns { editor, language, saved, readBack }. */
+export async function saveWorkbenchEdit(session, target, language, value) {
+  const res = await saveWorkbenchTranslation(session, target, language, value);
+  if (target.kind === 'layoutSection') forgetSectionTranslations(session.host, language);
+  const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
+  return { ...res, editor };
+}

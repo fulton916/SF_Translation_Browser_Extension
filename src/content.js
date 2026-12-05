@@ -420,6 +420,11 @@
         })
       );
     }
+    if (r.edit) {
+      actions.append(
+        button('Edit translations', 'btn secondary', 'Type and save the translations of this item here', (ev) => toggleWorkbenchEditor(c, r, ev.currentTarget))
+      );
+    }
     if (r.goto?.page === 'label' && r.goto.labelId) {
       actions.append(
         button('Edit translations', 'btn secondary', "Type and save this label's translations here", (ev) => toggleLabelEditor(c, r, ev.currentTarget))
@@ -476,20 +481,60 @@
   }
 
   function languageRow(box, r, lang) {
+    return translationRow({
+      lang,
+      current: lang.value,
+      max: MAX_LABEL_VALUE,
+      removable: !!lang.id,
+      send: (op, text) =>
+        ask({ type: 'sftl:labelEdit', op, labelId: r.goto.labelId, language: lang.code, value: op === 'remove' ? null : text }, 30000).then((res) => {
+          if (res?.error) throw new Error(res.error);
+          // Show the org's values, read back after the write.
+          renderLabelEditor(box, r, res.editor);
+          showRowStatus(
+            box,
+            lang.code,
+            op === 'remove'
+              ? `Removed. Salesforce has no ${lang.name} translation for this label now. ${CACHE_NOTE}`
+              : res.saved == null
+                ? 'Saved, but the read-back did not return it yet. Click Reload.'
+                : `Saved. Salesforce now has: "${res.saved}". ${CACHE_NOTE}`
+          );
+        }),
+      onError: (op, e) => logEvent('error', 'panel', `Label ${op} failed: ${e.message}`, { title: r.title, lang: lang.code }),
+    });
+  }
+
+  /** The saved message on the row of `code` (in group `group`) after the editor was drawn again. */
+  function showRowStatus(box, code, text, group = null) {
+    const fresh = [...box.querySelectorAll('.edit-row')].find((x) => x.dataset.lang === code && (group == null || x.dataset.group === String(group)));
+    const msg = fresh?.querySelector('.edit-status');
+    if (!msg) return;
+    msg.className = 'ok edit-status';
+    msg.textContent = text;
+  }
+
+  /**
+   * One language's text box with Save (and Remove when `removable`): the editor row of #25, shared by the custom
+   * label and Translation Workbench editors. `send(op, text)` writes and draws the editor again; when it
+   * fails, the row shows the error and can be used again.
+   */
+  function translationRow({ lang, current, max, removable, send, onError }) {
     const row = el('div', 'edit-row');
     const head = el('div', 'edit-head');
-    head.append(el('span', 'edit-lang', `${lang.name} (${lang.code})`), el('span', 'muted', lang.id ? 'Translated' : 'No translation yet'));
+    head.append(el('span', 'edit-lang', `${lang.name} (${lang.code})`), el('span', 'muted', current != null ? 'Translated' : 'No translation yet'));
     const ta = el('textarea', 'edit-text');
     ta.rows = 2;
-    ta.maxLength = MAX_LABEL_VALUE;
-    ta.value = lang.value ?? '';
+    ta.maxLength = max;
+    ta.value = current ?? '';
+    ta.setAttribute('aria-label', `${lang.name} translation`);
     const count = el('span', 'muted edit-count');
     const status = el('div', 'muted edit-status');
-    const save = button('Save', 'btn', `Save the ${lang.name} translation in Salesforce`, () => send('save'));
+    const save = button('Save', 'btn', `Save the ${lang.name} translation in Salesforce`, () => run('save'));
     const acts = el('div', 'actions');
     acts.append(save);
     let remove = null;
-    if (lang.id) {
+    if (removable) {
       remove = button('Remove', 'btn secondary', `Delete the ${lang.name} translation in Salesforce`, () => {
         // Two clicks: a removed translation can only be typed again.
         if (remove.dataset.armed !== '1') {
@@ -498,55 +543,110 @@
           status.textContent = '';
           return;
         }
-        send('remove');
+        run('remove');
       });
       acts.append(remove);
     }
     acts.append(count);
     const update = () => {
-      count.textContent = `${ta.value.length} / ${MAX_LABEL_VALUE}`;
-      save.disabled = !ta.value.trim() || ta.value === (lang.value ?? '');
+      count.textContent = `${ta.value.length} / ${max}`;
+      save.disabled = !ta.value.trim() || ta.value === (current ?? '');
     };
     ta.addEventListener('input', update);
     update();
 
-    function send(op) {
+    function run(op) {
       save.disabled = true;
       if (remove) remove.disabled = true;
       status.className = 'muted edit-status';
       status.textContent = op === 'remove' ? 'Removing…' : 'Saving…';
-      ask({ type: 'sftl:labelEdit', op, labelId: r.goto.labelId, language: lang.code, value: op === 'remove' ? null : ta.value }, 30000)
-        .then((res) => {
-          if (res?.error) throw new Error(res.error);
-          // Show the org's values, read back after the write.
-          renderLabelEditor(box, r, res.editor);
-          const fresh = [...box.querySelectorAll('.edit-row')].find((x) => x.dataset.lang === lang.code);
-          const msg = fresh?.querySelector('.edit-status');
-          if (!msg) return;
-          msg.className = 'ok edit-status';
-          msg.textContent =
-            op === 'remove'
-              ? `Removed. Salesforce has no ${lang.name} translation for this label now. ${CACHE_NOTE}`
-              : res.saved == null
-                ? 'Saved, but the read-back did not return it yet. Click Reload.'
-                : `Saved. Salesforce now has: "${res.saved}". ${CACHE_NOTE}`;
-        })
-        .catch((e) => {
-          status.className = 'error edit-status';
-          status.textContent = e.message;
-          update();
-          if (remove) {
-            remove.disabled = false;
-            remove.dataset.armed = '';
-            remove.textContent = 'Remove';
-          }
-          logEvent('error', 'panel', `Label ${op} failed: ${e.message}`, { title: r.title, lang: lang.code });
-        });
+      send(op, ta.value).catch((e) => {
+        status.className = 'error edit-status';
+        status.textContent = e.message;
+        update();
+        if (remove) {
+          remove.disabled = false;
+          remove.dataset.armed = '';
+          remove.textContent = 'Remove';
+        }
+        onError?.(op, e);
+      });
     }
 
     row.dataset.lang = lang.code;
     row.append(head, ta, acts, status);
     return row;
+  }
+
+  // ---------- Translation Workbench editor (issue #29): save through the Metadata API ----------
+
+  const MAX_WORKBENCH_VALUE = 1000;
+  const WORKBENCH_CACHE_NOTE = 'Salesforce pages in that language show the new text after a reload; Lightning can take a few minutes to refresh its label cache.';
+
+  function toggleWorkbenchEditor(c, r, b) {
+    const open = c.querySelector('.editor');
+    if (open) {
+      open.remove();
+      b.textContent = 'Edit translations';
+      return;
+    }
+    b.textContent = 'Close editor';
+    const box = el('div', 'editor');
+    c.append(box);
+    loadWorkbenchEditor(box, r);
+  }
+
+  function loadWorkbenchEditor(box, r) {
+    box.replaceChildren(el('div', 'muted', 'Reading the translations…'));
+    ask({ type: 'sftl:workbenchEdit', op: 'load', target: r.edit }, 30000)
+      .then((res) => {
+        if (res?.error) throw new Error(res.error);
+        renderWorkbenchEditor(box, r, res);
+      })
+      .catch((e) => {
+        box.replaceChildren(el('div', 'error', e.message), button('Reload', 'link', 'Read the translations again', () => loadWorkbenchEditor(box, r)));
+      });
+  }
+
+  function renderWorkbenchEditor(box, r, ed) {
+    const head = el('div', 'edit-head');
+    head.append(
+      el('span', 'muted', 'Saved in Salesforce through the Metadata API, one translation at a time.'),
+      button('Reload', 'link', 'Read the translations again from Salesforce', () => loadWorkbenchEditor(box, r))
+    );
+    box.replaceChildren(head);
+    if (!ed.languages.length) {
+      box.append(el('div', 'muted', 'No active translation languages besides the org default language. Setup → Translation Language Settings adds and activates them.'));
+      return;
+    }
+    ed.items.forEach((item, i) => {
+      // A section name is in each page layout that has it, with its own translation there.
+      if (item.layout) box.append(el('div', 'edit-lang', `Page layout: ${item.layout}`));
+      for (const lang of ed.languages) {
+        const row = translationRow({
+          lang,
+          current: item.values[lang.code],
+          max: MAX_WORKBENCH_VALUE,
+          removable: false,
+          send: (op, text) =>
+            ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
+              if (res?.error) throw new Error(res.error);
+              if (res.editor) renderWorkbenchEditor(box, r, res.editor);
+              showRowStatus(
+                box,
+                lang.code,
+                !res.readBack
+                  ? 'Saved, but the read-back failed. Click Reload.'
+                  : `Saved. Salesforce now has: "${res.saved}". ${WORKBENCH_CACHE_NOTE}`,
+                i
+              );
+            }),
+          onError: (op, e) => logEvent('error', 'panel', `Workbench save failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target }),
+        });
+        row.dataset.group = String(i);
+        box.append(row);
+      }
+    });
   }
 
   // ---------- the user's own Salesforce language (issue #46) ----------
