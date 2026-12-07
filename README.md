@@ -156,7 +156,7 @@ When only one part cannot be read (for example field permissions), the rows that
 3. The panel reads the value back from the org and shows it under the box.
 4. There is no **Remove** here: Salesforce keeps a translation when an empty one is saved. Clear it on the
    Translate page (**Go to translation**).
-5. Not offered for package items (the Override page), standard fields and standard picklists (Rename Tabs and
+5. Not offered for package items that are translated on the Override page, standard fields and standard picklists (Rename Tabs and
    Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list titles
    (**Related List Label**): use **Go to translation** for those.
 
@@ -319,8 +319,8 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
 
 ## Known limits
 
-- **Edit translations** saves custom label translations and the Translation Workbench items listed above. Package
-  items, standard fields, standard picklists, global value sets and record data use **Go to translation**.
+- **Edit translations** saves custom label translations and the Translation Workbench items listed above. Override
+  page items, standard fields, standard picklists, global value sets and record data use **Go to translation**.
   A user set up only as a translator for a language (Translation Settings), without Manage Translation, is not tested
   for custom labels. For Workbench items such a user needs Modify Metadata (see Requirements).
 - Fields, picklists, record types, and actions are searched for the object on the current page only. In a
