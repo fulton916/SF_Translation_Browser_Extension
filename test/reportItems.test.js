@@ -397,15 +397,15 @@ test('CSV: header, one row per item, quoting, formula guard, BOM and CRLF', asyn
   const csv = toCsv(
     [
       { language: 'fr', type: ITEM_TYPE.FIELD_LABEL, objectLabel: 'Gadget', name: 'Demo_Gadget__c.Demo_Color__c', master: 'Coat, Color', translation: 'Couleur' },
-      { language: 'de', type: ITEM_TYPE.CUSTOM_LABEL, objectLabel: null, name: 'Demo_Bye', master: 'Tschüss' },
+      { language: 'de', type: ITEM_TYPE.CUSTOM_LABEL, objectLabel: null, name: 'Demo_Bye', master: 'Tschüss', change: 'New, missing' },
     ],
     { languageNames: { fr: 'French' }, pageOf: (i) => (i.language === 'fr' ? 'https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home' : '') }
   );
   assert.ok(csv.startsWith('\uFEFF'));
   const lines = csv.slice(1).split('\r\n');
   assert.equal(lines[0], CSV_COLUMNS.join(','));
-  assert.equal(lines[1], 'fr,French,Field label,Gadget,Demo_Gadget__c.Demo_Color__c,"Coat, Color",Couleur,https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home');
-  assert.equal(lines[2], 'de,German,Custom label,,Demo_Bye,Tschüss,,');
+  assert.equal(lines[1], 'fr,French,Field label,Gadget,Demo_Gadget__c.Demo_Color__c,"Coat, Color",Couleur,https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home,');
+  assert.equal(lines[2], 'de,German,Custom label,,Demo_Bye,Tschüss,,,"New, missing"');
   assert.equal(lines[3], '');
 });
 

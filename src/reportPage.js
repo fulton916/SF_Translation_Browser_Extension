@@ -10,6 +10,7 @@ import { buildGotoUrl, languageName } from './locator.js';
 import { loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
+import { CHANGE, RUNS_PREFIX, changeKey, compareRun, keepSnapshot, notCheckedParts, optionsKey, runsKey } from './reportCompare.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
@@ -32,6 +33,12 @@ let session = null;
 let access = null; // "Only what … users can see": Map code → loadLanguageAccess entry, read when first turned on
 let scoped = null; // scopeItems(report.items, access)
 let runId = 0; // a new run drops what an older run's access read returns
+// What changed since the last run (issue #76). `kept`: { at, entries, saved } with the runs kept in chrome.storage.local
+// before this run (entries: code -> entry) and what this run added (saved); null: nothing to compare or keep.
+let kept = null;
+let compared = new Map(); // optionsKey -> compareRun result of this run
+let forgotten = false; // "Forget earlier runs" was clicked after this run
+const SCOPE_PART = 'What users can see'; // a scoped run's part that was not (fully) read for a language
 
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
@@ -56,6 +63,10 @@ async function run() {
   runId++;
   access = null;
   scoped = null;
+  kept = null;
+  compared = new Map();
+  forgotten = false;
+  $('forget').disabled = true;
   $('scope-info').hidden = true;
   const started = Date.now();
   try {
@@ -69,6 +80,8 @@ async function run() {
       warnings: report.warnings,
     });
     render();
+    await readKept(report, started);
+    await compareAndKeep(report, false);
     if ($('f-scope').checked) await loadScope();
   } catch (e) {
     $('status').textContent = '';
@@ -94,6 +107,9 @@ function render() {
       const ul = el('ul');
       for (const t of ITEM_TYPES) if (l.byType[t]) ul.append(el('li', null, `${t}: ${l.byType[t]}`));
       card.append(ul);
+      const since = el('div', 'since status');
+      since.dataset.lang = l.code;
+      card.append(since);
       return card;
     })
   );
@@ -107,12 +123,21 @@ function render() {
     ...report.languages.map((l) => new Option(l.name, l.code))
   );
   if ([...langSel.options].some((o) => o.value === keep)) langSel.value = keep;
-  const types = ITEM_TYPES.filter((t) => report.items.some((i) => i.type === t));
-  $('f-type').replaceChildren(new Option('All types', ''), ...types.map((t) => new Option(t, t)));
+  fillTypes();
   $('filters').hidden = false;
   $('table-wrap').hidden = false;
   shownCount = PAGE_SIZE;
   renderRows();
+}
+
+/** The Type choices: the types of this run's rows and of rows gone since the last run; the choice stays. */
+function fillTypes() {
+  const sel = $('f-type');
+  const keep = sel.value;
+  const have = new Set([...report.items, ...[...compared.values()].flatMap((c) => c.gone)].map((i) => i.type));
+  const types = [...ITEM_TYPES.filter((t) => have.has(t)), ...[...have].filter((t) => !ITEM_TYPES.includes(t)).sort()];
+  sel.replaceChildren(new Option('All types', ''), ...types.map((t) => new Option(t, t)));
+  if (types.includes(keep)) sel.value = keep;
 }
 
 /** Reads what the users of each language can see (once per report), then shows the rows again. */
@@ -129,6 +154,7 @@ async function loadScope() {
     if (mine !== runId) return;
     access = read;
     scoped = scopeItems(forReport.items, access);
+    await compareAndKeep(forReport, true);
     $('status').textContent = before;
     log('info', `Report scope: ${[...access].map(([c, a]) => `${c} ${a.users} users, ${scoped.hidden.get(c) || 0} hidden${a.unchecked.length ? ', not checked' : ''}`).join('; ')}`, {
       unchecked: Object.fromEntries([...access].filter(([, a]) => a.unchecked.length).map(([c, a]) => [c, a.unchecked])),
@@ -147,6 +173,121 @@ async function loadScope() {
       renderRows();
     }
   }
+}
+
+// ---------- what changed since the last run (issue #76): kept in chrome.storage.local, never sent anywhere ----------
+
+/** Reads the runs this computer kept for the report's org and languages, before this run keeps its own. */
+async function readKept(forReport, at) {
+  if (!forReport.orgId || !forReport.languages.length) return;
+  try {
+    const keys = forReport.languages.map((l) => runsKey(forReport.orgId, l.code));
+    const got = await chrome.storage.local.get(keys);
+    kept = { at, entries: Object.fromEntries(forReport.languages.map((l) => [l.code, got[runsKey(forReport.orgId, l.code)]]).filter(([, e]) => e)), saved: {} };
+  } catch (e) {
+    notice('warn', `Earlier runs not read, so this run shows no changes: ${e.message || e}`);
+    log('warn', `Report compare: earlier runs not read: ${e.message || e}`);
+  }
+}
+
+/** Compares this run's rows of one set of options (`forScope`: "Only what … users can see" on) with the kept run, then keeps this one. */
+async function compareAndKeep(forReport, forScope) {
+  if (!kept || forgotten || forReport !== report) return;
+  const options = { scoped: forScope, orgDefault: forReport.orgDefault };
+  const key = optionsKey(options);
+  if (compared.has(key)) return;
+  const rows = forScope ? scoped?.items : forReport.items;
+  if (!rows) return;
+  // A language whose users' access was not (fully) read keeps rows the option would hide: its run is not like a fully scoped one.
+  const notCheckedByLanguage = forScope
+    ? Object.fromEntries(forReport.languages.map((l) => {
+        const a = access?.get(l.code);
+        return [l.code, !a || (a.users && (!a.access || a.unchecked.length)) ? [SCOPE_PART] : []];
+      }))
+    : {};
+  const out = compareRun({ entries: kept.entries, items: rows, languages: forReport.languages, options, notChecked: notCheckedParts(forReport.warnings), notCheckedByLanguage, at: kept.at });
+  compared.set(key, out);
+  fillTypes();
+  const save = {};
+  for (const [code, snapshot] of Object.entries(out.snapshots)) {
+    kept.saved[code] = keepSnapshot(kept.saved[code] || kept.entries[code], snapshot);
+    save[runsKey(forReport.orgId, code)] = kept.saved[code];
+  }
+  try {
+    await chrome.storage.local.set(save);
+    // "Forget earlier runs" was clicked while this run was being kept: forget it too.
+    if (forgotten) return void (await chrome.storage.local.remove(Object.keys(save)));
+    $('forget').disabled = false;
+  } catch (e) {
+    notice('warn', `This run is not kept, so the next run cannot show what changed: ${e.message || e}`);
+    log('warn', `Report compare: run not kept: ${e.message || e}`);
+  }
+  const counts = [...out.results].map(([c, r]) => `${c} ${r.state === 'compared' ? `+${r.translated} -${r.missing} gone ${r.gone}` : r.state}`);
+  log('info', `Report compare (${forScope ? 'scoped' : 'all rows'}): ${counts.join(', ')}`);
+  if (forReport !== report) return;
+  if (report.items.length) renderRows();
+  else showChanges();
+}
+
+/** "Forget earlier runs": removes this org's kept runs from this computer. */
+async function forgetRuns() {
+  const orgId = report?.orgId;
+  if (!orgId) return;
+  $('forget').disabled = true;
+  try {
+    const store = chrome.storage.local;
+    const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
+    const keys = names.filter((k) => k.startsWith(`${RUNS_PREFIX}${orgId}:`));
+    await chrome.storage.local.remove(keys);
+    kept = null;
+    compared = new Map();
+    forgotten = true;
+    if ($('f-show').value === 'changed') $('f-show').value = 'missing';
+    log('info', `Report compare: forgot ${keys.length} kept ${keys.length === 1 ? 'language' : 'languages'} of this org`);
+    if (report.items.length) renderRows();
+    else showChanges();
+  } catch (e) {
+    $('forget').disabled = false;
+    notice('error', `Forget earlier runs: ${e.message || e}`);
+  }
+}
+
+/** This run's comparison for the options the table shows, or null. */
+const currentCompare = () => (report && !masterChosen() ? compared.get(optionsKey({ scoped: scopeOn(), orgDefault: report.orgDefault })) || null : null);
+
+const when = (at) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** One language card's line on what changed since the last run. */
+function changeLine(r, langName) {
+  if (!r) return '';
+  if (r.state === 'first') return 'First run kept on this computer: the next run shows what changed.';
+  if (r.state === 'options') {
+    const why = [];
+    if (!!r.options.scoped !== scopeOn()) why.push(`it had "Only what ${langName} users can see" ${r.options.scoped ? 'on' : 'off'}`);
+    if (r.options.orgDefault && r.options.orgDefault !== report.orgDefault) why.push(`the org default language was ${languageName(r.options.orgDefault) || r.options.orgDefault}`);
+    return `Not compared with the run of ${when(r.at)}: ${why.join(', and ') || 'it used other options'}.`;
+  }
+  if (r.state === 'partial') {
+    const parts = [...new Set([...r.before, ...r.now])].filter((p) => !(r.before.includes(p) && r.now.includes(p)));
+    return `Not compared with the run of ${when(r.at)}: ${parts.join(', ')} not checked in one of the two runs.`;
+  }
+  const bits = [r.translated && `${r.translated} newly translated`, r.missing && `${r.missing} newly missing`, r.gone && `${r.gone} gone`].filter(Boolean);
+  return `Since ${when(r.at)}: ${bits.join(', ') || 'no changes'}.`;
+}
+
+/** The language cards' change lines, the Change column and the "Changed since the last run" choice. */
+function showChanges() {
+  const cmp = currentCompare();
+  const names = new Map((report?.languages || []).map((l) => [l.code, l.name]));
+  for (const d of document.querySelectorAll('.lang .since')) {
+    d.textContent = forgotten ? 'Earlier runs forgotten: the next run is kept to compare with later runs.' : changeLine(cmp?.results.get(d.dataset.lang), names.get(d.dataset.lang) || d.dataset.lang);
+  }
+  const any = !!cmp && [...cmp.results.values()].some((r) => r.state === 'compared');
+  const opt = $('f-show').querySelector('option[value="changed"]');
+  opt.disabled = !any;
+  opt.title = any ? '' : 'No earlier run to compare with: see each language above.';
+  $('th-change').hidden = !any;
+  return any ? cmp : null;
 }
 
 const scopeOn = () => !!report && !masterChosen() && $('f-scope').checked && !!scoped;
@@ -193,10 +334,19 @@ function filtered() {
   const type = $('f-type').value;
   const show = masterChosen() ? 'all' : $('f-show').value;
   const q = $('f-text').value.trim().toLowerCase();
-  const rows = (masterChosen() ? masters : scopeOn() ? scoped.items : report.items).filter(
+  let base = masterChosen() ? masters : scopeOn() ? scoped.items : report.items;
+  const cmp = $('th-change').hidden ? null : currentCompare();
+  if (cmp) {
+    base = base.map((i) => {
+      const change = cmp.changes.get(changeKey(i));
+      return change ? { ...i, change } : i;
+    });
+    if (show === 'changed') base = [...base.filter((i) => i.change), ...cmp.gone];
+  }
+  const rows = base.filter(
     (i) =>
       (!lang || i.language === lang) &&
-      (show === 'all' || (show === 'missing') === !i.translated) &&
+      (show === 'changed' ? !!cmp && !!i.change : show === 'all' || (show === 'missing') === !i.translated) &&
       (!type || i.type === type) &&
       (!q || [i.objectLabel, i.object, i.name, i.master, i.translation].some((v) => String(v || '').toLowerCase().includes(q)))
   );
@@ -218,6 +368,7 @@ function showSort() {
 
 function renderRows() {
   showScope();
+  const withChange = !!showChanges();
   const items = filtered();
   const names = new Map(report.languages.map((l) => [l.code, l.name]));
   names.set(report.orgDefault, languageName(report.orgDefault) || report.orgDefault);
@@ -225,7 +376,7 @@ function renderRows() {
   const show = $('f-show');
   show.disabled = masterChosen();
   show.title = show.disabled ? 'The org default language holds the master texts: nothing is missing there.' : '';
-  const missingCount = items.filter((i) => !i.translated).length;
+  const missingCount = items.filter((i) => i.translated === false).length;
   $('shown').textContent = `${items.length} ${items.length === 1 ? 'row' : 'rows'}${missingCount && missingCount < items.length ? `, ${missingCount} missing` : ''}`;
   $('rows').replaceChildren(
     ...page.map((i) => {
@@ -236,8 +387,9 @@ function renderRows() {
         el('td', null, i.objectLabel || ''),
         el('td', 'api', i.name),
         el('td', 'master', i.master),
-        i.translated ? el('td', 'master', i.translation) : el('td', 'missing', 'Missing')
+        i.translated ? el('td', 'master', i.translation) : i.translated === false ? el('td', 'missing', 'Missing') : el('td')
       );
+      if (withChange) tr.append(el('td', CHANGE_CLASS[i.change] || null, i.change || ''));
       const td = el('td', 'go');
       tr.append(td);
       if (!i.goto) return tr;
@@ -250,7 +402,7 @@ function renderRows() {
   );
   const more = $('more-wrap');
   more.replaceChildren();
-  if (!items.length) more.append(el('div', 'empty', 'Nothing matches the filter.'));
+  if (!items.length) more.append(el('div', 'empty', $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
   else if (items.length > page.length) {
     const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, items.length - page.length)} more (${items.length - page.length} not shown)`);
     b.addEventListener('click', () => {
@@ -260,6 +412,8 @@ function renderRows() {
     more.append(b);
   }
 }
+
+const CHANGE_CLASS = { [CHANGE.TRANSLATED]: 'chg-translated', [CHANGE.NEW_MISSING]: 'chg-missing', [CHANGE.LOST]: 'chg-missing', [CHANGE.GONE]: 'chg-gone' };
 
 /** The Type cell; with the option on, a row the access rules do not decide says "not scoped" and why. */
 function typeCell(i) {
@@ -301,7 +455,8 @@ function exportCsv() {
   const url = URL.createObjectURL(new Blob([toCsv(items, { languageNames: names, pageOf })], { type: 'text/csv;charset=utf-8' }));
   const a = el('a');
   a.href = url;
-  const prefix = !masterChosen() && $('f-show').value === 'missing' ? 'missing-translations' : 'translations';
+  const show = masterChosen() ? 'all' : $('f-show').value;
+  const prefix = show === 'missing' ? 'missing-translations' : show === 'changed' ? 'translation-changes' : 'translations';
   a.download = `${prefix}-${new URL(origin).hostname.split('.')[0]}-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.append(a);
   a.click();
@@ -312,6 +467,9 @@ function exportCsv() {
 
 $('run').addEventListener('click', run);
 $('csv').addEventListener('click', exportCsv);
+$('forget').addEventListener('click', () => {
+  if (confirm('Forget the runs of this org kept on this computer? The next run then has nothing to compare with.')) forgetRuns();
+});
 $('f-scope').addEventListener('change', async () => {
   if ($('f-scope').checked && !access) {
     showScope();

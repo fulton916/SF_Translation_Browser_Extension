@@ -25,11 +25,11 @@ import {
 /**
  * The org default language and the active Translation Workbench languages besides it.
  * The Translation object holds one row per Workbench language with IsActive (dev org, checked live).
- * Returns { orgDefault, languages: [{ code, name }] }. Throws an SfError when the languages cannot be read.
+ * Returns { orgId, orgDefault, languages: [{ code, name }] }. Throws an SfError when the languages cannot be read.
  */
 export async function loadActiveLanguages(session) {
   const [org, rows] = await Promise.all([
-    queryAll(session, 'SELECT LanguageLocaleKey FROM Organization'),
+    queryAll(session, 'SELECT Id, LanguageLocaleKey FROM Organization'),
     queryAll(session, 'SELECT Language, IsActive FROM Translation').catch((e) => {
       if (e?.status === 401) throw e;
       // The Translation object exists only while Translation Workbench is on.
@@ -37,7 +37,7 @@ export async function loadActiveLanguages(session) {
     }),
   ]);
   const orgDefault = org[0]?.LanguageLocaleKey || null;
-  return { orgDefault, languages: activeLanguages(rows, orgDefault) };
+  return { orgId: org[0]?.Id || null, orgDefault, languages: activeLanguages(rows, orgDefault) };
 }
 
 const API_NAME = /^[A-Za-z0-9_]+$/;
@@ -107,13 +107,13 @@ export function editedLayoutObjects(layouts) {
 /**
  * Every checked item of the active languages, and the summary (report.js summarize).
  * `onProgress(text)`: a short status line while it reads. Read-only.
- * Returns { orgDefault, languages, items, missing, warnings }.
+ * Returns { orgId, orgDefault, languages, items, missing, warnings }.
  */
 export async function loadMissingTranslations(session, { onProgress } = {}) {
   const say = (t) => onProgress?.(t);
   say('Reading the active languages…');
-  const { orgDefault, languages } = await loadActiveLanguages(session);
-  if (!languages.length) return { orgDefault, ...summarize([], []), warnings: [] };
+  const { orgId, orgDefault, languages } = await loadActiveLanguages(session);
+  if (!languages.length) return { orgId, orgDefault, ...summarize([], []), warnings: [] };
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
   const warnings = [];
@@ -212,7 +212,7 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
       }
     }
   }
-  return { orgDefault, ...summarize(languages, items), warnings };
+  return { orgId, orgDefault, ...summarize(languages, items), warnings };
 }
 
 /**

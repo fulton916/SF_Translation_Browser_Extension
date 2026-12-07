@@ -111,6 +111,13 @@ section names and action labels (Salesforce translates them), page layout sectio
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
+**What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
+language had and which of them were translated: item names only, not the translations, and nothing is sent anywhere. It keeps the latest
+run per org, language and options. The next run shows on each language card what changed since then (newly translated, newly missing,
+gone), and **Show → Changed since the last run** lists those rows with a **Change** column, which the CSV export also has. A run is
+compared only with one that used the same options (**Only what … users can see**, org default language), and only when both runs
+read the same parts of the org; otherwise the card says why it is not compared. **Forget earlier runs** removes this org's kept runs.
+
 **Only what [language] users can see** hides rows that no active user with that language (or one of its regional variants,
 such as French (Canada) for French) can see. It reads their profiles,
 permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
@@ -420,6 +427,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/popup.html`, `src/popup.js` | Toolbar menu: opens the missing translations report or the test log |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries and readMetadata) |
+| `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |

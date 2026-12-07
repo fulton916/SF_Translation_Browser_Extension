@@ -55,6 +55,10 @@
     #scope-info div { margin-bottom: 2px; }
     .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; }
     .foot { color: var(--muted); font-size: 12px; margin-top: 12px; }
+    .lang .since { margin-top: 6px; font-size: 13px; }
+    td.chg-translated { color: var(--ok); white-space: nowrap; }
+    td.chg-missing { color: var(--warn); white-space: nowrap; }
+    td.chg-gone { color: var(--muted); white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -63,6 +67,7 @@
     <p class="sub" id="org">Reads only: nothing in the org changes.</p>
     <div class="bar">
       <button id="run" class="primary">Run again</button>
+      <button id="forget" disabled title="Removes the runs of this org kept on this computer to show what changed">Forget earlier runs</button>
       <span class="status" id="status"></span>
     </div>
     <div id="notices"></div>
@@ -73,6 +78,7 @@
         <option value="missing" selected>Missing only</option>
         <option value="translated">Translated only</option>
         <option value="all">Missing and translated</option>
+        <option value="changed" disabled>Changed since the last run</option>
       </select>
       <select id="f-type" aria-label="Type"></select>
       <input type="search" id="f-text" placeholder="Filter by object, API name, master text or translation" aria-label="Filter">
@@ -90,6 +96,7 @@
           <th><button class="sort" data-key="name">API name</button></th>
           <th><button class="sort" data-key="master">Master text</button></th>
           <th><button class="sort" data-key="translation">Translation</button></th>
+          <th id="th-change" hidden><button class="sort" data-key="change">Change</button></th>
           <th></th>
         </tr></thead>
         <tbody id="rows"></tbody>
@@ -99,6 +106,7 @@
     <p class="foot">Checked: custom labels, custom field labels and help texts, picklist values (custom fields and global value sets), related list labels, record types, messages of active validation rules, page layout sections, object quick actions, buttons and links, custom object tabs and web tabs.
       Not checked: global quick actions, help texts of standard fields, and page layout sections named "Custom Links". Salesforce's own section names and action labels are not listed: Salesforce translates them.
       "Only what … users can see" reads the profiles, permission sets and permission set groups (muting applied) of the active users with that language. It hides object tabs, field labels, help texts, picklist values and related list labels nobody of them can read, validation messages of objects nobody of them can create or edit, record types of objects nobody of them can read, and layout sections, buttons, links and quick actions of such objects or on no page layout their profiles assign (for any record type). Custom labels, global value set values, list buttons, and buttons and quick actions a Lightning record page lists (Dynamic Actions) stay, marked "not scoped".
+      After each run, the report keeps on this computer which items each language had and which of them were translated (item names only, not the translations), one run per org, language and option, and shows on the next run what changed since then. Nothing is sent anywhere. "Forget earlier runs" removes them.
       Managed package items are not listed: their translations come with the package, and Translation Workbench → Override changes them.</p>
   </main>
   <script type="module" src="reportPage.js"></script>
