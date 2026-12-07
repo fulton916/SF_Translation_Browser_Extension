@@ -120,7 +120,8 @@ is the flow's label. Only active versions are checked: inactive flows, and flows
 Translations metadata holds only a flow's newest version, so a flow with a version newer than its active one is not checked: a warning
 names it (check it in Translation Workbench with Flow Version set to the active one). Left out: texts that are only a custom label
 (`{!$Label.Name}`, translated in Custom Labels), text templates (Salesforce does not translate them in screen flows), the flow's
-definition name (Translation Workbench shows no row for it), screen components' input values, and the Loading Message. **Go to translation** opens
+definition name (Translation Workbench shows no row for it), screen components' input values, the Loading Message, and Flow Orchestration
+stage and step labels. **Go to translation** opens
 Translation Workbench → Flow and sets the Flow Type, the flow, the Flow Component, the active Flow Version, the screen and screen component,
 and the Aspect, then marks the row.
 

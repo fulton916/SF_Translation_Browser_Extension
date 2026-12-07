@@ -15,16 +15,8 @@
 //   (starts at version 1), then Screen and Screen Component, and Aspect. Text templates are not offered there,
 //   and Salesforce refuses their translation in screen flows; the Definition Name grid shows no row.
 
-import { ITEM_TYPE, slot, isOwnItem } from './report.js';
+import { ITEM_TYPE, slot, isOwnItem, decodeXml } from './report.js';
 import { workbench } from './locator.js';
-
-const XML_ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
-const decodeXml = (s) =>
-  String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
-    if (e[0] !== '#') return XML_ENT[e.toLowerCase()] ?? m;
-    const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
-    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
-  });
 
 /** The top-level <tag> elements of `xml` (their inner XML), nested elements of the same tag kept whole. */
 function children(xml, tag) {
@@ -173,8 +165,9 @@ export function parseFlowTranslations(body) {
 
 /**
  * The active flows of the org's own (`definitions`: FlowDefinitionView rows { ApiName, Label, ActiveVersionId,
- * LatestVersionId, ProcessType, VersionNumber }, VersionNumber being the active version's) whose Translations
- * entry lists text (`listed`: Set of API names). Returns { check: [{ name, label, version, processType }], newer:
+ * LatestVersionId, ProcessType, VersionNumber, DurableId }, VersionNumber being the active version's, DurableId its
+ * FlowDefinition Id) whose Translations entry lists text (`listed`: Set of API names). Returns { check: [{ name, id,
+ * label, version, processType }], newer:
  * [API name] }: `newer` are flows with a version newer than the active one, whose active text the Translations
  * file does not hold.
  */
@@ -185,7 +178,7 @@ export function flowsToCheck(definitions, listed) {
     const name = d?.ApiName;
     if (!name || !/^[A-Za-z0-9_]+$/.test(name) || !isOwnItem(name) || !d.ActiveVersionId || !Number.isInteger(d.VersionNumber) || !listed.has(name)) continue;
     if (d.LatestVersionId && d.LatestVersionId !== d.ActiveVersionId) newer.push(name);
-    else check.push({ name, label: d.Label || name, version: d.VersionNumber, processType: d.ProcessType || null });
+    else check.push({ name, id: d.DurableId || null, label: d.Label || name, version: d.VersionNumber, processType: d.ProcessType || null });
   }
   const byName = (a, b) => a.localeCompare(b);
   return { check: check.sort((a, b) => byName(a.name, b.name)), newer: newer.sort(byName) };
@@ -211,7 +204,8 @@ export function flowItems({ language, flow, master, translation }) {
   const objectLabel = `Flow ${flow.label || flow.name}`;
   const typeLabel = FLOW_TYPE[flow.processType] || null;
   const out = [];
-  const add = (name, text, found, wbArgs) => {
+  // `rowWith`: the grid's other column for this row (Screen, Choice or the error element), told apart from rows of the same text.
+  const add = (name, text, found, wbArgs, rowWith = null) => {
     if (!text || !String(text).trim() || LABEL_ONLY.test(text)) return;
     const t = found?.translation || null;
     const base = workbench({}, { component: 'Flow', row: text, rows: [text] }).goto;
@@ -228,9 +222,10 @@ export function flowItems({ language, flow, master, translation }) {
       // Rich text (<p>…</p>): the grid row is found as stored, and the message names it without its tags.
       goto: {
         ...base,
-        flow: { label: flow.label, name: flow.name, type: typeLabel, version: wbArgs.component === 'Version Name' ? null : flow.version, ...wbArgs },
+        flow: { label: flow.label, name: flow.name, id: flow.id || null, type: typeLabel, version: wbArgs.component === 'Version Name' ? null : flow.version, ...wbArgs },
         rowMatch: /</.test(text) ? 'richText' : null,
         rowLabel: plain(text),
+        rowWith,
       },
     });
   };
@@ -238,7 +233,7 @@ export function flowItems({ language, flow, master, translation }) {
   for (const s of master.screens || []) {
     const tr = translation.screens.get(s.name);
     if (!s.name || !tr) continue;
-    const info = (key, aspect) => add(`.${s.name}: ${aspect}`, s[key], tr[key], { component: 'Screen Info', aspect });
+    const info = (key, aspect) => add(`.${s.name}: ${aspect}`, s[key], tr[key], { component: 'Screen Info', aspect }, s.label || s.name);
     info('helpText', 'Help Text');
     info('pausedText', 'Paused Message');
     info('nextOrFinishButtonLabel', 'Next or Finish Button Label');
@@ -259,8 +254,8 @@ export function flowItems({ language, flow, master, translation }) {
     const tr = translation.choices.get(c.name);
     if (!c.name || !tr) continue;
     add(`.${c.name}: Choice Label`, c.choiceText, tr.choiceText, { component: 'Choice', aspect: 'Field Label' });
-    add(`.${c.name}: Input Label`, c.promptText, tr.promptText, { component: 'Choice', aspect: 'Input Label' });
-    add(`.${c.name}: Error Message`, c.errorMessage, tr.errorMessage, { component: 'Choice', aspect: 'Error Message' });
+    add(`.${c.name}: Input Label`, c.promptText, tr.promptText, { component: 'Choice', aspect: 'Input Label' }, c.choiceText);
+    add(`.${c.name}: Error Message`, c.errorMessage, tr.errorMessage, { component: 'Choice', aspect: 'Error Message' }, c.choiceText);
   }
   for (const s of master.stages || []) {
     if (s.name && translation.stages.has(s.name)) add(`.${s.name}: Stage Label`, s.label, translation.stages.get(s.name), { component: 'Stage' });
@@ -269,7 +264,7 @@ export function flowItems({ language, flow, master, translation }) {
     for (const m of e.messages || []) {
       const key = `${e.name}|${m.field || ''}`;
       if (!e.name || !translation.customErrors.has(key)) continue;
-      add(`.${e.name}${m.field ? `.${m.field}` : ''}: Error Message`, m.errorMessage, translation.customErrors.get(key), { component: 'Custom Error Message' });
+      add(`.${e.name}${m.field ? `.${m.field}` : ''}: Error Message`, m.errorMessage, translation.customErrors.get(key), { component: 'Custom Error Message' }, e.name);
     }
   }
   return out;

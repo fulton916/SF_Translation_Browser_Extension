@@ -44,7 +44,7 @@ export const ITEM_TYPES = Object.values(ITEM_TYPE);
 // ---------- readMetadata XML (Translations, CustomObjectTranslation, GlobalValueSetTranslation) ----------
 
 const XML_ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
-const decodeXml = (s) =>
+export const decodeXml = (s) =>
   String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
     if (e[0] !== '#') return XML_ENT[e.toLowerCase()] ?? m;
     const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));

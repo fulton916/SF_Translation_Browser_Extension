@@ -1258,7 +1258,7 @@
     } else if (p.rows?.length && isTree) {
       row = await untilFound((last) => findTreeRow(p.parent ? [p.parent] : [], p.rows, last));
     } else if (p.rows?.length) {
-      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null);
+      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null);
     }
     if (!row && noAction) warnings.push(noAction);
     const shown = (r) => {
@@ -1296,7 +1296,8 @@
   async function fillFlowFilters(q, flow) {
     const steps = [
       flow.type && { what: `Flow Type "${flow.type}"`, texts: [flow.type], only: () => q('flowTypeSelect') },
-      { what: `Flow "${flow.label}"`, texts: [flow.label, flow.name], only: () => q('flowDefSelect') },
+      // Flow labels can repeat: its FlowDefinition Id (the option value, 15 characters) picks it first.
+      { what: `Flow "${flow.label}"`, texts: [flow.label, flow.name], values: flow.id ? [flow.id, flow.id.slice(0, 15)] : [], only: () => q('flowDefSelect') },
       flow.component && { what: `Flow Component "${flow.component}"`, texts: [flow.component], only: () => q('flowCompSelect') },
       // Screen Info (a screen's footer button labels) has a Flow Version list that starts at version 1.
       flow.version != null && { what: `Flow Version "${flow.version}"`, texts: [String(flow.version)], only: () => q('flowVersionSelect') },
@@ -1326,7 +1327,7 @@
       const find = () => {
         const sels = s.only?.() ? [s.only()] : [...document.querySelectorAll('select')].filter((sel) => !isUsed(sel));
         for (const sel of sels) {
-          const o = [...sel.options].find((x) => want.includes(norm(x.text)));
+          const o = [...sel.options].find((x) => s.values?.includes(x.value)) || [...sel.options].find((x) => want.includes(norm(x.text)));
           if (o) return { sel, o };
         }
         return null;
@@ -1492,7 +1493,7 @@
     };
   }
 
-  async function findGridRow(candidates, scorer = null) {
+  async function findGridRow(candidates, scorer = null, withCell = null) {
     const want = candidates.filter(Boolean).map(norm);
     await waitFor(() => document.querySelector('.x-grid3-row'), 10000).catch(() => null);
     const bestBy = (rows) => {
@@ -1506,7 +1507,10 @@
     };
     for (let page = 0; page < 40; page++) {
       const rows = [...document.querySelectorAll('.x-grid3-row')];
+      // `withCell`: another cell of the row (a flow grid's Screen, Choice or element column), for rows of the same text.
+      const other = withCell && norm(withCell);
       const hit =
+        (other && rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText)) && [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => norm(c.innerText) === other))) ||
         rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText))) ||
         rows.find((r) => [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => want.includes(norm(c.innerText)))) ||
         (scorer && bestBy(rows));

@@ -79,8 +79,8 @@ const translationsFile = ({ intake = '', guard = '', label = '' } = {}) => `<ful
 <flowDefinitions><flows><screens><fields><name>Note</name></fields><name>Only</name></screens></flows><fullName>Demo_Draft_Only</fullName></flowDefinitions>`;
 
 const DEFS = [
-  { ApiName: 'Demo_Intake', Label: 'Demo Intake', ActiveVersionId: '301000000000003AAA', LatestVersionId: '301000000000003AAA', ProcessType: 'Flow', VersionNumber: 3 },
-  { ApiName: 'Demo_Guard', Label: 'Demo Guard', ActiveVersionId: '301000000000011AAA', LatestVersionId: '301000000000011AAA', ProcessType: 'AutoLaunchedFlow', VersionNumber: 1 },
+  { ApiName: 'Demo_Intake', DurableId: '300000000000001AAA', Label: 'Demo Intake', ActiveVersionId: '301000000000003AAA', LatestVersionId: '301000000000003AAA', ProcessType: 'Flow', VersionNumber: 3 },
+  { ApiName: 'Demo_Guard', DurableId: '300000000000002AAA', Label: 'Demo Guard', ActiveVersionId: '301000000000011AAA', LatestVersionId: '301000000000011AAA', ProcessType: 'AutoLaunchedFlow', VersionNumber: 1 },
   { ApiName: 'Demo_Draft_Only', Label: 'Demo Draft Only', ActiveVersionId: null, LatestVersionId: '301000000000021AAA', ProcessType: 'Flow', VersionNumber: 1 },
   { ApiName: 'Demo_Newer', Label: 'Demo Newer', ActiveVersionId: '301000000000031AAA', LatestVersionId: '301000000000032AAA', ProcessType: 'Flow', VersionNumber: 1 },
   { ApiName: 'Demo_Autolaunched', Label: 'Demo Autolaunched', ActiveVersionId: '301000000000041AAA', LatestVersionId: '301000000000041AAA', ProcessType: 'AutoLaunchedFlow', VersionNumber: 1 },
@@ -149,8 +149,8 @@ test('which flows: active ones of the org that list text; a newer inactive versi
   listed.add('acme__Packaged');
   const { check, newer } = flowsToCheck(DEFS, listed);
   assert.deepEqual(check, [
-    { name: 'Demo_Guard', label: 'Demo Guard', version: 1, processType: 'AutoLaunchedFlow' },
-    { name: 'Demo_Intake', label: 'Demo Intake', version: 3, processType: 'Flow' },
+    { name: 'Demo_Guard', id: '300000000000002AAA', label: 'Demo Guard', version: 1, processType: 'AutoLaunchedFlow' },
+    { name: 'Demo_Intake', id: '300000000000001AAA', label: 'Demo Intake', version: 3, processType: 'Flow' },
   ]);
   assert.deepEqual(newer, ['Demo_Newer']);
   assert.deepEqual(flowsToCheck(DEFS, new Set()), { check: [], newer: [] }, 'nothing listed: nothing to check');
@@ -158,7 +158,7 @@ test('which flows: active ones of the org that list text; a newer inactive versi
 });
 
 const intakeRows = (language, opts) =>
-  flowItems({ language, flow: { name: 'Demo_Intake', label: 'Demo Intake', version: 3, processType: 'Flow' }, master: parseFlowVersion(INTAKE_V3), translation: parseFlowTranslations(translationsFile(opts)).get('Demo_Intake') });
+  flowItems({ language, flow: { name: 'Demo_Intake', id: '300000000000001AAA', label: 'Demo Intake', version: 3, processType: 'Flow' }, master: parseFlowVersion(INTAKE_V3), translation: parseFlowTranslations(translationsFile(opts)).get('Demo_Intake') });
 
 test('flow rows: one per text the Translations file lists, with the active version master text and the translation when there is one', () => {
   const rows = intakeRows('fr', { intake: 'PROMPT RED THANKS BACK SERIAL' });
@@ -209,7 +209,8 @@ test('custom error messages: one row per message, a field message named by its f
     ]
   );
   const go = guard().find((r) => r.name === 'Demo_Guard.Block_It: Error Message').goto;
-  assert.deepEqual(go.flow, { label: 'Demo Guard', name: 'Demo_Guard', type: 'Autolaunched Flow', version: 1, component: 'Custom Error Message' });
+  assert.deepEqual(go.flow, { label: 'Demo Guard', name: 'Demo_Guard', id: null, type: 'Autolaunched Flow', version: 1, component: 'Custom Error Message' });
+  assert.equal(go.rowWith, 'Block_It', 'the grid lists every message of the version: the element column tells same texts apart');
 });
 
 test('Go to translation: Workbench → Flow with the Flow Type, flow, component, active version, screen, screen component and aspect', () => {
@@ -222,14 +223,19 @@ test('Go to translation: Workbench → Flow with the Flow Type, flow, component,
   assert.equal(help.rowLabel, 'Printed under it.');
   assert.equal(help.rowMatch, 'richText', 'rich text: the message names it without its tags');
   assert.equal(by('Demo_Intake.Ask.Serial: Field Label').rowMatch, null);
-  assert.deepEqual(help.flow, { label: 'Demo Intake', name: 'Demo_Intake', type: 'Screen Flow', version: 3, component: 'Screen Component', screen: 'Tell Us More', screenName: 'Ask', screenComponent: 'Serial', aspect: 'Help Text' });
+  assert.deepEqual(help.flow, { label: 'Demo Intake', name: 'Demo_Intake', id: '300000000000001AAA', type: 'Screen Flow', version: 3, component: 'Screen Component', screen: 'Tell Us More', screenName: 'Ask', screenComponent: 'Serial', aspect: 'Help Text' });
   assert.equal(by('Demo_Intake.Done.Thanks: Display Text').flow.aspect, 'Description', 'display text is the Description aspect there');
   assert.equal(by('Demo_Intake.Ask.Serial: Field Label').flow.aspect, 'Field Label');
-  assert.deepEqual(by('Demo_Intake.Done: Back Button Label').flow, { label: 'Demo Intake', name: 'Demo_Intake', type: 'Screen Flow', version: 3, component: 'Screen Info', aspect: 'Back Button Label' });
-  assert.deepEqual(by('Demo_Intake.Pick_Other: Input Label').flow, { label: 'Demo Intake', name: 'Demo_Intake', type: 'Screen Flow', version: 3, component: 'Choice', aspect: 'Input Label' });
+  assert.deepEqual(by('Demo_Intake.Done: Back Button Label').flow, { label: 'Demo Intake', name: 'Demo_Intake', id: '300000000000001AAA', type: 'Screen Flow', version: 3, component: 'Screen Info', aspect: 'Back Button Label' });
+  assert.deepEqual(by('Demo_Intake.Pick_Other: Input Label').flow, { label: 'Demo Intake', name: 'Demo_Intake', id: '300000000000001AAA', type: 'Screen Flow', version: 3, component: 'Choice', aspect: 'Input Label' });
   assert.deepEqual(by('Demo_Intake.Pick_Red: Choice Label').flow.aspect, 'Field Label');
-  assert.deepEqual(by('Demo_Intake.Start_Stage: Stage Label').flow, { label: 'Demo Intake', name: 'Demo_Intake', type: 'Screen Flow', version: 3, component: 'Stage' });
+  assert.deepEqual(by('Demo_Intake.Start_Stage: Stage Label').flow, { label: 'Demo Intake', name: 'Demo_Intake', id: '300000000000001AAA', type: 'Screen Flow', version: 3, component: 'Stage' });
   assert.equal(by('Demo_Intake: Version Label').flow.version, null, 'Version Name has no Flow Version list');
+  // Rows of the same text in one grid: the Screen or Choice column picks the row; the flow is picked by its Id.
+  assert.equal(by('Demo_Intake.Done: Back Button Label').rowWith, 'All Done');
+  assert.equal(by('Demo_Intake.Pick_Other: Input Label').rowWith, 'Something Else');
+  assert.equal(by('Demo_Intake.Pick_Red: Choice Label').rowWith, null);
+  assert.equal(help.rowWith, null, 'a screen component has its own list');
   // The report and the panel open it the same way: the Translate page, with the flow lists to fill.
   const built = buildGotoUrl(help, 'fr', 'en_US');
   assert.equal(built.path, '/lightning/setup/LabelWorkbenchTranslate/home');
