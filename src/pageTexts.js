@@ -1,0 +1,123 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// "Check this page" (issue #82): the texts one frame shows. Content script, loaded before content.js (no
+// import/export: it runs as a classic script there). Pure DOM walking, unit tested in Node with fake elements.
+//
+// Kept: labels, headers, buttons, tabs, section names, picklist options and path steps. Skipped: record data
+// (field values, record names, table cells, rich text, links to records, input boxes), screen-reader-only
+// text and this extension's own panel. A field value is kept as kind 'value' with its field (Account.Industry)
+// only inside a record field: background.js keeps it only when that field is a picklist.
+globalThis.sftlPageTexts = (() => {
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'svg', 'IFRAME', 'TEXTAREA', 'SELECT', 'CANVAS', 'VIDEO', 'AUDIO']);
+  // Record data shown by Lightning: always skipped, whatever field it is in.
+  const DATA_TAGS = /^(lightning-formatted-(rich-text|email|phone|url|number|date-time|time|address|location|name|lookup)|force-lookup|records-formula-output|lightning-relative-date-time|force-chatter-feed|lightning-input-rich-text|lightning-textarea)$/i;
+  const DATA_CLASS = /\b(slds-rich-text-editor__output|uiOutputRichText|feedBodyInner|cuf-body|cuf-feedBody|forceChatterFeedBodyText|slds-assistive-text|assistiveText)\b/;
+  // A record field's value (seen live: span.test-id__field-value; highlights: p.fieldComponent).
+  const VALUE_CLASS = /\b(test-id__field-value|slds-form-element__static|fieldComponent)\b/;
+  const KINDS = [
+    ['button', (el, tag, cls, role) => tag === 'BUTTON' || role === 'button' || /\bslds-button\b|\bbtn\b/.test(cls) || (tag === 'INPUT' && /^(button|submit|reset)$/i.test(el.getAttribute?.('type') || ''))],
+    ['tab', (el, tag, cls, role) => role === 'tab' || /\bslds-tabs_(default|scoped)__link\b/.test(cls)],
+    ['picklist value', (el, tag, cls, role) => role === 'option' || /\bslds-path__title\b|\bslds-listbox__option-text\b/.test(cls)],
+    ['section', (el, tag, cls) => /\b(slds-section__title|test-id__section-header-title|pbSubheader)\b/.test(cls)],
+    ['header', (el, tag, cls, role) => /^H[1-6]$/.test(tag) || role === 'heading' || /\b(slds-card__header-title|slds-page-header__title|pageType|pageDescription|pbTitle)\b/.test(cls)],
+    ['label', (el, tag, cls) => tag === 'LABEL' || tag === 'TH' || tag === 'DT' || /\b(test-id__field-label|slds-form-element__label|slds-text-title|labelCol)\b/.test(cls)],
+  ];
+
+  const clsOf = (el) => (typeof el.className === 'string' ? el.className : el.getAttribute?.('class') || '');
+
+  /** The element's own text: its direct text nodes, spaces collapsed. Input buttons: their value. */
+  function ownText(el) {
+    if (el.tagName === 'INPUT') return /^(button|submit|reset)$/i.test(el.getAttribute?.('type') || '') ? String(el.value || el.getAttribute?.('value') || '').trim() : '';
+    let t = '';
+    for (const n of el.childNodes || []) if (n.nodeType === 3) t += n.nodeValue || n.textContent || '';
+    return t.replace(/[\s ]+/g, ' ').trim();
+  }
+
+  /** Text that is record data or no words: numbers, dates, e-mail and web addresses, long free text. */
+  function isDataText(t) {
+    const s = String(t || '').trim();
+    if (!s || s.length > 200) return true;
+    if (!/\p{L}/u.test(s)) return true;
+    if (/^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(s) || /^(https?:\/\/|www\.)\S+$/i.test(s)) return true;
+    // Dates, times and amounts written with letters: "12 Dec 2026", "10:30 AM", "USD 1,200.00".
+    if (/\d/.test(s) && s.replace(/[^\p{L}]/gu, '').length <= 3) return true;
+    return false;
+  }
+
+  /** Lowercase, spaces collapsed, no record count "(3)" and no trailing colon: how texts are de-duplicated. */
+  function textKey(t) {
+    return String(t || '')
+      .normalize('NFKC')
+      .replace(/[\s ]+/g, ' ')
+      .trim()
+      .replace(/^[*\s]+/, '')
+      .replace(/[\s:*]+$/, '')
+      .replace(/\s*\(\d+\+?\)$/, '')
+      .toLowerCase();
+  }
+
+  /** A link to one record (/lightning/r/Account/001…/view, Classic /001…): its text is a record name. */
+  function isRecordLink(el) {
+    if (el.tagName !== 'A') return false;
+    const href = el.getAttribute?.('href') || '';
+    return /\/lightning\/r\/[A-Za-z0-9_]+\/[a-zA-Z0-9]{15,18}(\/|$)/.test(href) || /^\/[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?([/?#]|$)/.test(href);
+  }
+
+  function defaultVisible(el) {
+    if (typeof el.checkVisibility === 'function') return el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    return !!el.getClientRects?.().length;
+  }
+
+  /**
+   * Texts of one document (open shadow roots too), in page order, one per text (first wins).
+   * Returns [{ text, kind, field, el }]: kind is button, tab, picklist value, section, header, label, text or
+   * value; field is 'Object.Field' for a record field's label or value.
+   */
+  function collect(doc, { isVisible = defaultVisible, max = 400, maxNodes = 30000, skipId = 'sftl-panel-host' } = {}) {
+    const out = [];
+    const seen = new Set();
+    const start = doc?.body || doc?.documentElement || doc;
+    if (!start) return out;
+    // Depth-first, children pushed in reverse so they come out in page order.
+    const stack = [{ el: start, ctx: { kind: 'text', field: null, value: false } }];
+    let nodes = 0;
+    while (stack.length && out.length < max && nodes++ < maxNodes) {
+      const { el, ctx: parent } = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      const tag = el.tagName || '';
+      if (SKIP_TAGS.has(tag) || el.id === skipId) continue;
+      const cls = clsOf(el);
+      const role = el.getAttribute?.('role') || null;
+      if (DATA_TAGS.test(tag) || DATA_CLASS.test(cls) || el.getAttribute?.('slot') === 'primaryField' || el.isContentEditable) continue;
+      // Table data: Lightning grids (role gridcell / rowheader), Classic lists (tr.dataRow) and detail values (td.dataCol).
+      if (role === 'gridcell' || role === 'rowheader' || (tag === 'TH' && el.getAttribute?.('scope') === 'row') || /\b(dataRow|dataCol|dataCell)\b/.test(cls) || isRecordLink(el)) continue;
+      if (el.getAttribute?.('aria-hidden') === 'true') continue;
+      const ctx = { ...parent };
+      const tsn = el.getAttribute?.('data-target-selection-name') || '';
+      const fm = /^sfdc:RecordField\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)$/.exec(tsn);
+      if (fm) ctx.field = fm[1];
+      // Related list tiles show their rows' values in dd.
+      if (VALUE_CLASS.test(cls) || tag === 'DD') ctx.value = true;
+      const kind = KINDS.find(([, test]) => test(el, tag, cls, role))?.[0];
+      if (kind) ctx.kind = kind;
+      if (kind === 'label') ctx.value = false;
+
+      const text = ownText(el);
+      if (text && !isDataText(text)) {
+        // A field value: only with its field (background.js keeps picklist values); else it is record data.
+        const asValue = ctx.value && ctx.kind !== 'button';
+        const key = textKey(text);
+        if (key && !seen.has(key) && (!asValue || ctx.field) && isVisible(el)) {
+          seen.add(key);
+          out.push({ text: text.slice(0, 200), kind: asValue ? 'value' : ctx.kind, field: ctx.field, el });
+        }
+      }
+      const kids = [...(el.shadowRoot?.children || []), ...(el.children || [])];
+      for (let i = kids.length - 1; i >= 0; i--) stack.push({ el: kids[i], ctx });
+    }
+    return out;
+  }
+
+  return { collect, ownText, isDataText, textKey, isRecordLink };
+})();

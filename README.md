@@ -104,7 +104,8 @@ Lower matches are behind the link **Show N similar texts in your org**. Click it
 Buttons: **Go to translation** (only on cards with a translation screen), **Open custom label** (custom label cards: the label's own page),
 a button named after the page it opens, for example **Open Custom Labels** or **Open Object Manager** (only on cards with no translation screen),
 **Copy ...** (the API name or label reference), and **Edit translations** (custom label cards, and Translation Workbench
-cards for [the items the panel can save](#edit-a-translation-workbench-translation-in-the-panel)). At the bottom: **Refresh org data** (reload the org's
+cards for [the items the panel can save](#edit-a-translation-workbench-translation-in-the-panel)). At the top:
+**Check this page** ([every text on the page](#check-this-page)). At the bottom: **Refresh org data** (reload the org's
 metadata after a change), **Test log**, **Missing translations** (the org's missing-translations report, the same page
 as the toolbar popup's report button), and **Report a problem**.
 
@@ -149,6 +150,27 @@ pages, buttons and actions that start it.
 A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access
 cannot be read (a missing permission, an API error), nothing is hidden for that language, and the line says what could not be checked.
 When only one part cannot be read (for example field permissions), the rows that depend on it stay.
+
+### Check this page
+
+Click **Check this page** in the panel (open the panel with a right-click or Alt+Shift+T on any text first). The
+extension looks up every text the page shows, in every frame it runs in (Lightning pages, Classic Setup pages in
+their frame, flow screens), and lists one row per text:
+
+1. A progress line shows while it runs. **Cancel** stops it and lists the texts checked so far.
+2. Rows that need work come first: **Admin work required**, and, when you view a language other than the org default,
+   texts with no translation in it (**No French translation** on a custom label, **Shows the American English text** on a custom
+   field, custom object, record type or custom picklist value whose text is its master text). Then **No match found**,
+   **Found** and **Owned by Salesforce**, each in page order.
+3. Each row names its top card (where the text is translated) and has the same **Go to translation** or **Open …**
+   button as that card. **Translate into** starts on the language you view. **Details** shows the whole card.
+4. **Check again** reads every text anew. Results are kept 5 minutes otherwise, by text and page (every record of an
+   object shares them), and forgotten when you save a translation in the panel.
+
+It reads labels, headers, buttons, tabs, section names, path steps and picklist values. It skips record data:
+field values (except picklist values), record names, table cells, links to records, rich text and typed text,
+numbers, dates and addresses. At most 150 texts are looked up, 6 at a time; the panel says when the page shows more.
+To test a language, switch to it first (**Switch my language**), then check the page.
 
 ### Edit a custom label translation in the panel
 
@@ -439,6 +461,8 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `manifest.json` | Chrome extension setup (permissions, scripts) |
 | `src/background.js` | Right-click menu, Salesforce API calls, opens translation pages, writes the log |
 | `src/pointerTarget.js` | Picks the element the Alt+Shift+T shortcut describes: the highlighted text, else the element under the pointer (unit tested) |
+| `src/pageTexts.js` | Check this page: collects the texts one frame shows and skips record data (unit tested) |
+| `src/pageCheck.js` | Check this page: one list from every frame, lookups a few at a time, cache, row status and order (unit tested) |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
 | `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
