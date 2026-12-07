@@ -90,7 +90,7 @@ test('a failed readMetadata of the layouts comes back in plain words', async () 
   await assert.rejects(loadWorkbenchEditor(session, SECTION), (e) => e instanceof SfError && e.status === 500 && e.message === 'An unexpected error occurred.');
 });
 
-test('an expired session or a lost reply during the layout read is passed on as it is', async () => {
+test('an expired session during the layout read stays a 401 with the message Salesforce sent; a lost reply is passed on as the same error', async () => {
   org({ soap: () => soapFault(401, 'INVALID_SESSION_ID', 'Invalid Session ID found in SessionHeader') });
   await assert.rejects(loadWorkbenchEditor(session, SECTION), (e) => e.status === 401 && e.message === 'Invalid Session ID found in SessionHeader');
 
