@@ -156,9 +156,9 @@ When only one part cannot be read (for example field permissions), the rows that
 3. The panel reads the value back from the org and shows it under the box.
 4. There is no **Remove** here: Salesforce keeps a translation when an empty one is saved. Clear it on the
    Translate page (**Go to translation**).
-5. Not offered for package items that are translated on the Override page, standard fields and standard picklists (Rename Tabs and
-   Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list titles
-   (**Related List Label**): use **Go to translation** for those.
+5. Not offered for package items that are translated on the Override page, standard fields and standard picklists
+   (Rename Tabs and Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list
+   titles (**Related List Label**): use **Go to translation** for those.
 
 ### Switch your Salesforce language
 
