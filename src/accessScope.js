@@ -141,6 +141,8 @@ const field = (item) => {
 
 const NOT_SCOPED = {
   [ITEM_TYPE.CUSTOM_LABEL]: 'Code and flows decide where a custom label shows',
+  // Who runs a flow: the Run Flows permission, the flow's own access setting, and the pages and buttons that start it.
+  [ITEM_TYPE.FLOW]: 'Flow access, the Run Flows permission and the pages that start a flow decide who sees its text',
 };
 
 /**
