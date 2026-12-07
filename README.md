@@ -48,21 +48,24 @@ Log in to Salesforce. Your user needs:
 - **API Enabled**: for every lookup.
 - **View Setup and Configuration**: for custom labels, validation rules, paths and path guidance,
   Lightning App Builder text, and picklist value sets. Without it, those answers are missing from the panel.
-- **Modify Metadata Through Metadata API Functions** (or **Modify All Data**): only while you view a language
-  other than the org default, to name a page layout section by its master name and to confirm a translated
-  validation message. Without it, the section card names the text you pointed at, and a translated message
-  under a field lists that field's rules from the page area instead of confirming one.
-  Saving a Translation Workbench translation in the panel needs it too (see the next point).
 - **Manage Translation**: to save or remove a custom label translation in the panel (**Edit translations**).
   Without it, the panel shows "Saving needs the Manage Translation permission." and nothing is written.
   Salesforce requires View Setup and Configuration for Manage Translation, so a user who can save can also read.
-- **Modify Metadata Through Metadata API Functions** (or **Modify All Data**): to save a Translation Workbench
-  translation in the panel (field labels, help text, picklist values, record types, actions, validation messages,
-  page layout sections, custom tabs, apps). Manage Translation alone is not enough: Salesforce refuses every Metadata
-  API call without one of these two. Salesforce requires View Setup and Configuration and View Roles and Role
-  Hierarchy with Modify Metadata. Field items also need read access to that field (field-level security).
-  Without the permission, the panel says which one is missing and nothing is saved. Tested on a Developer Edition
-  org with a Minimum Access user.
+- **Modify Metadata Through Metadata API Functions** (or **Modify All Data**): for what the extension reads or
+  saves through the Metadata API. Manage Translation alone is not enough: Salesforce refuses every Metadata API call
+  without one of these two. Salesforce requires View Setup and Configuration and View Roles and Role Hierarchy with
+  Modify Metadata. It is needed:
+  - To save a Translation Workbench translation in the panel (field labels, help text, picklist values, record types,
+    actions, validation messages, page layout sections, custom tabs, apps). Field items also need read access to that
+    field (field-level security). Without the permission, the panel says which one is missing and nothing is saved.
+    Tested on a Developer Edition org with a Minimum Access user.
+  - To search page layouts and screen flows org-wide.
+  - While you view a language other than the org default, to name a page layout section by its master name, to
+    confirm a translated validation message and to name a renamed Pipeline Inspection metric. Without it, the section
+    card names the text you pointed at, and a translated message under a field lists that field's rules from the page
+    area instead of confirming one.
+  - For the parts of the missing translations report that come from the Metadata API (for example field labels and
+    picklist values). Without it, the report says those parts were not checked.
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
   refuses the save (for example a validation rule on User), the panel shows the reason and nothing is written.
 - For **Go to translation**, the permissions of the screen it opens:
@@ -100,7 +103,8 @@ Lower matches are behind the link **Show N similar texts in your org**. Click it
 
 Buttons: **Go to translation** (only on cards with a translation screen), **Open custom label** (custom label cards: the label's own page),
 a button named after the page it opens, for example **Open Custom Labels** or **Open Object Manager** (only on cards with no translation screen),
-**Copy ...** (the API name or label reference), and **Edit translations** (custom label cards only). At the bottom: **Refresh org data** (reload the org's
+**Copy ...** (the API name or label reference), and **Edit translations** (custom label cards, and Translation Workbench
+cards for [the items the panel can save](#edit-a-translation-workbench-translation-in-the-panel)). At the bottom: **Refresh org data** (reload the org's
 metadata after a change), **Test log**, **Missing translations** (the org's missing-translations report, the same page
 as the toolbar popup's report button), and **Report a problem**.
 
@@ -146,13 +150,15 @@ When only one part cannot be read (for example field permissions), the rows that
    validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
-2. Type the translation and click **Save**. Only that one translation is saved: the other translations of the
-   object stay as they are (Metadata API `upsertMetadata` with that one entry).
+2. Type the translation (at most 1000 characters) and click **Save**. Save is off while the box is empty or
+   unchanged. Only that one translation is saved: the other translations of the object stay as they are
+   (Metadata API `upsertMetadata` with that one entry).
 3. The panel reads the value back from the org and shows it under the box.
 4. There is no **Remove** here: Salesforce keeps a translation when an empty one is saved. Clear it on the
    Translate page (**Go to translation**).
 5. Not offered for package items (the Override page), standard fields and standard picklists (Rename Tabs and
-   Labels, Standard Value Set), and global value sets: use **Go to translation** for those.
+   Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list titles
+   (**Related List Label**): use **Go to translation** for those.
 
 ### Switch your Salesforce language
 
@@ -180,15 +186,16 @@ Right-click
            ─► content.js records the element + its Lightning metadata
                (e.g. data-target-selection-name="sfdc:RecordField.Account.Industry")
            ─► background.js gets your session from the sid cookie (same method as
-               Salesforce Inspector), then calls the REST + Tooling APIs
+               Salesforce Inspector), then calls the REST, Tooling and Metadata APIs
            ─► locator.js matches the text against every translatable source and
                decides where each match is translated
            ─► content.js shows a panel with the results and buttons
 ```
 
-The extension writes only two things to your org, each only when you click: custom label translations
-(**Edit translations**: **Save** and **Remove**) and your own language (**Switch my language**:
-`LanguageLocaleKey` on your own user record, never another user's). Everything else is read-only.
+The extension writes only three things to your org, each only when you click: custom label translations
+(**Edit translations**: **Save** and **Remove**), Translation Workbench translations (**Edit translations**:
+**Save**) and your own language (**Switch my language**: `LanguageLocaleKey` on your own user record, never
+another user's). Everything else is read-only.
 Org metadata is cached in memory for 5 minutes.
 Your language is read again on each lookup (cached 15 seconds): after you change it in your personal
 settings, the next lookup reads object names, tabs, apps and field labels again in the new language.
@@ -394,7 +401,7 @@ Tests run on every push and pull request (GitHub Actions). They cover:
 `API_VERSION` in `src/sfApi.js` is the version of every Salesforce call, the same for every org. Keep it one release
 behind the newest: an org that is not upgraded yet rejects the newest. Raise it about once a year. Then run `npm test`,
 compare the report and the org-wide data on the old and new version, and retest by hand: lookups, Go to translation,
-saving a custom label translation, and the language switch.
+saving a custom label translation, saving a Translation Workbench translation, and the language switch.
 
 ### Auto-reload while developing
 

@@ -37,5 +37,7 @@ body:
     id: log
     attributes:
       label: Test log
-      description: Toolbar icon → Copy all, then paste here.
+      description: |
+        Click the extension's toolbar icon. In the menu, choose **Test log**, then click **Copy all** and paste here.
+        This repository is public. Before you paste, remove org names, record data and other org details (field names, page addresses).
       render: text
