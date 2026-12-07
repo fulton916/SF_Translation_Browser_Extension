@@ -9,6 +9,7 @@ import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
+import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
 
 // ---------- test log (viewer: Test log in the toolbar popup, or the panel link) ----------
 const pathOf = (url) => {
@@ -84,7 +85,7 @@ async function devAfterReload() {
   await chrome.storage.session.set({ devV: v });
   for (const t of await chrome.tabs.query({ url: SF_PAGES })) {
     chrome.scripting
-      .executeScript({ target: { tabId: t.id, allFrames: true }, files: ['src/pointerTarget.js', 'src/waitUntil.js', 'src/content.js'] })
+      .executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES })
       .catch(() => {});
   }
 }
@@ -212,6 +213,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       throw new Error(`Unknown label edit: ${op}`);
     })
     .then((res) => {
+      if (op !== 'load') checkResults.clear(); // "Check this page" reads the saved text anew
       if (op !== 'load') log('info', 'label-edit', `${op === 'remove' ? 'Removed' : 'Saved'} ${language} translation of label ${res.editor.label.name}`, { page, details: { labelId, language, length: value?.length ?? null } });
       sendResponse(res);
     })
@@ -235,6 +237,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       throw new Error(`Unknown Workbench edit: ${op}`);
     })
     .then((res) => {
+      if (op === 'save') checkResults.clear();
       if (op === 'save') log('info', 'workbench-edit', `Saved ${language} translation of ${target?.kind} ${[target?.object, target?.field, target?.name, target?.layout, target?.section].filter(Boolean).join(' / ')}`, { page, details: { target, language, length: value?.length ?? null, readBack: res.readBack } });
       sendResponse(res);
     })
@@ -306,6 +309,111 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   sendResponse({ ok: true });
 });
 
+// ---------- "Check this page" (issue #82): every text of the page, looked up a few at a time ----------
+
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/pageTexts.js', 'src/content.js'];
+const pageChecks = new Map(); // tabId → the running check: { cancelled }
+const checkResults = textCache();
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!sender.tab?.id) return;
+  if (msg?.type === 'sftl:checkPage') {
+    // "Check again": read every text anew.
+    if (msg.fresh) checkResults.clear();
+    checkPage(sender.tab);
+    sendResponse({ ok: true });
+  } else if (msg?.type === 'sftl:checkPageCancel') {
+    const run = pageChecks.get(sender.tab.id);
+    if (run) run.cancelled = true;
+    sendResponse({ ok: !!run });
+  }
+});
+
+/** Every frame's texts (content.js __sftlCollectPage): [{ frameId, url, texts }]. Frames it cannot reach are left out. */
+async function collectFrames(tabId) {
+  const run = () =>
+    chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => (typeof window.__sftlCollectPage === 'function' ? window.__sftlCollectPage() : null) });
+  let frames = await run();
+  // Tab open from before the extension loaded: give it the content scripts, then ask again.
+  if (!frames.some((f) => f.result)) {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: CONTENT_FILES }).catch(() => {});
+    frames = await run();
+  }
+  return frames.filter((f) => f.result).map((f) => ({ frameId: f.frameId, url: f.result.url, texts: f.result.texts || [] }));
+}
+
+async function checkPage(tab) {
+  const tabId = tab.id;
+  const run = { cancelled: false, replaced: false };
+  // A second click while one runs: the first one stops and shows nothing.
+  const previous = pageChecks.get(tabId);
+  if (previous) Object.assign(previous, { cancelled: true, replaced: true });
+  pageChecks.set(tabId, run);
+  const started = Date.now();
+  const show = (p) => showPanel(tabId, { state: 'pageCheck', ...p });
+  try {
+    await show({ phase: 'collect' });
+    const frames = await collectFrames(tabId);
+    const session = await getSession(tab.url);
+    const language = await loadUserLanguage(session);
+    // Field values are kept only for picklists: the describes say which fields are (cached, one call per object).
+    const describes = await Promise.all(valueObjects(frames).slice(0, 10).map((o) => loadDescribe(session, o, { language }).catch(() => null)));
+    const types = new Map(describes.filter(Boolean).flatMap((d) => (d.fields || []).map((f) => [`${d.name}.${f.name}`, f.type])));
+    const page = pageItems(frames, (field) => types.get(field) || null);
+    const { items } = page;
+    const scope = pageScope(tab.url);
+    let done = 0;
+    let shownAt = 0;
+    await show({ phase: 'running', done, total: items.length });
+    const results = await runPool(
+      items,
+      async (item) => {
+        const key = checkResults.key(scope, language, item);
+        const hit = checkResults.get(key);
+        if (hit) return hit;
+        const r = await lookup({ text: item.text, hints: item.hints, urls: [tab.url, item.frameUrl], batch: true });
+        checkResults.set(key, r);
+        return r;
+      },
+      {
+        concurrency: CHECK_CONCURRENCY,
+        isCancelled: () => run.cancelled,
+        onDone: () => {
+          done++;
+          if (Date.now() - shownAt > 300 && !run.cancelled) {
+            shownAt = Date.now();
+            show({ phase: 'running', done, total: items.length });
+          }
+        },
+      }
+    );
+    const checked = items.map((item, i) => [item, results[i]]).filter(([, r]) => r);
+    // Viewing another language: master labels of the custom items found, to see which texts are not translated.
+    const lang = checked.map(([, r]) => r.language).find((l) => l?.user && l?.orgDefault);
+    let masters = {};
+    if (lang && lang.user !== lang.orgDefault) {
+      const names = masterObjects(checked.map(([, r]) => r.results?.[0])).slice(0, 10);
+      const loaded = await Promise.all(names.map((n) => loadMasterDescribe(session, n, lang.orgDefault)));
+      masters = Object.fromEntries(names.map((n, i) => [n, loaded[i]]).filter(([, d]) => d));
+    }
+    const rows = orderRows(checked.map(([item, r]) => rowFor(item, r, masters)));
+    const counts = countRows(rows);
+    const seconds = Math.round((Date.now() - started) / 100) / 10;
+    log(counts.error ? 'warn' : 'info', 'check-page', `Checked ${rows.length} of ${items.length} texts in ${seconds} s${run.cancelled ? ' (stopped)' : ''}`, {
+      page: pathOf(tab.url),
+      details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates, values: page.values, frames: frames.length },
+    });
+    if (!run.replaced) {
+      await show({ phase: 'done', rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault } : null });
+    }
+  } catch (e) {
+    log('error', 'check-page', e.message || String(e), { page: pathOf(tab.url), stack: e.stack });
+    if (!run.replaced) await show({ phase: 'error', message: e.message || String(e) });
+  } finally {
+    if (pageChecks.get(tabId) === run) pageChecks.delete(tabId);
+  }
+}
+
 function logLookup(text, url, hints, result) {
   const top = (result.results || []).slice(0, 5).map((r) => `${r.confidence} | ${r.source} | ${r.title}`);
   log(result.results?.length ? 'info' : 'warn', 'lookup', `"${text}": ${result.results?.length || 0} result(s)`, {
@@ -315,7 +423,8 @@ function logLookup(text, url, hints, result) {
   for (const w of result.warnings || []) log('warn', 'lookup', w, { page: pathOf(url) });
 }
 
-async function lookup({ text, hints, urls, refresh = false }) {
+// batch: one text of "Check this page", which skips record data, so Data Translation is not read.
+async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
   let objects = contextObjects(urls, hints);
   // The user's language now (one small call, cached 15 s): labels read in another language are read again.
@@ -330,11 +439,13 @@ async function lookup({ text, hints, urls, refresh = false }) {
   const [org, ...describes] = await Promise.all([orgLoad, ...objects.map((o) => loadDescribe(session, o, { refresh, language }))]);
   // Record page (/lightning/r/Product2/01t.../view): check Data Translation for that record.
   const rec = urls.map((u) => /\/lightning\/r\/([A-Za-z0-9_]+)\/([a-zA-Z0-9]{15,18})\//.exec(u || '')).find(Boolean);
-  const dataTranslations = (
-    await Promise.all(
-      objects.map((o) => loadDataTranslation(session, org, o, rec && rec[1] === o ? rec[2] : null).catch(() => null))
-    )
-  ).filter(Boolean);
+  const dataTranslations = batch
+    ? []
+    : (
+        await Promise.all(
+          objects.map((o) => loadDataTranslation(session, org, o, rec && rec[1] === o ? rec[2] : null).catch(() => null))
+        )
+      ).filter(Boolean);
   // Label translations are searched per lookup (too many to cache in big orgs).
   const needle = normalize(text);
   const labelIds = (org.customLabels || []).filter((l) => matchType(needle, l.Value)).map((l) => l.Id);
@@ -531,7 +642,7 @@ async function sendToFrame(tabId, frameId, msg) {
   } catch {
     // Tab was open before the extension loaded: inject the content script now.
     try {
-      await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['src/pointerTarget.js', 'src/waitUntil.js', 'src/content.js'] });
+      await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: CONTENT_FILES });
       return await chrome.tabs.sendMessage(tabId, msg, { frameId });
     } catch {
       return null;

@@ -73,6 +73,23 @@
     true
   );
 
+  // "Check this page" (issue #82): this frame's texts (src/pageTexts.js), each with the hints a right-click on
+  // it gives. background.js runs this in every frame with chrome.scripting.executeScript.
+  window.__sftlCollectPage = () => {
+    let failed = 0;
+    const texts = (globalThis.sftlPageTexts?.collect(document) || []).map(({ text, kind, field, el }) => {
+      let hints = {};
+      try {
+        hints = describeTarget(globalThis.sftlPointer.composedAncestors(el)).hints;
+      } catch {
+        failed++;
+      }
+      return { text, kind, field, hints };
+    });
+    if (failed) logEvent('warn', 'check-page', `Could not read where ${failed} text(s) are on the page`, { page: location.pathname });
+    return { url: location.href, texts };
+  };
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === 'sftl:getTarget') {
       sendResponse(describeTarget());
@@ -84,7 +101,8 @@
 
   // ---------- target capture ----------
 
-  function describeTarget() {
+  // path: the element and its ancestors, nearest first (the last right-click or shortcut when not given).
+  function describeTarget(path = lastTarget && Date.now() - lastTarget.at < 60000 ? lastTarget.path : []) {
     // componentIds: Lightning App Builder component ids (e.g. flexipage_fieldSection6), nearest first.
     // flexipage: the record page's generated tag, which carries its developer name.
     // tabRole: 'tab' when the click was on a tab's label, 'tabpanel' when inside its content.
@@ -109,7 +127,6 @@
     // 'body' on its list of fields and messages. LWC: section.slds-popover.slds-popover_error with
     // header.slds-popover__header (tag records-record-edit-error); Aura: div.forcePageError with div.genericNotification.
     let popoverHeaderSeen = false;
-    const path = lastTarget && Date.now() - lastTarget.at < 60000 ? lastTarget.path : [];
     let inField = false;
     let headerSeen = false;
     let titleSeen = false;
@@ -276,7 +293,12 @@
     return `${d} day${d === 1 ? '' : 's'} ago`;
   }
 
+  // The panel was closed during "Check this page": its progress and result stay hidden.
+  let checkClosed = false;
+
   function renderPanel(p) {
+    if (p.state === 'pageCheck' && checkClosed) return;
+    if (p.state !== 'pageCheck') checkClosed = false;
     if (!host) {
       // Remove a panel left by a disconnected (pre-reload) copy: its buttons no longer work.
       document.querySelectorAll('#sftl-panel-host').forEach((h) => h.remove());
@@ -286,9 +308,9 @@
       root = host.attachShadow({ mode: 'open' });
       document.documentElement.appendChild(host);
     }
-    root.replaceChildren(style(), build(p));
+    root.replaceChildren(style(), p.state === 'pageCheck' ? buildCheck(p) : build(p));
     if (p.state === 'results') lastRequest = { text: p.text, hints: p.hints };
-    if (p.state !== 'loading') lastPayload = p;
+    if (p.state !== 'loading' && p.state !== 'pageCheck') lastPayload = p;
   }
 
   function build(p) {
@@ -303,11 +325,11 @@
       return panel;
     }
     if (p.state === 'error') {
-      panel.append(el('div', 'error', p.message), myLanguage());
+      panel.append(el('div', 'error', p.message), myLanguage(), checkPageRow());
       return panel;
     }
 
-    panel.append(languagePicker(p.language));
+    panel.append(checkPageRow(), languagePicker(p.language));
 
     const meta = [];
     if (p.language?.user) meta.push(`Viewing in ${langName(p.language.user)}`);
@@ -387,8 +409,33 @@
       c.append(ul);
     }
     const actions = el('div', 'actions');
-    if (r.goto) {
+    actions.append(...placeActions(r));
+    if (r.copy) {
       actions.append(
+        button(`Copy ${r.copy.length > 28 ? 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
+          navigator.clipboard.writeText(r.copy).then(() => (ev.target.textContent = 'Copied'));
+        })
+      );
+    }
+    if (r.edit) {
+      actions.append(
+        button('Edit translations', 'btn secondary', 'Type and save the translations of this item here', (ev) => toggleWorkbenchEditor(c, r, ev.currentTarget))
+      );
+    }
+    if (r.goto?.page === 'label' && r.goto.labelId) {
+      actions.append(
+        button('Edit translations', 'btn secondary', "Type and save this label's translations here", (ev) => toggleLabelEditor(c, r, ev.currentTarget))
+      );
+    }
+    c.append(actions);
+    return c;
+  }
+
+  /** A card's "Go to translation" button and its page link ("Open label", …): on its card and on its "Check this page" row. */
+  function placeActions(r) {
+    const out = [];
+    if (r.goto) {
+      out.push(
         button('Go to translation', 'btn', 'Open the exact translation screen and fill in the choices', (ev) => {
           const b = ev.currentTarget;
           b.textContent = 'Opening…';
@@ -411,27 +458,142 @@
       a.href = new URL(r.url, location.origin).href;
       a.target = '_blank';
       a.rel = 'noopener';
-      actions.append(a);
+      out.push(a);
     }
-    if (r.copy) {
+    return out;
+  }
+
+  // ---------- "Check this page" (issue #82): every text on the page, gaps first ----------
+
+  function checkPageRow(fresh = false) {
+    const row = el('div', 'actions check-start');
+    row.append(
+      button(fresh ? 'Check again' : 'Check this page', 'btn secondary', 'Look up every text on this page and list where each one is translated', (ev) => {
+        const b = ev.currentTarget;
+        b.disabled = true;
+        checkClosed = false;
+        ask({ type: 'sftl:checkPage', fresh }).catch((e) => {
+          b.disabled = false;
+          b.after(el('div', 'error', e.message));
+        });
+      })
+    );
+    return row;
+  }
+
+  const STATUS_TEXT = { admin: 'Admin work required', nomatch: 'No match found', error: 'Not checked', salesforce: 'Owned by Salesforce', ok: 'Found' };
+  const KIND_TEXT = { button: 'Button', tab: 'Tab', 'picklist value': 'Picklist value', section: 'Section', header: 'Header', label: 'Label' };
+
+  function buildCheck(p) {
+    const panel = el('div', 'panel');
+    const head = el('div', 'head');
+    // Closing stops a running check, and its later messages do not open the panel again.
+    head.append(
+      el('div', 'title', 'Texts on this page'),
+      button('×', 'icon', 'Close', () => {
+        checkClosed = true;
+        if (p.phase === 'collect' || p.phase === 'running') ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
+        host.remove();
+        host = null;
+      })
+    );
+    panel.append(head);
+    if (p.phase === 'collect' || p.phase === 'running') {
+      panel.append(el('div', 'muted', p.phase === 'collect' ? 'Reading the texts on this page…' : `Checking ${p.done} of ${p.total} texts…`));
+      const bar = el('div', 'bar');
+      const fill = el('div', 'bar-fill');
+      fill.style.width = `${p.total ? Math.round((100 * p.done) / p.total) : 0}%`;
+      bar.append(fill);
+      const actions = el('div', 'actions');
       actions.append(
-        button(`Copy ${r.copy.length > 28 ? 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
-          navigator.clipboard.writeText(r.copy).then(() => (ev.target.textContent = 'Copied'));
+        button('Cancel', 'btn secondary', 'Stop checking. The texts checked so far are listed.', (ev) => {
+          ev.currentTarget.disabled = true;
+          ev.currentTarget.textContent = 'Stopping…';
+          ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
         })
       );
+      panel.append(bar, actions);
+      return panel;
     }
-    if (r.edit) {
+    if (p.phase === 'error') {
+      panel.append(el('div', 'error', p.message), checkPageRow(true), checkFoot());
+      return panel;
+    }
+
+    const rows = p.rows || [];
+    const c = p.counts || {};
+    const viewing = p.language?.user;
+    const other = viewing && p.language.orgDefault && viewing !== p.language.orgDefault;
+    panel.append(
+      el('div', 'muted', p.cancelled ? `Stopped: ${rows.length} of ${p.total} texts checked in ${p.seconds} s.` : `${rows.length} text${rows.length === 1 ? '' : 's'} checked in ${p.seconds} s.`)
+    );
+    if (p.overLimit) panel.append(el('div', 'muted', `The page shows ${p.found} texts: the first ${p.total} were checked.`));
+    const gaps = [
+      c.admin && `${c.admin} Admin work required`,
+      c.missing && `${c.missing} not translated into ${langName(viewing)}`,
+      c.nomatch && `${c.nomatch} with no match`,
+      c.error && `${c.error} not checked`,
+    ].filter(Boolean);
+    if (gaps.length) panel.append(el('div', 'summary', `${gaps.join(' · ')}. These come first.`));
+    else if (rows.length) panel.append(el('div', 'ok', 'Every text was found.'));
+    if (viewing && !other) panel.append(el('div', 'muted', `You view the org default language (${langName(viewing)}). Switch to the language you test to see which texts have no translation in it.`));
+    panel.append(myLanguage(), languagePicker(p.language, true));
+
+    const list = el('div', 'list');
+    for (const r of rows) list.append(checkRow(r));
+    if (!rows.length) list.append(el('div', 'muted', 'No texts to check on this page.'));
+    panel.append(list, checkPageRow(true), checkFoot());
+    return panel;
+  }
+
+  function checkRow(r) {
+    const row = el('div', `row row-${r.status}`);
+    const top = el('div', 'row-top');
+    top.append(el('span', 'row-text', r.text), el('span', `status s-${r.status}`, r.status === 'missing' ? r.note : STATUS_TEXT[r.status] || r.status));
+    row.append(top);
+    const kind = KIND_TEXT[r.kind];
+    if (r.card) {
+      // No match: the top card is another text that shares words, so its buttons stay in Details.
+      const nomatch = r.status === 'nomatch';
+      row.append(el('div', 'muted', `${kind ? `${kind} · ` : ''}${nomatch ? 'Closest text: ' : ''}${r.card.source}: ${r.card.title}`));
+      const actions = el('div', 'actions');
       actions.append(
-        button('Edit translations', 'btn secondary', 'Type and save the translations of this item here', (ev) => toggleWorkbenchEditor(c, r, ev.currentTarget))
+        ...(nomatch ? [] : placeActions(r.card)),
+        button('Details', 'link', 'Show the full card for this text', (ev) => {
+          const b = ev.currentTarget;
+          const open = row.querySelector('.card');
+          if (open) {
+            open.remove();
+            b.textContent = 'Details';
+          } else {
+            row.append(card(r.card));
+            b.textContent = 'Hide details';
+          }
+        })
+      );
+      row.append(actions);
+    } else {
+      row.append(el('div', 'muted', r.status === 'error' ? r.note : `${kind ? `${kind}. ` : ''}No custom label, Rename Tabs, Workbench or Data Translation entry has this text.`));
+    }
+    return row;
+  }
+
+  function checkFoot() {
+    const foot = el('div', 'foot');
+    if (lastPayload?.state === 'results') {
+      foot.append(
+        button(`Back to "${lastPayload.text.length > 30 ? lastPayload.text.slice(0, 29) + '…' : lastPayload.text}"`, 'link', 'Show the last lookup again', () => renderPanel(lastPayload)),
+        document.createTextNode(' · ')
       );
     }
-    if (r.goto?.page === 'label' && r.goto.labelId) {
-      actions.append(
-        button('Edit translations', 'btn secondary', "Type and save this label's translations here", (ev) => toggleLabelEditor(c, r, ev.currentTarget))
-      );
-    }
-    c.append(actions);
-    return c;
+    foot.append(
+      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => {
+        ask({ type: 'sftl:openLog' }, 3000).catch(() => {});
+        ev.currentTarget.blur();
+      }),
+      el('span', 'muted version', ` · v${chrome.runtime.getManifest?.().version || '?'}`)
+    );
+    return foot;
   }
 
   // ---------- custom label editor (issue #25): save a translation through the Tooling API ----------
@@ -759,19 +921,20 @@
   let lastLanguage = null;
 
   /** Defaults to the org's default language; English and every other language can be picked. */
-  function languagePicker(language) {
+  // viewingFirst: "Check this page" lists the gaps of the language viewed, so Go to translation picks that one.
+  function languagePicker(language, viewingFirst = false) {
     lastLanguage = language || null;
     const orgDefault = language?.orgDefault || '';
     const wrap = el('label', 'lang', 'Translate into ');
     const sel = el('select', 'lang-select');
-    const codes = [...new Set([orgDefault, ...LANGUAGES].filter(Boolean))];
+    const codes = [...new Set([orgDefault, viewingFirst ? language?.user : null, ...LANGUAGES].filter(Boolean))];
     const sorted = codes
       .filter((c) => c !== orgDefault)
       .sort((a, b) => langName(a).localeCompare(langName(b)));
     if (orgDefault) sel.append(new Option(`${langName(orgDefault)} (org default)`, orgDefault));
     sorted.forEach((code) => sel.append(new Option(`${langName(code)} (${code})`, code)));
     sel.append(new Option('(choose on the page)', ''));
-    targetLang = orgDefault;
+    targetLang = (viewingFirst && language?.user) || orgDefault;
     sel.value = targetLang;
     sel.addEventListener('change', () => {
       targetLang = sel.value || '';
@@ -958,6 +1121,20 @@
       .btn.secondary:disabled { color: #fff; }
       .btn:disabled { background: #c9c9c9; cursor: default; }
       .ok { color: #2e844a; font-size: 12px; margin: 2px 0; word-break: break-word; }
+      .check-start { margin: 4px 0; }
+      .summary { font-size: 12px; font-weight: 600; color: #8c4b02; margin: 4px 0; }
+      .bar { height: 6px; background: #e5e5e5; border-radius: 3px; overflow: hidden; margin: 6px 0; }
+      .bar-fill { height: 100%; background: #0176d3; }
+      .row { border: 1px solid #e5e5e5; border-radius: 6px; padding: 6px 8px; }
+      .row-admin, .row-missing { border-left: 4px solid #dd7a01; }
+      .row-nomatch, .row-error { border-left: 4px solid #a0a0a0; }
+      .row-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+      .row-text { font-weight: 600; word-break: break-word; }
+      .row .card { margin-top: 6px; }
+      .status { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 10px; white-space: nowrap; }
+      .s-admin, .s-missing { background: #fef1e6; color: #8c4b02; }
+      .s-nomatch, .s-error, .s-salesforce { background: #f3f3f3; color: #5c5c5c; }
+      .s-ok { background: #f3faf5; color: #2e844a; }
     `;
     return s;
   }
