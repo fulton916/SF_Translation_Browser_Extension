@@ -92,21 +92,22 @@ export function goneRow(key, language) {
  * Compares a run with the kept runs and gives the snapshots to keep.
  * `entries`: { language code → stored entry ({ optionsKey → snapshot }) }, read before this run kept anything.
  * `items`: this run's rows (all languages), `languages`: [{ code }], `options`: { scoped, orgDefault },
- * `notChecked`: notCheckedParts of this run's warnings, `at`: the run's time (ms).
+ * `notChecked`: notCheckedParts of this run's warnings, `notCheckedByLanguage`: { code → [part] } read for one
+ * language only (what its users can see), `at`: the run's time (ms).
  * Returns { results: Map code → result, changes: Map "code\nkey" → CHANGE, gone: [rows], snapshots: { code → snapshot } }
  * (keepSnapshot adds each to its stored entry).
  * A result is { state: 'first' } (no earlier run), { state: 'options', at, options } (the latest earlier run used
  * other options), { state: 'partial', at, before, now } (one of the two runs could not read some parts), or
  * { state: 'compared', at, translated, missing, gone } (counts of changed rows).
  */
-export function compareRun({ entries = {}, items = [], languages = [], options, notChecked = [], at }) {
+export function compareRun({ entries = {}, items = [], languages = [], options, notChecked = [], notCheckedByLanguage = {}, at }) {
   const opt = optionsKey(options);
   const results = new Map();
   const changes = new Map();
   const gone = [];
   const snapshots = {};
-  const parts = [...notChecked].sort();
   for (const { code } of languages) {
+    const parts = [...new Set([...notChecked, ...(notCheckedByLanguage[code] || [])])].sort();
     const mine = items.filter((i) => i.language === code);
     const entry = entries[code] || {};
     const prev = entry[opt];

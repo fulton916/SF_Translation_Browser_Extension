@@ -134,6 +134,18 @@ test('compare a run: the latest run of other options is named; the same options 
   assert.deepEqual(again.results.get('fr'), { state: 'compared', at: 400, translated: 0, missing: 0, gone: 0 });
 });
 
+test('compare a run: a language whose users\' access was not read is not compared with a fully scoped run', () => {
+  const opts = { scoped: true, orgDefault: 'en_US' };
+  const prev = makeSnapshot([row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'A', false)], { at: 100, options: opts });
+  const entries = { fr: { [optionsKey(opts)]: prev }, de: { [optionsKey(opts)]: { ...prev } } };
+  const items = [row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'A', false), row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'Hidden_before', false), row('de', ITEM_TYPE.CUSTOM_LABEL, null, 'A', false)];
+  const out = compareRun({ entries, items, languages: [{ code: 'fr' }, { code: 'de' }], options: opts, notChecked: [], notCheckedByLanguage: { fr: ['What users can see'] }, at: 200 });
+  assert.deepEqual(out.results.get('fr'), { state: 'partial', at: 100, before: [], now: ['What users can see'] });
+  assert.equal(out.results.get('de').state, 'compared');
+  assert.deepEqual(out.snapshots.fr.notChecked, ['What users can see']);
+  assert.deepEqual(out.snapshots.de.notChecked, []);
+});
+
 test('Change column: sorts by change and fills the CSV column', () => {
   const items = [{ ...row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'A', true) }, { ...row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'B', false), change: CHANGE.NEW_MISSING }, goneRow('CUSTOM_LABEL||C', 'fr')];
   assert.deepEqual(sortItems(items, 'change', 'asc').map((i) => i.name), ['C', 'B', 'A'], 'Gone, New missing, then rows without a change');

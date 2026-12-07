@@ -38,6 +38,7 @@ let runId = 0; // a new run drops what an older run's access read returns
 let kept = null;
 let compared = new Map(); // optionsKey -> compareRun result of this run
 let forgotten = false; // "Forget earlier runs" was clicked after this run
+const SCOPE_PART = 'What users can see'; // a scoped run's part that was not (fully) read for a language
 
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
@@ -122,12 +123,21 @@ function render() {
     ...report.languages.map((l) => new Option(l.name, l.code))
   );
   if ([...langSel.options].some((o) => o.value === keep)) langSel.value = keep;
-  const types = ITEM_TYPES.filter((t) => report.items.some((i) => i.type === t));
-  $('f-type').replaceChildren(new Option('All types', ''), ...types.map((t) => new Option(t, t)));
+  fillTypes();
   $('filters').hidden = false;
   $('table-wrap').hidden = false;
   shownCount = PAGE_SIZE;
   renderRows();
+}
+
+/** The Type choices: the types of this run's rows and of rows gone since the last run; the choice stays. */
+function fillTypes() {
+  const sel = $('f-type');
+  const keep = sel.value;
+  const have = new Set([...report.items, ...[...compared.values()].flatMap((c) => c.gone)].map((i) => i.type));
+  const types = [...ITEM_TYPES.filter((t) => have.has(t)), ...[...have].filter((t) => !ITEM_TYPES.includes(t)).sort()];
+  sel.replaceChildren(new Option('All types', ''), ...types.map((t) => new Option(t, t)));
+  if (types.includes(keep)) sel.value = keep;
 }
 
 /** Reads what the users of each language can see (once per report), then shows the rows again. */
@@ -188,8 +198,16 @@ async function compareAndKeep(forReport, forScope) {
   if (compared.has(key)) return;
   const rows = forScope ? scoped?.items : forReport.items;
   if (!rows) return;
-  const out = compareRun({ entries: kept.entries, items: rows, languages: forReport.languages, options, notChecked: notCheckedParts(forReport.warnings), at: kept.at });
+  // A language whose users' access was not (fully) read keeps rows the option would hide: its run is not like a fully scoped one.
+  const notCheckedByLanguage = forScope
+    ? Object.fromEntries(forReport.languages.map((l) => {
+        const a = access?.get(l.code);
+        return [l.code, !a || (a.users && (!a.access || a.unchecked.length)) ? [SCOPE_PART] : []];
+      }))
+    : {};
+  const out = compareRun({ entries: kept.entries, items: rows, languages: forReport.languages, options, notChecked: notCheckedParts(forReport.warnings), notCheckedByLanguage, at: kept.at });
   compared.set(key, out);
+  fillTypes();
   const save = {};
   for (const [code, snapshot] of Object.entries(out.snapshots)) {
     kept.saved[code] = keepSnapshot(kept.saved[code] || kept.entries[code], snapshot);
@@ -197,6 +215,8 @@ async function compareAndKeep(forReport, forScope) {
   }
   try {
     await chrome.storage.local.set(save);
+    // "Forget earlier runs" was clicked while this run was being kept: forget it too.
+    if (forgotten) return void (await chrome.storage.local.remove(Object.keys(save)));
     $('forget').disabled = false;
   } catch (e) {
     notice('warn', `This run is not kept, so the next run cannot show what changed: ${e.message || e}`);
@@ -215,8 +235,9 @@ async function forgetRuns() {
   if (!orgId) return;
   $('forget').disabled = true;
   try {
-    const all = await chrome.storage.local.get(null);
-    const keys = Object.keys(all).filter((k) => k.startsWith(`${RUNS_PREFIX}${orgId}:`));
+    const store = chrome.storage.local;
+    const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
+    const keys = names.filter((k) => k.startsWith(`${RUNS_PREFIX}${orgId}:`));
     await chrome.storage.local.remove(keys);
     kept = null;
     compared = new Map();
