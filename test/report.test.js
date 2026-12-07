@@ -30,10 +30,10 @@ test('active languages are read from the Translation object and the org default'
   globalThis.fetch = async (u) => {
     const q = decodeURIComponent(u);
     urls.push(q);
-    return reply(/FROM Organization/.test(q) ? [{ LanguageLocaleKey: 'en_US' }] : [{ Language: 'fr', IsActive: true }, { Language: 'en_US', IsActive: true }]);
+    return reply(/FROM Organization/.test(q) ? [{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US' }] : [{ Language: 'fr', IsActive: true }, { Language: 'en_US', IsActive: true }]);
   };
   const out = await loadActiveLanguages(session);
-  assert.deepEqual(out, { orgDefault: 'en_US', languages: [{ code: 'fr', name: 'French' }] });
+  assert.deepEqual(out, { orgId: '00D000000000001AAA', orgDefault: 'en_US', languages: [{ code: 'fr', name: 'French' }] });
   assert.ok(urls.some((u) => /\/query\/\?q=SELECT Language, IsActive FROM Translation$/.test(u)));
   assert.ok(urls.every((u) => !/\/tooling\//.test(u)), 'REST queries, not Tooling');
 });
