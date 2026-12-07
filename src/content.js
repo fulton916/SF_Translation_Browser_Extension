@@ -1288,18 +1288,22 @@
    * list reloads after the one before it. Their select ids were not seen, so each is found by an option
    * text that only that list has; a list set by an earlier step (or Language, Setup Component) is never
    * searched again, since a screen label can equal the flow label. Stops at the first list it cannot set.
+   * Seen since (dev org, Dec 2026, issue #75): a Flow Type list comes first ("Screen Flow", "Autolaunched Flow"),
+   * and the lists' ids end with flowTypeSelect, flowDefSelect, flowCompSelect, flowVersionSelect, flowScreenSelect
+   * and flowScreenFieldSelect: each step looks in its own list first, else by option text as before.
    * Returns { set, left }: what each list is, set and left for the user.
    */
   async function fillFlowFilters(q, flow) {
     const steps = [
-      { what: `Flow "${flow.label}"`, texts: [flow.label, flow.name] },
-      flow.component && { what: `Flow Component "${flow.component}"`, texts: [flow.component] },
+      flow.type && { what: `Flow Type "${flow.type}"`, texts: [flow.type], only: () => q('flowTypeSelect') },
+      { what: `Flow "${flow.label}"`, texts: [flow.label, flow.name], only: () => q('flowDefSelect') },
+      flow.component && { what: `Flow Component "${flow.component}"`, texts: [flow.component], only: () => q('flowCompSelect') },
       // Screen Info (a screen's footer button labels) has a Flow Version list that starts at version 1.
-      flow.version != null && { what: `Flow Version "${flow.version}"`, texts: [String(flow.version)] },
+      flow.version != null && { what: `Flow Version "${flow.version}"`, texts: [String(flow.version)], only: () => q('flowVersionSelect') },
       // Version not read: the list stays at version 1, so it and the steps after it are left for the user.
       flow.component === 'Screen Info' && flow.version == null && { what: 'Flow Version (the newest one)', texts: [], left: true },
-      flow.screen && { what: `Screen "${flow.screen}"`, texts: [flow.screen, flow.screenName] },
-      flow.screenComponent && { what: `Screen Component "${flow.screenComponent}"`, texts: [flow.screenComponent] },
+      flow.screen && { what: `Screen "${flow.screen}"`, texts: [flow.screen, flow.screenName], only: () => q('flowScreenSelect') },
+      flow.screenComponent && { what: `Screen Component "${flow.screenComponent}"`, texts: [flow.screenComponent], only: () => q('flowScreenFieldSelect') },
       flow.aspect && { what: `Aspect "${flow.aspect}"`, texts: [flow.aspect], only: () => q('aspectSelect') },
     ].filter(Boolean);
     // Lists already used, by element and by id or name (a reload can replace the element with a new one).

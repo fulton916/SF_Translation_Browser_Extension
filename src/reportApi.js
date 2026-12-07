@@ -21,6 +21,7 @@ import {
   isOwnItem,
   summarize,
 } from './report.js';
+import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
 
 /**
  * The org default language and the active Translation Workbench languages besides it.
@@ -124,7 +125,7 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
   };
 
   say('Reading custom labels, objects and tabs…');
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts] = await Promise.all([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs] = await Promise.all([
     loadOrgData(session),
     queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
     queryAll(session, 'SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE NamespacePrefix = null', { tooling: true })
@@ -140,6 +141,8 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
     queryAll(session, 'SELECT Name, TableEnumOrId, EntityDefinition.QualifiedApiName, CreatedDate, LastModifiedDate FROM Layout WHERE NamespacePrefix = null', { tooling: true }).catch(
       soft(`Layout sections ${NO_FIELDS}`)
     ),
+    // Flows of the org's own; VersionNumber is the active version's (dev org, Dec 2026). Inactive flows are left out later.
+    queryAll(session, 'SELECT ApiName, Label, ActiveVersionId, LatestVersionId, ProcessType, VersionNumber FROM FlowDefinitionView WHERE NamespacePrefix = null').catch(soft('Flow text')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -182,26 +185,28 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
     }
   }
 
-  // Web tabs are in the Translations file of each language, which also holds every custom label, flow and
+  // Web tabs and flow text are in the Translations file of each language, which also holds every custom label and
   // report type: over 1 MB and many seconds per language in a large test sandbox. Read only when the org has a web tab
-  // of its own, one language per call.
+  // or an active flow of its own, one language per call; the org default's file only for web tabs (their master text).
   const sets = (valueSets || []).filter((v) => API_NAME.test(v.DeveloperName || ''));
   const webTabs = (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName && isOwnItem(t.Name));
-  const progress = { tabs: 0, tabsOf: webTabs.length ? codes.length + 1 : 0, sets: 0, setsOf: 0 };
+  const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
+  const trNames = webTabs.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
+  const trWhat = [webTabs.length && 'Web tabs', activeFlows.length && 'Flow text'].filter(Boolean).join(' and ').replace(' and Flow', ' and flow');
+  const progress = { tabs: 0, tabsOf: trNames.length, sets: 0, setsOf: 0 };
+  const trLabel = `${[webTabs.length && 'tab', activeFlows.length && 'flow'].filter(Boolean).join(' and ')} translations`;
   const sayTabs = () =>
-    say(`Reading ${[progress.tabsOf ? `tab translations… ${progress.tabs} of ${progress.tabsOf}` : '', progress.setsOf ? `global value sets… ${progress.sets} of ${progress.setsOf}` : ''].filter(Boolean).join(', ') || 'tabs and global value sets…'}`);
+    say(`Reading ${[progress.tabsOf ? `${trLabel}… ${progress.tabs} of ${progress.tabsOf}` : '', progress.setsOf ? `global value sets… ${progress.sets} of ${progress.setsOf}` : ''].filter(Boolean).join(', ') || 'tabs and global value sets…'}`);
   sayTabs();
   const [tabXml, setXml] = await Promise.all([
-    webTabs.length
-      ? readMetadata(session, 'Translations', [orgDefault, ...codes], (d) => ((progress.tabs = d), sayTabs()), { batch: 1 }).catch(soft('Web tabs'))
-      : {},
+    trNames.length ? readMetadata(session, 'Translations', trNames, (d) => ((progress.tabs = d), sayTabs()), { batch: 1 }).catch(soft(trWhat)) : {},
     sets.length
       ? readMetadata(session, 'GlobalValueSetTranslation', sets.flatMap((v) => codes.map((c) => `${v.DeveloperName}-${c}`)), (d, n) => ((progress.sets = d), (progress.setsOf = n), sayTabs())).catch(
           soft('Global value set values')
         )
       : {},
   ]);
-  if (tabXml) {
+  if (tabXml && webTabs.length) {
     const master = parseTranslations(tabXml[orgDefault]);
     for (const c of codes) items.push(...tabItems({ language: c, translation: parseTranslations(tabXml[c]), master }));
   }
@@ -212,7 +217,37 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
       }
     }
   }
+  if (tabXml && activeFlows.length) items.push(...(await flowTextItems(session, { codes, translations: tabXml, definitions: activeFlows, say, soft, warnings })));
   return { orgId, orgDefault, ...summarize(languages, items), warnings };
+}
+
+/**
+ * Flow text rows (issue #75, reportFlows.js) of the active flows whose Translations entry lists text. A flow with a
+ * version newer than its active one is named in a warning: the Translations file holds the newest version only.
+ * `translations`: { language → Translations record XML }; `definitions`: FlowDefinitionView rows of active flows.
+ */
+async function flowTextItems(session, { codes, translations, definitions, say, soft, warnings }) {
+  const byLanguage = new Map(codes.filter((c) => translations[c]).map((c) => [c, parseFlowTranslations(translations[c])]));
+  const listed = new Set([...byLanguage.values()].flatMap((m) => [...m.keys()]));
+  const { check, newer } = flowsToCheck(definitions, listed);
+  if (newer.length) {
+    warnings.push(
+      `Flow text of ${newer.join(', ')} not checked: each has a version newer than its active one, and Salesforce's Translations metadata holds only a flow's newest version. Check ${newer.length > 1 ? 'them' : 'it'} in Translation Workbench (Flow Version: the active one), or activate or delete the newer version.`
+    );
+  }
+  if (!check.length) return [];
+  const xml = await readMetadata(session, 'Flow', check.map((f) => `${f.name}-${f.version}`), (d, n) => say(`Reading flow text… ${d} of ${n}`)).catch(soft('Flow text'));
+  if (!xml) return [];
+  const items = [];
+  const unread = [];
+  for (const f of check) {
+    const master = parseFlowVersion(xml[`${f.name}-${f.version}`]);
+    if (!master) unread.push(f.name);
+    for (const [c, entries] of byLanguage) items.push(...flowItems({ language: c, flow: f, master, translation: entries.get(f.name) }));
+  }
+  // readMetadata leaves out a name it cannot read (a version deleted while the report ran).
+  if (unread.length) warnings.push(`Flow text of ${unread.join(', ')} not checked: the active version was not read.`);
+  return items;
 }
 
 /**

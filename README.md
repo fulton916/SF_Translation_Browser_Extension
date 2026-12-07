@@ -109,8 +109,20 @@ metadata after a change), **Test log**, **Missing translations** (the org's miss
 as the toolbar popup's report button), and **Report a problem**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
-messages of active validation rules, page layout sections, object quick actions, buttons and links, and tabs. It leaves out Salesforce's own
+messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, and flow text. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.
+
+**Flow text** (type "Flow text") is the text of each active flow version that Translation Workbench translates: the version label,
+a screen's help text, paused message and footer button labels (Next or Finish, Back, Pause), a screen component's label or display
+text, help text and error message, a choice's label, input label and error message, stage labels, and the messages of Custom Error
+elements. A row is named `<flow API name>.<element>: <what>`, for example `Intake.Ask.Serial_Number: Help Text`, and its Object column
+is the flow's label. Only active versions are checked: inactive flows, and flows with no translatable text, add no rows. Salesforce's
+Translations metadata holds only a flow's newest version, so a flow with a version newer than its active one is not checked: a warning
+names it (check it in Translation Workbench with Flow Version set to the active one). Left out: texts that are only a custom label
+(`{!$Label.Name}`, translated in Custom Labels), text templates (Salesforce does not translate them in screen flows), the flow's
+definition name (Translation Workbench shows no row for it), screen components' input values, and the Loading Message. **Go to translation** opens
+Translation Workbench → Flow and sets the Flow Type, the flow, the Flow Component, the active Flow Version, the screen and screen component,
+and the Aspect, then marks the row.
 
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
@@ -129,8 +141,10 @@ labels, help texts, picklist values and related list labels need Read on the fie
 the object. Record types need Read on the object: a record shows its record type's name to everyone who can read it, whether or not
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
-value set values, list buttons (they show on list views and related lists), objects with no layout assignment, and buttons and quick
-actions that a Lightning record page of the object lists (Dynamic Actions) stay, marked "not scoped".
+value set values, list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
+actions that a Lightning record page of the object lists (Dynamic Actions), and flow text stay, marked "not scoped". Flow text is not
+scoped because who sees a flow depends on more than user settings: the Run Flows permission, the flow's own access setting, and the
+pages, buttons and actions that start it.
 A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access
 cannot be read (a missing permission, an API error), nothing is hidden for that language, and the line says what could not be checked.
 When only one part cannot be read (for example field permissions), the rows that depend on it stay.
@@ -435,6 +449,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries and readMetadata) |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
+| `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |

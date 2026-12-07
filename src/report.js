@@ -37,6 +37,7 @@ export const ITEM_TYPE = {
   QUICK_ACTION: 'Quick action',
   BUTTON_LINK: 'Button or link',
   TAB: 'Tab',
+  FLOW: 'Flow text', // reportFlows.js
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
 
