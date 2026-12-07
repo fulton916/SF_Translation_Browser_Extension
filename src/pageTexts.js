@@ -42,8 +42,11 @@ globalThis.sftlPageTexts = (() => {
     if (!s || s.length > 200) return true;
     if (!/\p{L}/u.test(s)) return true;
     if (/^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(s) || /^(https?:\/\/|www\.)\S+$/i.test(s)) return true;
-    // Dates, times and amounts written with letters: "12 Dec 2026", "10:30 AM", "USD 1,200.00".
-    if (/\d/.test(s) && s.replace(/[^\p{L}]/gu, '').length <= 3) return true;
+    // Dates, times and amounts written with letters: "12 Dec 2026", "10:30 AM", "USD 1,200.00". Not a short
+    // label with a number ("Top 10", "Q4"): those have fewer digits than letters.
+    const letters = s.replace(/[^\p{L}]/gu, '').length;
+    const digits = s.replace(/\D/g, '').length;
+    if (digits && letters <= 3 && digits > letters) return true;
     return false;
   }
 

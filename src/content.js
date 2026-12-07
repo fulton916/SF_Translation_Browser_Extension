@@ -293,7 +293,12 @@
     return `${d} day${d === 1 ? '' : 's'} ago`;
   }
 
+  // The panel was closed during "Check this page": its progress and result stay hidden.
+  let checkClosed = false;
+
   function renderPanel(p) {
+    if (p.state === 'pageCheck' && checkClosed) return;
+    if (p.state !== 'pageCheck') checkClosed = false;
     if (!host) {
       // Remove a panel left by a disconnected (pre-reload) copy: its buttons no longer work.
       document.querySelectorAll('#sftl-panel-host').forEach((h) => h.remove());
@@ -466,6 +471,7 @@
       button(fresh ? 'Check again' : 'Check this page', 'btn secondary', 'Look up every text on this page and list where each one is translated', (ev) => {
         const b = ev.currentTarget;
         b.disabled = true;
+        checkClosed = false;
         ask({ type: 'sftl:checkPage', fresh }).catch((e) => {
           b.disabled = false;
           b.after(el('div', 'error', e.message));
@@ -481,7 +487,16 @@
   function buildCheck(p) {
     const panel = el('div', 'panel');
     const head = el('div', 'head');
-    head.append(el('div', 'title', 'Texts on this page'), button('×', 'icon', 'Close', () => host.remove() || (host = null)));
+    // Closing stops a running check, and its later messages do not open the panel again.
+    head.append(
+      el('div', 'title', 'Texts on this page'),
+      button('×', 'icon', 'Close', () => {
+        checkClosed = true;
+        if (p.phase === 'collect' || p.phase === 'running') ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
+        host.remove();
+        host = null;
+      })
+    );
     panel.append(head);
     if (p.phase === 'collect' || p.phase === 'running') {
       panel.append(el('div', 'muted', p.phase === 'collect' ? 'Reading the texts on this page…' : `Checking ${p.done} of ${p.total} texts…`));

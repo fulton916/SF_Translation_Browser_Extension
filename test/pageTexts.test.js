@@ -132,6 +132,9 @@ test('stops at max texts', () => {
 test('helpers: data-like text, text key, own text, record links', () => {
   assert.equal(isDataText('Industry'), false);
   assert.equal(isDataText('Step 2: Review'), false);
+  assert.equal(isDataText('Top 10'), false);
+  assert.equal(isDataText('Q4'), false);
+  assert.equal(isDataText('USD 1,200.00'), true);
   assert.equal(isDataText('42'), true);
   assert.equal(isDataText('a'.repeat(201)), true);
   assert.equal(isDataText('jane@example.com'), true);
