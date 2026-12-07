@@ -167,6 +167,8 @@ test('rowFor: status of each text from its top card', () => {
   assert.deepEqual([missing.status, missing.note, missing.card.key], ['missing', 'Shows the American English text', wb.key]);
   assert.equal(rowFor({ text: 'Couleur' }, result([wb]), masters).status, 'ok');
   assert.equal(rowFor(item, result([sf])).status, 'salesforce');
+  // A Setup page's text is Salesforce's from the page area alone (seen live: confidence "context").
+  assert.equal(rowFor(item, result([{ ...sf, confidence: 'context' }])).status, 'salesforce');
   assert.equal(rowFor(item, result([partial])).status, 'nomatch');
   assert.equal(rowFor(item, result([partial])).card.key, 'label:2');
   assert.equal(rowFor(item, result([])).status, 'nomatch');

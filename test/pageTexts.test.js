@@ -77,7 +77,8 @@ test('record data values are skipped; a record field value is kept with its fiel
     E('table', {}, E('tr', {}, E('th', { scope: 'col' }, 'Opportunity Name'), E('td', { role: 'gridcell' }, 'Big Deal'))),
     E('a', { href: '/lightning/r/Contact/0035g00000AbCdEFGH/view' }, 'Joe Bloggs'),
     E('a', { href: '/001A000001abcde' }, 'Classic Record'),
-    E('lightning-formatted-rich-text', {}, E('p', {}, 'Some typed notes')),
+    E('div', { class: 'test-id__field-value' }, E('lightning-formatted-rich-text', {}, E('p', {}, 'Some typed notes'))),
+    E('div', { class: 'cuf-body' }, E('p', {}, 'A feed post')),
     E('span', { class: 'slds-assistive-text' }, 'Show more actions'),
     E('lightning-formatted-email', {}, 'someone@example.com'),
     E('tr', { class: 'dataRow' }, E('th', {}, 'Row record')),
@@ -86,6 +87,18 @@ test('record data values are skipped; a record field value is kept with its fiel
     E('div', { id: 'sftl-panel-host' }, E('div', {}, 'Where to translate'))
   );
   assert.deepEqual(texts(d), ['label:Industry@Account.Industry', 'value:Banking@Account.Industry', 'label:Phone', 'label:Opportunity Name', 'label:Classic Label']);
+});
+
+test('flow screens: labels and display text drawn as rich text are kept (seen live)', () => {
+  const d = doc(
+    E('flowruntime-screen-field', {},
+      E('lightning-formatted-rich-text', { class: 'slds-rich-text-editor__output' }, E('p', {}, 'Tell us about the widget.')),
+      E('div', { class: 'flowruntime-input-label' }, E('lightning-formatted-rich-text', { class: 'slds-form-element__label slds-rich-text-editor__output' }, E('span', {}, 'Widget Nickname'))),
+      E('input', { type: 'text', value: 'typed by the user' })
+    ),
+    E('button', { class: 'slds-button' }, 'Next')
+  );
+  assert.deepEqual(texts(d), ['text:Tell us about the widget.', 'label:Widget Nickname', 'button:Next']);
 });
 
 test('hidden elements, aria-hidden parts, scripts and data-like texts are skipped', () => {

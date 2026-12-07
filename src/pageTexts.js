@@ -5,14 +5,16 @@
 // import/export: it runs as a classic script there). Pure DOM walking, unit tested in Node with fake elements.
 //
 // Kept: labels, headers, buttons, tabs, section names, picklist options and path steps. Skipped: record data
-// (field values, record names, table cells, rich text, links to records, input boxes), screen-reader-only
+// (field values, record names, table cells, links to records, feed posts, input boxes), screen-reader-only
 // text and this extension's own panel. A field value is kept as kind 'value' with its field (Account.Industry)
 // only inside a record field: background.js keeps it only when that field is a picklist.
 globalThis.sftlPageTexts = (() => {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'svg', 'IFRAME', 'TEXTAREA', 'SELECT', 'CANVAS', 'VIDEO', 'AUDIO']);
-  // Record data shown by Lightning: always skipped, whatever field it is in.
-  const DATA_TAGS = /^(lightning-formatted-(rich-text|email|phone|url|number|date-time|time|address|location|name|lookup)|force-lookup|records-formula-output|lightning-relative-date-time|force-chatter-feed|lightning-input-rich-text|lightning-textarea)$/i;
-  const DATA_CLASS = /\b(slds-rich-text-editor__output|uiOutputRichText|feedBodyInner|cuf-body|cuf-feedBody|forceChatterFeedBodyText|slds-assistive-text|assistiveText)\b/;
+  // Record data shown by Lightning: always skipped, whatever field it is in. Rich text is not: flow screens draw
+  // their field labels and display text with lightning-formatted-rich-text (seen live), and a rich text field's
+  // value is inside the field's value element, which is skipped anyway.
+  const DATA_TAGS = /^(lightning-formatted-(email|phone|url|number|date-time|time|address|location|name|lookup)|force-lookup|records-formula-output|lightning-relative-date-time|force-chatter-feed|lightning-input-rich-text|lightning-textarea)$/i;
+  const DATA_CLASS = /\b(feedBodyInner|cuf-body|cuf-feedBody|forceChatterFeedBodyText|slds-assistive-text|assistiveText)\b/;
   // A record field's value (seen live: span.test-id__field-value; highlights: p.fieldComponent).
   const VALUE_CLASS = /\b(test-id__field-value|slds-form-element__static|fieldComponent)\b/;
   const KINDS = [

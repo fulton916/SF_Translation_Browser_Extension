@@ -184,11 +184,14 @@ export function rowFor(item, result, masters = {}) {
   const card = results[0] || null;
   const more = Math.max(0, results.length - 1);
   if (!card) return { ...base, status: 'nomatch', note: null, card: null, more };
+  // Admin work and Salesforce's own text: what the top card says, however it was found (a Setup page is
+  // Salesforce text from the page area alone).
   if (card.source === SOURCE.NOT_TRANSLATABLE) return { ...base, status: 'admin', note: null, card, more };
   const gap = languageGap(item.text, card, result.language, masters);
   if (gap) return { ...base, status: 'missing', note: gap, card, more };
+  if (card.source === SOURCE.SALESFORCE) return { ...base, status: 'salesforce', note: null, card, more };
   if (!isFound(card)) return { ...base, status: 'nomatch', note: null, card, more };
-  return { ...base, status: card.source === SOURCE.SALESFORCE ? 'salesforce' : 'ok', note: null, card, more };
+  return { ...base, status: 'ok', note: null, card, more };
 }
 
 const STATUS_RANK = { admin: 0, missing: 0, nomatch: 1, error: 1, ok: 2, salesforce: 3 };

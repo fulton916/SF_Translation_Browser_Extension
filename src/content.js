@@ -538,10 +538,12 @@
     row.append(top);
     const kind = KIND_TEXT[r.kind];
     if (r.card) {
-      row.append(el('div', 'muted', `${kind ? `${kind} · ` : ''}${r.card.source}: ${r.card.title}`));
+      // No match: the top card is another text that shares words, so its buttons stay in Details.
+      const nomatch = r.status === 'nomatch';
+      row.append(el('div', 'muted', `${kind ? `${kind} · ` : ''}${nomatch ? 'Closest text: ' : ''}${r.card.source}: ${r.card.title}`));
       const actions = el('div', 'actions');
       actions.append(
-        ...placeActions(r.card),
+        ...(nomatch ? [] : placeActions(r.card)),
         button('Details', 'link', 'Show the full card for this text', (ev) => {
           const b = ev.currentTarget;
           const open = row.querySelector('.card');

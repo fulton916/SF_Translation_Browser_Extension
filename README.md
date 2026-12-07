@@ -164,11 +164,12 @@ their frame, flow screens), and lists one row per text:
    **Found** and **Owned by Salesforce**, each in page order.
 3. Each row names its top card (where the text is translated) and has the same **Go to translation** or **Open …**
    button as that card. **Translate into** starts on the language you view. **Details** shows the whole card.
+   A **No match found** row names the closest text in the org instead; its buttons are in **Details**.
 4. **Check again** reads every text anew. Results are kept 5 minutes otherwise, by text and page (every record of an
    object shares them), and forgotten when you save a translation in the panel.
 
-It reads labels, headers, buttons, tabs, section names, path steps and picklist values. It skips record data:
-field values (except picklist values), record names, table cells, links to records, rich text and typed text,
+It reads labels, headers, buttons, tabs, section names, path steps, picklist values and flow screen text. It skips record data:
+field values (except picklist values), record names, table cells, links to records, feed posts, typed text,
 numbers, dates and addresses. At most 150 texts are looked up, 6 at a time; the panel says when the page shows more.
 To test a language, switch to it first (**Switch my language**), then check the page.
 
