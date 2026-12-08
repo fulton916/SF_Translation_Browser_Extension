@@ -575,9 +575,21 @@ const STD_DISPLAY = {
 // Audit fields: Salesforce names them, and Rename Tabs and Labels does not list them.
 const SYSTEM_FIELDS = new Set(['CreatedById', 'LastModifiedById', 'CreatedDate', 'LastModifiedDate', 'SystemModstamp']);
 
-/** Every label a field can show on a Lightning page: the describe label first. */
+/**
+ * The describe with each field's highlights panel labels added (f.layoutLabels, from
+ * sfApi.compactLayoutLabels). A copy: cached describes are not changed.
+ */
+export function withLayoutLabels(d, labels) {
+  if (!d || !labels) return d;
+  return { ...d, fields: (d.fields || []).map((f) => (labels[f.name]?.length ? { ...f, layoutLabels: labels[f.name] } : f)) };
+}
+
+/**
+ * Every label a field can show on a Lightning page: the describe label first. The highlights panel labels
+ * (layoutLabels) come from Salesforce in the user's language; the English rules below cover the rest.
+ */
 export function displayLabels(d, f) {
-  const out = [f.label];
+  const out = [f.label, ...(f.layoutLabels || [])];
   if (!f.custom && f.label) {
     const prefix = `${d.label} `;
     // "Account Phone" shows as "Phone", "Account Description" as "Description".

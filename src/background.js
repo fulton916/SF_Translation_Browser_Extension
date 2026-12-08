@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds } from './sfApi.js';
-import { locate, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds } from './sfApi.js';
+import { locate, withLayoutLabels, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
@@ -506,6 +506,13 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     pageComponent = { page: null, id: null, component: 'force:relatedListSingleContainer', label: null, props: { relatedListApiName: hints.relatedListApi } };
   }
   const liveDescribes = describes.filter(Boolean);
+  // Highlights panel: its labels are compact layout labels, which differ from the describe labels by language
+  // (French: "Téléphone" for Account.Phone "N° de téléphone du compte", #89). One call per object, cached.
+  const hlIndex = areas.has('highlightsField') ? liveDescribes.findIndex((d) => d.name === record?.object) : -1;
+  if (hlIndex >= 0) {
+    const shown = await loadCompactLayoutLabels(session, record.object, { refresh, language });
+    liveDescribes[hlIndex] = withLayoutLabels(liveDescribes[hlIndex], shown);
+  }
   const parentDescribe = liveDescribes.find((d) => d.name === record?.object) || liveDescribes[0];
   // Custom related list title (relatedListApiName …__r, no label of its own): its Related List Label is on
   // the child object's lookup field (e.g. Demo_Contracts__r → Contract.Demo_Opportunity__c).

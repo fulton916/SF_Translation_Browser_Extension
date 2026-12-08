@@ -647,6 +647,41 @@ export function loadRecordTypeId(session, objectName, recordId, { refresh = fals
   return promise;
 }
 
+// ---------- highlights panel labels (compact layouts) ----------
+// The highlights panel shows a field by its layout label, which is not always the describe label, and the
+// difference depends on the language (dev org, French, #89: Account.Phone "N° de téléphone du compte" shows as
+// "Téléphone", OwnerId "ID du propriétaire" as "Propriétaire du compte"). The compact layout describe gives
+// these labels in the user's language.
+
+const compactCache = new Map();
+
+/** Field labels of an object's compact layouts, by field API name: { Phone: ['Téléphone'] }. */
+export function compactLayoutLabels(resp) {
+  const out = {};
+  for (const layout of resp?.compactLayouts || []) {
+    for (const item of layout?.fieldItems || []) {
+      const label = String(item?.label || '').trim();
+      const field = (item?.layoutComponents || []).find((c) => c?.type === 'Field' && c.value)?.value;
+      if (!label || !field) continue;
+      if (!(out[field] ||= []).includes(label)) out[field].push(label);
+    }
+  }
+  return out;
+}
+
+/** compactLayoutLabels of one object in the user's language (cached), or null when it could not be read. */
+export function loadCompactLayoutLabels(session, objectName, { refresh = false, language = null } = {}) {
+  if (!/^[A-Za-z0-9_]+$/.test(objectName || '')) return Promise.resolve(null);
+  const key = `${session.host}|${language || ''}|${objectName}`;
+  const hit = compactCache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/describe/compactLayouts`)
+    .then(compactLayoutLabels)
+    .catch(() => null);
+  compactCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
 // ---------- master-language labels (the Translation Workbench lists rows by them) ----------
 
 const XML_ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -956,7 +991,7 @@ export async function saveWorkbenchTranslation(session, target, language, value)
     throw asWorkbenchError(err);
   }
   // Translated labels change what these caches hold for this org.
-  for (const cache of [sectionCache, describeCache, masterDescribeCache]) for (const k of cache.keys()) if (k.startsWith(`${session.host}|`)) cache.delete(k);
+  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache]) for (const k of cache.keys()) if (k.startsWith(`${session.host}|`)) cache.delete(k);
   let back;
   try {
     back = (await loadWorkbenchTranslations(session, target, [language]))[language];
