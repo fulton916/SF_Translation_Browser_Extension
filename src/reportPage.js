@@ -92,8 +92,14 @@ async function run() {
     notice('error', e.message || String(e));
     log('error', e.message || String(e));
   } finally {
-    $('run').disabled = false;
+    runIdle();
   }
+}
+
+/** Run again is on unless a save is queued: a new run while a save runs could read the org before the save writes. */
+function runIdle() {
+  $('run').disabled = saves.size > 0;
+  $('run').title = saves.size ? 'Waits for the saves to finish' : '';
 }
 
 function render() {
@@ -177,7 +183,7 @@ async function loadScope() {
   } finally {
     if (mine === runId) {
       box.disabled = masterChosen();
-      $('run').disabled = false;
+      runIdle();
       shownCount = PAGE_SIZE;
       renderRows();
     }
@@ -513,6 +519,7 @@ function saveRow(item, target, value) {
   };
   if (bad) return setState('error', bad);
   drafts.set(key, value);
+  $('run').disabled = true;
   setState('waiting', saves.size ? 'Waiting for the saves before it…' : 'Saving…');
   const forReport = report;
   saves
@@ -531,7 +538,10 @@ function saveRow(item, target, value) {
       rowStates.set(key, { state: 'error', text: e.message || String(e) });
       log('error', `Report: save failed: ${e.message || e}`, { type: item.type, name: item.name, lang: target.language, code: e.code || null });
     })
-    .finally(() => redrawRow(key));
+    .finally(() => {
+      redrawRow(key);
+      runIdle();
+    });
 }
 
 /** Writes one row's translation with the panel's own save. Returns { saved, existing }: the text read back, and withSaved's `existing`. */
