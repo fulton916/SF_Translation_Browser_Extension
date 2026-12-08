@@ -204,22 +204,28 @@ export function contextObjects(urls, hints = {}) {
  * plural or singular label is the longest whole-word part of the title. Null when none is.
  * A picklist inside a dialog opens its options in a popup outside the dialog (Add Opportunity Team
  * Members: a[role=option] < div[data-aura-class=uiPopupTarget], nothing names the object), so the title does.
+ * A New form for a record type ends with the record type after a colon ("New Lead: Account Lead"; French
+ * "Créer : Piste : Account Lead", DV2 checked live): the first colon part that names an object wins, so a
+ * record type name never does (issue #93: "Account" there picked an object labeled Account instead of Lead).
  */
 export function objectFromTitle(title, objects = []) {
   const words = (s) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const t = ` ${words(title)} `;
-  let best = null;
-  let bestLen = 0;
-  for (const o of objects || []) {
-    for (const l of [o.labelPlural, o.label]) {
-      const n = words(l);
-      if (n && n.length > bestLen && t.includes(` ${n} `)) {
-        best = o.name;
-        bestLen = n.length;
+  for (const part of String(title ?? '').normalize('NFKC').split(':')) {
+    const t = ` ${words(part)} `;
+    let best = null;
+    let bestLen = 0;
+    for (const o of objects || []) {
+      for (const l of [o.labelPlural, o.label]) {
+        const n = words(l);
+        if (n && n.length > bestLen && t.includes(` ${n} `)) {
+          best = o.name;
+          bestLen = n.length;
+        }
       }
     }
+    if (best) return best;
   }
-  return best;
+  return null;
 }
 
 /** Turns raw tag names from the clicked element's path into named UI areas. */
