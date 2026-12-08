@@ -180,8 +180,9 @@ export function itemScope(item, access, scope) {
     return result(o.create || o.edit);
   }
 
-  // A record type's name shows on every record of that type, to whoever can read the record.
-  if (item.type === ITEM_TYPE.RECORD_TYPE) {
+  // A record type's name shows on every record of that type, to whoever can read the record; so does a renamed
+  // standard object's name (issue #83). A renamed field is scoped as a field label, below.
+  if (item.type === ITEM_TYPE.RECORD_TYPE || (item.type === ITEM_TYPE.RENAMED && !field(item))) {
     const o = objectOf(item.object);
     if (o.unknown) return kept('Object permissions could not be read');
     if (o.free) return kept('No object permission decides this object');
@@ -218,7 +219,7 @@ export function itemScope(item, access, scope) {
     return unknown ? kept('Page layout contents could not be read') : result(false);
   }
 
-  if ([ITEM_TYPE.FIELD_LABEL, ITEM_TYPE.HELP_TEXT, ITEM_TYPE.PICKLIST_VALUE, ITEM_TYPE.RELATED_LIST_LABEL].includes(item.type)) {
+  if ([ITEM_TYPE.FIELD_LABEL, ITEM_TYPE.HELP_TEXT, ITEM_TYPE.PICKLIST_VALUE, ITEM_TYPE.RELATED_LIST_LABEL, ITEM_TYPE.RENAMED].includes(item.type)) {
     const f = field(item);
     if (!f) return kept('Global value set values: the fields that use them are not checked');
     const objects = ACTIVITY[f.object] || [f.object];

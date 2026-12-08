@@ -38,6 +38,7 @@ export const ITEM_TYPE = {
   QUICK_ACTION: 'Quick action',
   BUTTON_LINK: 'Button or link',
   TAB: 'Tab',
+  RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
@@ -88,15 +89,20 @@ export function metadataRecords(xml) {
   return out;
 }
 
+/** Name forms (`<caseValues>`): [{ plural, caseType, value }], value a slot. */
+const caseValues = (xml) => blocks(xml, 'caseValues').map((b) => ({ plural: text(b, 'plural') === 'true', caseType: text(b, 'caseType'), value: slot(b, 'value') }));
+
 /** One CustomObjectTranslation record → the parts the report checks. */
 export function parseObjectTranslation(body) {
   if (!body) return null;
   return {
-    caseValues: blocks(dropBlocks(body, ['fields']), 'caseValues').map((b) => ({ plural: text(b, 'plural') === 'true', caseType: text(b, 'caseType'), value: slot(b, 'value') })),
+    caseValues: caseValues(dropBlocks(body, ['fields'])),
     fields: blocks(body, 'fields').map((b) => {
       const own = dropBlocks(b, ['picklistValues', 'caseValues']);
       return {
         name: text(own, 'name'),
+        // A standard field renamed in Rename Tabs and Labels: name forms instead of a label (dev org, Dec 2026).
+        caseValues: caseValues(b),
         label: slot(own, 'label'),
         help: slot(own, 'help'),
         relationshipLabel: slot(own, 'relationshipLabel'),
@@ -274,6 +280,64 @@ export function objectItems({ object, objectLabel = null, language, translation,
     const tabMaster = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || label;
     const tabText = plural(translation.caseValues)?.translation || translation.caseValues.find((c) => c.value?.translation)?.value.translation || null;
     out.push(item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true }));
+  }
+  return out;
+}
+
+// ---------- renamed standard objects and fields (issue #83) ----------
+// Rename Tabs and Labels keeps a standard object's or field's new name in the object's CustomObjectTranslation
+// of the org default language, as name forms (`<caseValues>`): at the top for the object, in a `<fields>` entry
+// without a label for a field. Salesforce's own names are not in that file (dev org, Dec 2026: of 206 standard
+// objects with a tab, only the renamed field was). A field entry is named by Rename Tabs and Labels' own key
+// (account_number), not the API name (AccountNumber). Another language has the new name translated when its own
+// file has a name form with text for it.
+
+const nameWords = (s) => String(s || '').replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The name a set of name forms shows: the singular (German: Nominative) with text, else any with text, or null. */
+export function shownName(forms) {
+  const t = (c) => c.value?.translation || null;
+  const pick = (forms || []).find((c) => !c.plural && (!c.caseType || c.caseType === 'Nominative') && t(c)) || (forms || []).find(t);
+  return pick ? t(pick) : null;
+}
+
+/**
+ * A Rename Tabs and Labels field key (account_number) → the field's API name among `fieldNames` (its describe):
+ * the same letters without "_", or with "Id" at the end (owner → OwnerId). Null when none fits.
+ */
+export function renameKeyField(key, fieldNames) {
+  const k = String(key || '').replace(/_/g, '').toLowerCase();
+  if (!k) return null;
+  const byLower = new Map((fieldNames || []).map((n) => [String(n).toLowerCase(), n]));
+  return byLower.get(k) || byLower.get(`${k}id`) || null;
+}
+
+/** The Rename Tabs and Labels keys of the standard fields a parsed org default file renames. */
+export function renamedFieldKeys(master) {
+  return (master?.fields || []).filter((f) => f.name && !/__/.test(f.name) && shownName(f.caseValues)).map((f) => f.name);
+}
+
+/**
+ * A standard object's renamed name and fields, for one language. `master`/`translation`: parseObjectTranslation
+ * of "<object>-<org default>" and "<object>-<language>". A name equal to the API name in words ("Account") is
+ * Salesforce's own, saved unchanged: left out. `fieldNames`: Map key → field API name (renameKeyField); a key
+ * without one keeps the key as its name.
+ */
+export function renamedItems({ object, objectLabel = null, language, translation, master, fieldNames = new Map() }) {
+  if (!translation || !master || !object || /__/.test(object)) return [];
+  const label = objectLabel || object;
+  const row = (name, masterText, found, goto) => ({ language, type: ITEM_TYPE.RENAMED, object, objectLabel: label, name, master: masterText, translated: !!found, translation: found || null, goto });
+  const out = [];
+  const objectName = shownName(master.caseValues);
+  if (objectName && nameWords(objectName) !== nameWords(object)) {
+    out.push(row(object, objectName, shownName(translation.caseValues), { page: 'rename', object, custom: false, tabLabel: label, plural: false }));
+  }
+  for (const key of renamedFieldKeys(master)) {
+    const fieldName = shownName(master.fields.find((f) => f.name === key).caseValues);
+    if (nameWords(fieldName) === nameWords(key)) continue;
+    const api = fieldNames.get(key) || null;
+    const found = shownName((translation.fields || []).find((f) => f.name === key)?.caseValues);
+    out.push(row(`${object}.${api || key}`, fieldName, found, { page: 'rename', object, custom: false, tabLabel: label, fieldLabel: fieldName, fieldName: api, renameKey: key }));
   }
   return out;
 }

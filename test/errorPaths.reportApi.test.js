@@ -79,13 +79,15 @@ test('one failed query: a warning that names what was not checked, and the other
 
 test('one failed metadata read: a warning, and the items of the other reads are still reported', async () => {
   const cases = [
-    ['CustomObjectTranslation', 'Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, and object tabs', ITEM_TYPE.FIELD_LABEL],
+    ['CustomObjectTranslation', 'Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, object tabs, and renamed standard objects and fields', ITEM_TYPE.FIELD_LABEL],
     ['Translations', 'Web tabs', ITEM_TYPE.TAB],
     ['GlobalValueSetTranslation', 'Global value set values', ITEM_TYPE.PICKLIST_VALUE],
   ];
   for (const [type, what, lost] of cases) {
     const out = await run({ failSoap: new RegExp(`^${type}$`) });
-    assert.deepEqual(out.warnings, [`${what} not checked: no access`], type);
+    // The object files are also listed first (renamed standard objects, issue #83): that call fails too.
+    const listed = type === 'CustomObjectTranslation' ? ['Renamed standard objects and fields on standard objects without custom fields not checked: no access'] : [];
+    assert.deepEqual(out.warnings, [...listed, `${what} not checked: no access`], type);
     assert.deepEqual(out.types, ALL.filter((t) => t !== lost), type);
   }
 });

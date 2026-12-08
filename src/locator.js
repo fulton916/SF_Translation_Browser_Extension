@@ -94,7 +94,7 @@ export function buildGotoUrl(goto, lang, orgDefault) {
       return {
         path: DEEP.renameEdit(goto.object, l),
         autofill: goto.fieldLabel
-          ? { page: 'renameStage', lang: l, fieldLabel: goto.fieldLabel, fieldName: goto.fieldName || null, candidates: renameFieldCandidates(goto.fieldLabel, goto.fieldName) }
+          ? { page: 'renameStage', lang: l, fieldLabel: goto.fieldLabel, fieldName: goto.fieldName || null, candidates: renameFieldCandidates(goto.fieldLabel, goto.fieldName, goto.renameKey) }
           : { page: 'renameStage', lang: l, fieldLabel: null, plural: !!goto.plural },
       };
     }
@@ -116,8 +116,10 @@ export function buildGotoUrl(goto, lang, orgDefault) {
  * Salesforce master label, which differs from a renamed describe label (e.g. Account.BillingAddress
  * is "Billing Address/Main Address" in the describe, "Billing Address" on Step 2).
  */
-export function renameFieldCandidates(fieldLabel, fieldName) {
+export function renameFieldCandidates(fieldLabel, fieldName, renameKey = null) {
   const out = [fieldLabel, fieldName];
+  // The report's renamed fields (issue #83) also have Rename Tabs and Labels' own key: account_number → account number.
+  if (renameKey) out.push(String(renameKey).replace(/_/g, ' '));
   for (const part of String(fieldLabel || '').split('/')) out.push(part);
   // API name as words: BillingAddress → Billing Address, AccountId → Account Id → Account.
   const words = String(fieldName || '')

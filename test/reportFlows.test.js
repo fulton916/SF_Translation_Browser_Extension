@@ -280,6 +280,8 @@ async function report({ defs = DEFS, failFlow = false, fail = null, failDefs = f
   globalThis.fetch = async (u, init = {}) => {
     const url = decodeURIComponent(String(u));
     if (init.method === 'POST') {
+      // listMetadata of the object files (renamed standard objects, issue #83): none here.
+      if (/<s:listMetadata>/.test(init.body)) return { ok: true, text: async () => '<listMetadataResponse></listMetadataResponse>' };
       const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)[1];
       const names = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
       posts.push([type, ...names]);
