@@ -6,6 +6,7 @@
 // and content.js auto-fills them from the same pending entry background.js writes.
 
 import { getSession } from './sfApi.js';
+import { orgOrigin } from './hosts.js';
 import { buildGotoUrl, languageName } from './locator.js';
 import { loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
@@ -16,14 +17,7 @@ const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
 const PENDING_PREFIX = 'pending:'; // background.js pendingKey(tabId): `pending:${tabId}`
 
-const origin = (() => {
-  try {
-    const o = new URL(new URLSearchParams(location.search).get('org') || '').origin;
-    return /^https:\/\/[^/]+\.(force\.com|salesforce\.com|salesforce-setup\.com)$/.test(o) ? o : null;
-  } catch {
-    return null;
-  }
-})();
+const origin = orgOrigin(new URLSearchParams(location.search).get('org'));
 
 let report = null;
 let masters = []; // the org default language's rows (masterItems)
