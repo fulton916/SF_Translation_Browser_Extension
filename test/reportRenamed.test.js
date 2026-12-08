@@ -101,7 +101,7 @@ test('listMetadata names; standard objects whose org default file is listed are 
 });
 
 /** A fake org: Account renamed (object and field), nothing else of its own on Account, fr and de active. */
-async function report({ listed = ['Account-en_US', 'Account-de'], describe = true } = {}) {
+async function report({ listed = ['Account-en_US', 'Account-de'], describe = true, files: own = {} } = {}) {
   const read = [];
   globalThis.fetch = async (u, init = {}) => {
     const url = decodeURIComponent(String(u));
@@ -110,7 +110,7 @@ async function report({ listed = ['Account-en_US', 'Account-de'], describe = tru
       const names = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
       read.push(...names);
       // Nothing else of the org's own on Account: no custom field.
-      const files = { 'Account-en_US': ACCOUNT_EN, 'Account-fr': ACCOUNT_FR, 'Account-de': ACCOUNT_DE };
+      const files = { 'Account-en_US': ACCOUNT_EN, 'Account-fr': ACCOUNT_FR, 'Account-de': ACCOUNT_DE, ...own };
       return { ok: true, text: async () => envelope(names.map((n) => (files[n] || record(`<fullName>${n}</fullName>`)).replace(CUSTOM_FIELD, ''))) };
     }
     if (/\/sobjects$/.test(url)) return { ok: true, json: async () => ({ sobjects: [{ name: 'Account', label: 'Customer', custom: false }, { name: 'Case', label: 'Case', custom: false }] }) };
@@ -128,8 +128,8 @@ async function report({ listed = ['Account-en_US', 'Account-de'], describe = tru
 test('the report finds a renamed standard object with nothing else of its own through listMetadata, and lists its rows', async () => {
   const { out, read } = await report();
   assert.deepEqual(out.warnings, []);
-  // The org default file first, then each language (French, German); Case (not listed) is never read.
-  assert.deepEqual(read, ['Account-en_US', 'Account-en_US', 'Account-fr', 'Account-de']);
+  // The org default file first (once), then each language (French, German); Case (not listed) is never read.
+  assert.deepEqual(read, ['Account-en_US', 'Account-fr', 'Account-de']);
   assert.deepEqual(out.missing.map((i) => [i.language, i.type, i.name, i.master]), [
     ['fr', ITEM_TYPE.RENAMED, 'Account', 'Customer'],
     ['fr', ITEM_TYPE.RENAMED, 'Account.AccountNumber', 'Customer Number'],
@@ -141,8 +141,11 @@ test('the report finds a renamed standard object with nothing else of its own th
   assert.deepEqual(masterItems(out.items, 'en_US').map((i) => [i.name, i.translation, i.goto]), [['Account', 'Customer', null], ['Account.AccountNumber', 'Customer Number', null]]);
 });
 
-test('not listed: no rename rows; no describe: the row keeps the Rename Tabs and Labels key', async () => {
+test('not listed or saved unchanged: no rename rows and no language file read; no describe: the row keeps the Rename Tabs and Labels key', async () => {
   assert.deepEqual((await report({ listed: [] })).out.items, []);
+  const unchanged = await report({ files: { 'Account-en_US': record(`<fullName>Account-en_US</fullName>${form('Account')}`) } });
+  assert.deepEqual(unchanged.out.items, []);
+  assert.deepEqual(unchanged.read, ['Account-en_US']);
   const { out } = await report({ describe: false });
   assert.deepEqual(out.missing.map((i) => i.name), ['Account', 'Account.account_number']);
 });

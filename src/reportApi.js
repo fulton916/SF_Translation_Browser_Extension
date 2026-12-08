@@ -23,7 +23,6 @@ import {
   renamedItems,
   renamedFieldKeys,
   renameKeyField,
-  shownName,
 } from './report.js';
 import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
 
@@ -202,20 +201,24 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
   // file first, as for layout sections.
   const renameOnly = renameCandidates(org.objects, objectFiles, orgDefault, [...withItems, ...layoutOnly]);
   const renameProbe = await readMetadata(session, 'CustomObjectTranslation', renameOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`));
-  const isRenamed = (t) => !!t && (!!shownName(t.caseValues) || renamedFieldKeys(t).length > 0);
+  // Renamed by the same rule as the rows: a name saved unchanged is no rename.
+  const isRenamed = (o, t) => renamedItems({ object: o, language: orgDefault, translation: t, master: t }).length > 0;
+  const renamedOnly = new Set(renameOnly.filter((o) => isRenamed(o, parseObjectTranslation(renameProbe?.[`${o}-${orgDefault}`]))));
   const objects = [
     ...withItems,
     ...layoutOnly.filter((o) => parseObjectTranslation(probe?.[`${o}-${orgDefault}`])?.sections.length),
     ...unlisted.filter((o) => parseObjectTranslation(unlistedXml?.[`${o}-${orgDefault}`])?.fields.length),
-    ...renameOnly.filter((o) => isRenamed(parseObjectTranslation(renameProbe?.[`${o}-${orgDefault}`]))),
+    ...renamedOnly,
   ].sort();
   const withTab = new Set((org.tabs || []).filter((t) => t.IsCustom && t.SobjectName).map((t) => t.SobjectName));
   const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
-  const objectNames = objects.flatMap((o) => [orgDefault, ...codes].map((c) => `${o}-${c}`));
+  // The org default file of a rename-only object was read by the probe already.
+  const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
   const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => say(`Reading object translations… ${d} of ${n}`)).catch(
     soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, object tabs, and renamed standard objects and fields')
   );
   if (objectXml) {
+    for (const o of renamedOnly) objectXml[`${o}-${orgDefault}`] = renameProbe[`${o}-${orgDefault}`];
     const masters = new Map(objects.map((o) => [o, parseObjectTranslation(objectXml[`${o}-${orgDefault}`])]));
     // Renamed standard fields are named by Rename Tabs and Labels' key: their API names come from the describe.
     const fieldNames = new Map();
