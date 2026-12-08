@@ -1321,7 +1321,8 @@ const FOOTER = ['Next or Finish Button Label', 'Back Button Label', 'Pause Butto
 function textsOf(flow) {
   if (!flow?.name) return [];
   const entry = flow.newest !== false ? flow.translations?.entry || null : null;
-  return flowTexts({ flow, master: flow, translation: entry });
+  // `label` is the flow's; the Version Label is the version's own (versionLabel, when read).
+  return flowTexts({ flow, master: { ...flow, label: flow.versionLabel ?? flow.label }, translation: entry });
 }
 
 /**
@@ -1388,7 +1389,7 @@ function flowTextCard(org, flow, hit, text, where) {
     steps: [...base.steps, ...flowSteps(t.goto.flow), `Find the row: ${t.goto.rowLabel}`],
     goto: t.goto,
     url: SETUP.workbench,
-    copy: t.goto.flow.screenComponent || null,
+    copy: t.goto.flow.screenComponent || t.goto.rowLabel,
     // Check this page (pageCheck.js): the master text and its translation in the language viewed.
     flowText: { master: t.text, translation: t.translation },
     notes,

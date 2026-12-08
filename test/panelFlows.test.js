@@ -253,12 +253,29 @@ test('loadFlowTranslations reads the language once, then serves it; refresh read
   assert.equal(reads.length, 2);
 });
 
-test('loadFlowTranslations: a failed read is a warning, and is read again next time', async () => {
+test('loadFlowTranslations: a failed read is a warning once, kept for a few minutes; refresh reads again', async () => {
   const failed = await loadFlowTranslations(session, 'de');
   assert.equal(failed.map, null);
   assert.match(failed.warning, /^Flow translations not searched: /);
-  await loadFlowTranslations(session, 'de');
+  const again = await loadFlowTranslations(session, 'de');
+  assert.deepEqual([again.map, again.warning], [null, null], 'the next lookups of a page check do not repeat it');
+  assert.deepEqual(reads, ['de']);
+  await loadFlowTranslations(session, 'de', { refresh: true });
   assert.deepEqual(reads, ['de', 'de']);
+});
+
+test("the Version Label is the version's own label, not the flow's", () => {
+  const renamed = parseFlow('Demo_Check', CHECK_V1.replace('<label>Demo Check</label>', '<label>Demo Check v1</label>'), 'Demo Check', 1, extra);
+  assert.deepEqual([renamed.label, renamed.versionLabel], ['Demo Check', 'Demo Check v1']);
+  const r = flowCard(lookup('Demo Check v1', { flows: [renamed] }));
+  assert.equal(r.key, 'flow:Demo_Check: Version Label');
+  assert.deepEqual([r.goto.flow.label, r.goto.rows], ['Demo Check', ['Demo Check v1']]);
+  assert.equal(flowCard(lookup('Demo Check', { flows: [renamed] })), undefined, "the flow's own label is no Version Label");
+});
+
+test('a card with no screen component copies its text', () => {
+  assert.equal(flowCard(lookup('Continue Check', { hints: navHints })).copy, 'Continue Check');
+  assert.equal(flowCard(lookup('Widget Color')).copy, 'Color_Pick');
 });
 
 test('withFlowTranslations: a flow the Translations file does not list has none; no map leaves the flow as it is', () => {

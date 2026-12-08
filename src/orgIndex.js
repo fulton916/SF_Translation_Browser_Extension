@@ -102,13 +102,14 @@ export function childBlocks(xml, tag) {
 /**
  * A Flow version (readMetadata record) → every text Translation Workbench → Flow translates (parseFlowVersion in
  * reportFlows.js, the shape the report reads), with `name` the flow's API name, `label` its FlowDefinition label
- * (the Flow XML has many <label>s, one per element) and `version` the number of the version read. `extra`: more
+ * (the Flow XML has many <label>s, one per element), `versionLabel` the version's own label and `version` the number of the version read. `extra`: more
  * about the flow ({ id, processType, active, newest }). Null when the record holds nothing.
  */
 export function parseFlow(name, xml, label = null, version = null, extra = {}) {
   const v = parseFlowVersion(xml);
   if (!v) return null;
-  return { ...v, ...extra, name, label: label || name, version };
+  // `versionLabel`: the version's own label (Translation Workbench → Version Name), apart from the flow's.
+  return { ...v, ...extra, name, label: label || name, versionLabel: v.label, version };
 }
 
 /** A readMetadata response → its records: [{ fullName, xml }]. Names that do not exist are left out by Salesforce. */
@@ -359,23 +360,35 @@ const flowTranslationMemory = new Map();
  * Viewing another language than the org default: the flows' translated texts in it (issue #88), so a translated
  * flow text finds its flow card. readMetadata Translations "<language>" (one call; it also holds every custom label
  * and report type, so it is kept 5 minutes in memory, per org and language). Returns { map: Map flow API name →
- * parseFlowTranslations entry, warning }; on an error the map is null. `refresh`: read it again.
+ * parseFlowTranslations entry, warning }; on an error the map is null, the warning is given once and the error is
+ * kept 5 minutes too. `refresh`: read it again.
  */
 export function loadFlowTranslations(session, language, { refresh = false } = {}) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ map: null, warning: null });
   const key = `${session.host}|${language}`;
-  const hit = flowTranslationMemory.get(key);
-  if (!refresh && hit && Date.now() - hit.at < PARTIAL_TTL_MS) return hit.promise;
-  const promise = readMetadataAll(session, 'Translations', [language]).then(
-    (records) => ({ map: parseFlowTranslations(records[0]?.xml), warning: null }),
-    (e) => {
-      flowTranslationMemory.delete(key);
-      if (e?.status === 401) throw e;
-      return { map: null, warning: `Flow translations not searched: ${e?.message || e}` };
-    }
-  );
-  flowTranslationMemory.set(key, { at: Date.now(), promise });
-  return promise;
+  let entry = flowTranslationMemory.get(key);
+  if (refresh || !entry || Date.now() - entry.at >= PARTIAL_TTL_MS) {
+    // A failed read is kept too (5 minutes), so the lookups of one Check this page do not each read it again.
+    entry = { at: Date.now(), warned: false };
+    entry.promise = readMetadataAll(session, 'Translations', [language]).then(
+      (records) => ({ map: parseFlowTranslations(records[0]?.xml), warning: null }),
+      (e) => {
+        if (e?.status === 401) {
+          flowTranslationMemory.delete(key);
+          throw e;
+        }
+        return { map: null, warning: `Flow translations not searched: ${e?.message || e}` };
+      }
+    );
+    flowTranslationMemory.set(key, entry);
+  }
+  const e2 = entry;
+  // The warning is shown by the first lookup only.
+  return entry.promise.then((r) => {
+    const warning = e2.warned ? null : r.warning;
+    e2.warned = true;
+    return { map: r.map, warning };
+  });
 }
 
 /**

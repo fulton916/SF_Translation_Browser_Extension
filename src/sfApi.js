@@ -504,7 +504,7 @@ const flowCache = new Map();
 /**
  * The flow on the page: its active version (else its latest), with every text Translation Workbench → Flow
  * translates (flowVersionFromMetadata in reportFlows.js, the shape the report reads), for the text you point at.
- * Tooling FlowDefinition → Flow.Metadata (one row at a time). Returns { name, label, id, version, processType,
+ * Tooling FlowDefinition → Flow.Metadata (one row at a time). Returns { name, label, versionLabel, id, version, processType,
  * active, newest, screens, choices, stages, customErrors } or null. `id`: the FlowDefinition Id (Translation
  * Workbench lists flows by it); `newest`: no newer version than the one read.
  */
@@ -527,6 +527,8 @@ export function loadFlowScreens(session, flowName) {
       ...flow,
       name: flowName,
       label: def.MasterLabel || v.MasterLabel || flowName,
+      // The version's own label (Translation Workbench → Version Name), apart from the flow's.
+      versionLabel: flow.label,
       id: def.Id || null,
       version: v.VersionNumber ?? null,
       active: !!def.ActiveVersionId,
