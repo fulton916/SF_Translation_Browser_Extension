@@ -65,6 +65,19 @@ test('#98: the whole Related Lists component (two lists) or no list element give
   assert.equal(relatedListApiNear(null), null);
 });
 
+test('#98: a list too large to search gives no name, never the next list\'s name', () => {
+  // The big list's own link comes last in the walk, after more elements than the search reads.
+  const dt = el('dt');
+  const rows = Array.from({ length: 6000 }, () => el('div'));
+  const big = el('lst-related-list-view-manager', {}, [el('a', { href: '/lightning/r/Account/001000000000001AAA/related/Big_Items__r/view' }), ...rows, dt]);
+  const other = relatedList('Opportunities', 'Opportunities');
+  el('lst-related-list-container', {}, [big, other.single]);
+  assert.equal(relatedListApiNear(pathOf(dt)), null);
+  // A found name is kept for the list element: the second ask gives the same answer.
+  assert.equal(relatedListApiNear(pathOf(other.dt)), 'Opportunities');
+  assert.equal(relatedListApiNear(pathOf(other.dt)), 'Opportunities');
+});
+
 test('#98: rowListName takes the page metadata first, else the title link name', () => {
   assert.equal(rowListName({ props: { relatedListApiName: 'Demo_Contracts__r' } }, { relatedListApi: 'Opportunities' }), 'Demo_Contracts__r');
   assert.equal(rowListName({ props: {} }, { relatedListApi: 'Opportunities' }), 'Opportunities');

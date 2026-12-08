@@ -205,7 +205,7 @@
     // Inside a related list's rows ("Stage:" on an Opportunities tile): the title link is not on the path, so the
     // list's own element is searched for it (#98). The page metadata of the standard Related Lists component
     // does not name its lists.
-    if (hints.listHeader === false && !hints.relatedListApi) hints.relatedListApi = globalThis.sftlPointer?.relatedListApiNear(path) || null;
+    if (hints.listHeader === false && !hints.relatedListApi) hints.relatedListApi = globalThis.sftlPointer?.relatedListApiNear?.(path) || null;
     hints.selectionNames = [...new Set(hints.selectionNames)];
     hints.tags = [...new Set(hints.tags)];
     hints.auraClasses = [...new Set(hints.auraClasses)];
