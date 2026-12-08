@@ -110,7 +110,7 @@ metadata after a change), **Test log**, **Missing translations** (the org's miss
 as the toolbar popup's report button), and **Report a problem**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
-messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, and flow text. It leaves out Salesforce's own
+messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, flow text, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.
 
 **Flow text** (type "Flow text") is the text of each active flow version that Translation Workbench translates: the version label,
@@ -126,6 +126,15 @@ stage and step labels. **Go to translation** opens
 Translation Workbench → Flow and sets the Flow Type, the flow, the Flow Component, the active Flow Version, the screen and screen component,
 and the Aspect, then marks the row.
 
+**Renamed standard objects and fields** (type "Rename Tabs and Labels"): when an admin renames a standard object or field in
+the org default language (for example Account Number to "Customer Number"), users of another language keep Salesforce's own name
+until the new name is translated in Rename Tabs and Labels. The report lists each renamed object and field, with the new name as its
+master text, and a language is missing it when that language has no name for it in Rename Tabs and Labels. It reads the org default
+language's Rename Tabs and Labels names from the Metadata API (CustomObjectTranslation): Salesforce keeps a standard object's or field's
+name there only when it was changed. A name saved unchanged (the same as the API name in words, such as "Account") is left out. A row is
+named `<Object>` or `<Object>.<Field API name>`. **Go to translation** opens Rename Tabs and Labels for the object and language: for
+the object, Step 1 with Singular marked; for a field, it clicks Next and marks the field on Step 2.
+
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
@@ -140,7 +149,7 @@ read the same parts of the org; otherwise the card says why it is not compared. 
 such as French (Canada) for French) can see. It reads their profiles,
 permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
 labels, help texts, picklist values and related list labels need Read on the field, and validation messages need Create or Edit on
-the object. Record types need Read on the object: a record shows its record type's name to everyone who can read it, whether or not
+the object. Record types and renamed standard objects need Read on the object, and renamed standard fields Read on the field: a record shows its record type's name to everyone who can read it, whether or not
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
 value set values, list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick

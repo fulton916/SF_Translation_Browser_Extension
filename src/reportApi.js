@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries and readMetadata,
 // never a create, update or delete.
 
-import { queryAll, soapCall, loadOrgData, SfError } from './sfApi.js';
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, SfError } from './sfApi.js';
 import { layoutName, loadButtons } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
 import {
@@ -20,6 +20,9 @@ import {
   valueSetItems,
   isOwnItem,
   summarize,
+  renamedItems,
+  renamedFieldKeys,
+  renameKeyField,
 } from './report.js';
 import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
 
@@ -42,6 +45,7 @@ export async function loadActiveLanguages(session) {
 }
 
 const API_NAME = /^[A-Za-z0-9_]+$/;
+const API_VERSION_NUMBER = API_VERSION.slice(1);
 const LANGUAGE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
 const NO_FIELDS = 'on standard objects without custom fields';
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
@@ -68,6 +72,33 @@ export async function readMetadata(session, type, fullNames, onProgress, { batch
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, chunks.length) }, worker));
   return out;
+}
+
+/**
+ * The full names of every `type` file the org holds (Metadata API listMetadata). For CustomObjectTranslation it
+ * lists only the object and language files that hold something of the org's own (dev org, Dec 2026: the org
+ * default file of a standard object only when the object or one of its fields is renamed).
+ */
+export async function listMetadataNames(session, type) {
+  const v = API_VERSION_NUMBER;
+  const xml = await soapCall(session, 'metadata', '', `<s:listMetadata><s:queries><s:type>${type}</s:type></s:queries><s:asOfVersion>${v}</s:asOfVersion></s:listMetadata>`);
+  return [...String(xml).matchAll(/<(?:[\w-]+:)?fullName>([^<]+)<\/(?:[\w-]+:)?fullName>/g)].map((m) => m[1].trim());
+}
+
+/**
+ * Standard objects whose org default CustomObjectTranslation file is listed (listMetadataNames), so it may hold
+ * a renamed object or field name (issue #83). `objects`: the org's object list; `skip`: objects read anyway.
+ */
+export function renameCandidates(objects, listed, orgDefault, skip = []) {
+  const known = new Set((objects || []).map((o) => o.name));
+  const suffix = `-${orgDefault}`;
+  const out = new Set();
+  for (const n of listed || []) {
+    if (!n.endsWith(suffix)) continue;
+    const o = n.slice(0, -suffix.length);
+    if (known.has(o) && API_NAME.test(o) && !/__/.test(o) && !skip.includes(o)) out.add(o);
+  }
+  return [...out].sort();
 }
 
 /**
@@ -125,7 +156,7 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
   };
 
   say('Reading custom labels, objects and tabs…');
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs] = await Promise.all([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles] = await Promise.all([
     loadOrgData(session),
     queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
     queryAll(session, 'SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE NamespacePrefix = null', { tooling: true })
@@ -143,6 +174,7 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
     ),
     // Flows of the org's own; VersionNumber is the active version's (dev org, Dec 2026). Inactive flows are left out later.
     queryAll(session, 'SELECT ApiName, DurableId, Label, ActiveVersionId, LatestVersionId, ProcessType, VersionNumber FROM FlowDefinitionView WHERE NamespacePrefix = null').catch(soft('Flow text')),
+    listMetadataNames(session, 'CustomObjectTranslation').catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`)),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -165,22 +197,45 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
   // A switched-off feature leaves fields on an object the org does not have: its file is empty.
   const unlisted = org.objects ? unlistedObjects(org.objects, fieldObjects) : [];
   const unlistedXml = await readMetadata(session, 'CustomObjectTranslation', unlisted.map((o) => `${o}-${orgDefault}`)).catch(soft(unlisted.join(', ')));
+  // Standard objects with a renamed name or field and nothing else of the org's own (issue #83): the org default
+  // file first, as for layout sections.
+  const renameOnly = renameCandidates(org.objects, objectFiles, orgDefault, [...withItems, ...layoutOnly]);
+  const renameProbe = await readMetadata(session, 'CustomObjectTranslation', renameOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`));
+  // Renamed by the same rule as the rows: a name saved unchanged is no rename.
+  const isRenamed = (o, t) => renamedItems({ object: o, language: orgDefault, translation: t, master: t }).length > 0;
+  const renamedOnly = new Set(renameOnly.filter((o) => isRenamed(o, parseObjectTranslation(renameProbe?.[`${o}-${orgDefault}`]))));
   const objects = [
     ...withItems,
     ...layoutOnly.filter((o) => parseObjectTranslation(probe?.[`${o}-${orgDefault}`])?.sections.length),
     ...unlisted.filter((o) => parseObjectTranslation(unlistedXml?.[`${o}-${orgDefault}`])?.fields.length),
+    ...renamedOnly,
   ].sort();
   const withTab = new Set((org.tabs || []).filter((t) => t.IsCustom && t.SobjectName).map((t) => t.SobjectName));
   const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
-  const objectNames = objects.flatMap((o) => [orgDefault, ...codes].map((c) => `${o}-${c}`));
+  // The org default file of a rename-only object was read by the probe already.
+  const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
   const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => say(`Reading object translations… ${d} of ${n}`)).catch(
-    soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, and object tabs')
+    soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, object tabs, and renamed standard objects and fields')
   );
   if (objectXml) {
+    for (const o of renamedOnly) objectXml[`${o}-${orgDefault}`] = renameProbe[`${o}-${orgDefault}`];
+    const masters = new Map(objects.map((o) => [o, parseObjectTranslation(objectXml[`${o}-${orgDefault}`])]));
+    // Renamed standard fields are named by Rename Tabs and Labels' key: their API names come from the describe.
+    const fieldNames = new Map();
+    await Promise.all(
+      objects
+        .filter((o) => !/__/.test(o) && renamedFieldKeys(masters.get(o)).length)
+        .map(async (o) => {
+          const names = ((await loadDescribe(session, o))?.fields || []).map((f) => f.name);
+          fieldNames.set(o, new Map(renamedFieldKeys(masters.get(o)).map((k) => [k, renameKeyField(k, names)]).filter(([, api]) => api)));
+        })
+    );
     for (const o of objects) {
-      const master = parseObjectTranslation(objectXml[`${o}-${orgDefault}`]);
+      const master = masters.get(o);
       for (const c of codes) {
-        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation: parseObjectTranslation(objectXml[`${o}-${c}`]), master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, ownLayouts }));
+        const translation = parseObjectTranslation(objectXml[`${o}-${c}`]);
+        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, ownLayouts }));
+        items.push(...renamedItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, fieldNames: fieldNames.get(o) }));
       }
     }
   }

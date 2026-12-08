@@ -374,9 +374,9 @@ test('the whole report only reads (GET queries and readMetadata) and lists the m
   assert.deepEqual(out.languages.map((l) => [l.code, l.checked, l.missing]), [['fr', 10, 6]]);
   assert.deepEqual(out.missing.map((i) => i.type), [ITEM_TYPE.CUSTOM_LABEL, ITEM_TYPE.FIELD_LABEL, ITEM_TYPE.HELP_TEXT, ITEM_TYPE.PICKLIST_VALUE, ITEM_TYPE.RECORD_TYPE, ITEM_TYPE.TAB]);
   assert.ok(steps.length >= 3, 'progress lines while it reads');
-  // Read-only: every POST is a readMetadata, everything else a GET.
+  // Read-only: every POST is a readMetadata or listMetadata, everything else a GET.
   for (const c of calls) {
-    if (c.method === 'POST') assert.match(c.body, /<s:readMetadata>/);
+    if (c.method === 'POST') assert.match(c.body, /<s:(readMetadata|listMetadata)>/);
     else assert.equal(c.method, 'GET');
   }
   const meta = calls.filter((c) => c.method === 'POST').map((c) => c.body);
