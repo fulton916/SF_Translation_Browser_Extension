@@ -4,7 +4,8 @@
 // Salesforce org page hosts, in one place (issue #77). The toolbar report button (popup.js via reportPath),
 // the report page (reportPage.js) and the right-click menu (background.js) all use this list, and
 // manifest.json content_scripts.matches holds the same patterns (test/hosts.test.js checks they agree).
-// New org domains (Gov Cloud, China: issue #26) go here and in manifest.json.
+// New org domains (Gov Cloud, China: issue #26) go here and in manifest.json. getSession in sfApi.js also maps
+// a page host to its API host and sid cookie by these suffixes, and locator.js tells Setup pages by them.
 //
 // Each suffix covers the org's sandbox, scratch and Developer Edition forms too, for example
 // x--uat.sandbox.my.salesforce.com, x.scratch.lightning.force.com, x-dev-ed.develop.my.salesforce.com,

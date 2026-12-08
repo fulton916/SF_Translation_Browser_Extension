@@ -64,8 +64,7 @@ test('org hosts: Salesforce sites that are not orgs, and other pages, are refuse
 });
 
 test('org hosts: manifest content_scripts match the shared list', () => {
-  const matches = manifest.content_scripts.flatMap((c) => c.matches);
-  assert.deepEqual([...new Set(matches)].sort(), [...ORG_PAGES].sort());
+  for (const script of manifest.content_scripts) assert.deepEqual([...script.matches].sort(), [...ORG_PAGES].sort());
 });
 
 test('org hosts: manifest host_permissions cover every org page pattern', () => {
