@@ -204,22 +204,40 @@ export function contextObjects(urls, hints = {}) {
  * plural or singular label is the longest whole-word part of the title. Null when none is.
  * A picklist inside a dialog opens its options in a popup outside the dialog (Add Opportunity Team
  * Members: a[role=option] < div[data-aura-class=uiPopupTarget], nothing names the object), so the title does.
+ * A New form for a record type ends with the record type after a colon ("New Lead: Account Lead"; French
+ * "Créer : Piste : Account Lead", DV2 checked live): a label found only in that last part is skipped first,
+ * so a record type name never names the object (issue #93: "Account" there picked an object labeled Account).
+ * Chinese and Japanese titles have no spaces between words, so their labels match anywhere in the title.
+ * On a tie the standard or custom object wins over a Data Cloud object with the same label (DV2: AC0_Account__dlm
+ * is labeled "Account").
  */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const DATA_CLOUD = /__(dlm|dll|dmo)$/;
 export function objectFromTitle(title, objects = []) {
   const words = (s) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const t = ` ${words(title)} `;
-  let best = null;
-  let bestLen = 0;
-  for (const o of objects || []) {
-    for (const l of [o.labelPlural, o.label]) {
-      const n = words(l);
-      if (n && n.length > bestLen && t.includes(` ${n} `)) {
-        best = o.name;
-        bestLen = n.length;
+  const has = (text, n) => (NO_SPACES.test(n) ? text.includes(n) : text.includes(` ${n} `));
+  const parts = String(title ?? '').normalize('NFKC').split(':');
+  const whole = ` ${words(parts.join(' '))} `;
+  const head = ` ${words(parts.slice(0, -1).join(' '))} `;
+  const last = ` ${words(parts[parts.length - 1])} `;
+  const pick = (skipRecordType) => {
+    let best = null;
+    let bestLen = 0;
+    for (const o of objects || []) {
+      for (const l of [o.labelPlural, o.label]) {
+        const n = words(l);
+        if (!n || !has(whole, n)) continue;
+        if (skipRecordType && has(last, n) && !has(head, n)) continue;
+        const tieWin = n.length === bestLen && best && DATA_CLOUD.test(best.name) && !DATA_CLOUD.test(o.name);
+        if (n.length > bestLen || tieWin) {
+          best = o;
+          bestLen = n.length;
+        }
       }
     }
-  }
-  return best;
+    return best?.name || null;
+  };
+  return (parts.length > 1 && pick(true)) || pick(false);
 }
 
 /** Turns raw tag names from the clicked element's path into named UI areas. */

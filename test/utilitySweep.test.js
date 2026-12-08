@@ -25,6 +25,42 @@ test('objectFromTitle: a dialog title names its object, the longest label wins',
   assert.equal(objectFromTitle('Edit Example Deal 42', objects), null);
 });
 
+test('objectFromTitle: a record type after the colon never names the object (issue #93)', () => {
+  // DV2, Lead record type "Account Lead": a Data Cloud object is labeled "Account" in every language.
+  const en = [
+    { name: 'Lead', label: 'Lead', labelPlural: 'Leads' },
+    { name: 'Account', label: 'Account', labelPlural: 'Accounts' },
+    { name: 'Demo_Account__dlm', label: 'Account', labelPlural: 'Account' },
+  ];
+  const fr = [
+    { name: 'Lead', label: 'Piste', labelPlural: 'Pistes' },
+    { name: 'Account', label: 'Compte', labelPlural: 'Comptes' },
+    { name: 'Demo_Account__dlm', label: 'Account', labelPlural: 'Account' },
+  ];
+  assert.equal(objectFromTitle('New Lead: Account Lead', en), 'Lead');
+  assert.equal(objectFromTitle('Créer : Piste : Account Lead', fr), 'Lead');
+  assert.equal(objectFromTitle('Créer : Piste', fr), 'Lead');
+  // Full-width colon (Japanese and Chinese titles).
+  assert.equal(objectFromTitle('New Lead：Account Lead', en), 'Lead');
+  // No object before the colon: the record type part is still read.
+  assert.equal(objectFromTitle('Example: Account', en), 'Account');
+  // Japanese has no spaces between words: "新規リード" names リード (Lead).
+  const ja = [
+    { name: 'Lead', label: 'リード', labelPlural: 'リード' },
+    { name: 'Account', label: '取引先', labelPlural: '取引先' },
+    { name: 'Demo_Account__dlm', label: 'Account', labelPlural: 'Account' },
+  ];
+  assert.equal(objectFromTitle('新規リード：Account Lead', ja), 'Lead');
+  // A label with a colon in it still matches the whole title.
+  const colon = [
+    { name: 'Contract', label: 'Contract', labelPlural: 'Contracts' },
+    { name: 'Demo_Amendment__c', label: 'Contract: Amendment', labelPlural: 'Contract: Amendments' },
+  ];
+  assert.equal(objectFromTitle('New Contract: Amendment', colon), 'Demo_Amendment__c');
+  // Same label on a Data Cloud object listed first: the standard object wins.
+  assert.equal(objectFromTitle('Edit Account', [en[2], en[1], en[0]]), 'Account');
+});
+
 test('Team Role option in Add Opportunity Team Members: Workbench picklist value of Opportunity Team Member', () => {
   const otm = {
     name: 'OpportunityTeamMember', label: 'Opportunity Team Member', labelPlural: 'Opportunity Team Members', custom: false, recordTypeInfos: [], quickActions: [],
