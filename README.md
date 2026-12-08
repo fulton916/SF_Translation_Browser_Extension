@@ -160,7 +160,7 @@ their frame, flow screens), and lists one row per text:
 1. A progress line shows while it runs. **Cancel** stops it and lists the texts checked so far.
 2. Rows that need work come first: **Admin work required**, and, when you view a language other than the org default,
    texts with no translation in it (**No French translation** on a custom label, **Shows the American English text** on a custom
-   field, custom object, record type or custom picklist value whose text is its master text). Then **No match found**,
+   field, custom object, record type, custom picklist value or flow text whose text is its master text). Then **No match found**,
    **Found** and **Owned by Salesforce**, each in page order.
 3. Each row names its top card (where the text is translated) and has the same **Go to translation** or **Open …**
    button as that card. **Translate into** starts on the language you view. **Details** shows the whole card.
@@ -270,8 +270,7 @@ This is the core rule set, coded in [src/locator.js](src/locator.js).
 | Web / Visualforce / Lightning tab | **Translation Workbench** → Web Tab | Yes |
 | Custom button / link | **Translation Workbench** → Button and Link Label | From page metadata. Org-wide: a button or link label of any object (one `WebLink` query) is an exact match |
 | Page layout section header | **Translation Workbench** → Layout Section | From page metadata. Also detected on Aura classic record layouts: a `forcePageBlockSection` header (an `h1`–`h6` or `legend` in the path), not a `forcePageBlockItem` field; a custom label with the same text then drops to similar text. Auto-fill opens every layout and lists each copy of the section. Org-wide: the section names of every page layout are searched too, so a header that belongs to another object's layout (a Related Record component) gets that object. Only the names an admin typed are listed there; Salesforce's standard section names ("Account Information", `customLabel` false in the layout) are Salesforce text. Layouts named after a pseudo-object are listed under their object (Close Case Layout under Case, Community Member Layout under User). Viewing another language, a translated header is matched to its master name |
-| Flow screen text | **Translation Workbench** → Flow → the flow → Flow Component "Screen Component" → Screen → Screen Component → Aspect "Description" (display text) or "Label" (an input) | From page metadata. On a Lightning page, the Flow component names the flow, and its active version's screens are read (Tooling `Flow.Metadata`): confirmed when the text is a screen component's text. Org-wide: the org's own screen flows are searched too, for a flow that is not on a Lightning page |
-| Flow footer button label (a screen's own Next/Finish, Back or Pause label) | **Translation Workbench** → Flow → the flow → Flow Component "Screen Info" → Flow Version → Aspect "Next or Finish Button Label", "Back Button Label" or "Pause Button Label" | Org-wide: the footer labels set in Flow Builder → Configure Footer. Flow Version is the newest version (the one read). Without a custom label, the buttons are Salesforce text |
+| Flow text (a screen component's label, display text, help text or error message; a screen's help text, paused message or own footer button label; a choice's label, input label or error message; a stage label; a Custom Error message; the version label) | **Translation Workbench** → Flow → Flow Type → the flow → Flow Component ("Screen Component", "Screen Info", "Choice", "Stage", "Custom Error Message" or "Version Name") → the active Flow Version → Screen → Screen Component → Aspect (an input's label is "Field Label", display text "Description") | The card is named as the report's "Flow text" row (`<flow API name>.<element>: <what>`), names the flow and its active version, and **Go to translation** opens the same Workbench list and row as the report. On a Lightning page, the Flow component names the flow, and its active version is read (Tooling `Flow.Metadata`). Org-wide: the active version of each of the org's own screen flows, for a flow that is not on a Lightning page. Viewing another language, a translated flow text is found by its translation too. Without a custom footer label, the navigation buttons are Salesforce text |
 | Path guidance ("Guidance for Success") | **Translation Workbench** → Path Step Rich Text (find the row by its raw HTML; the whole block is one translation) | Yes (all paths; a whole list line is enough). Confirmed when you point inside the guidance of the record's own path. A custom object's step names the object by its Id (01I…), cut at 80 characters: the step is matched to its path by record type Id, or by object Id and field |
 | Report / dashboard names and parts | **Translation Workbench** → Report, Dashboard, Report Chart… | Not yet |
 | Anything from an installed package (namespace like `devedapp__`) | **Translation Workbench → Override** (pick the package) | Yes, for Custom Field, Action, Button, Record Type, Validation, Web Tab, Flow, Custom Label |
@@ -368,15 +367,17 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
   through the Metadata API, which needs Modify Metadata or Modify All Data) and kept 24 hours. The panel says
   how old it is, and **Refresh org data** reads it again. Not included: managed-package layouts and flows
   (the Metadata API returns them empty). Org-wide matching uses the whole text (a section name, a button
-  label, a flow component's label or one line of its display text, a footer button label).
+  label, a flow text or one line of a rich flow text).
 - Without access to a source (no Modify Metadata, no View Setup), the panel says so once. That source is not
   read again until **Refresh org data**.
 - Viewing another language, a translated section header is matched org-wide through each object's section
-  translations (Metadata API, read once per org and language). Buttons and flow text are matched on their
-  master text only. A Salesforce standard section name ("Account Information") has no translation
+  translations (Metadata API, read once per org and language). Flow text is matched on its translation too
+  (the language's Translations metadata, read for text in a flow and kept 5 minutes); buttons on their master
+  text only. A Salesforce standard section name ("Account Information") has no translation
   there: its translated header is not recognised as Salesforce text, and the panel names Layout Section.
-- Org-wide flow text is read from each flow's newest version. When a newer draft exists, its text is searched,
-  not the active version's.
+- Flow text is read from each flow's active version (a flow with no active version: its newest one). Salesforce's
+  Translations metadata holds only a flow's newest version, so a flow with a version newer than its active one is
+  matched on its master text only.
 - Layouts of CaseInteraction, UserAlt and LiveChatTranscriptActive/Waiting are listed under Case, User and
   LiveChatTranscript. Only Close Case Layout (Case) and Community Member Layout (User) were checked in
   Translation Workbench.
