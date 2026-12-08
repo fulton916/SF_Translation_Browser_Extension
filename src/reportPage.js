@@ -2,8 +2,9 @@
 // or distribute this software without written permission.
 
 // Missing-translations report page (issue #14), opened from the toolbar popup with ?org=<Salesforce origin>.
-// Reads only (reportApi.js). "Go to translation" opens the same screens as the panel button (buildGotoUrl),
-// and content.js auto-fills them from the same pending entry background.js writes.
+// Running the report only reads (reportApi.js). "Go to translation" opens the same screens as the panel button
+// (buildGotoUrl), and content.js auto-fills them from the same pending entry background.js writes.
+// Save on a missing row (issue #84, reportSave.js) writes that one translation with the panel's own save.
 
 import { getSession } from './sfApi.js';
 import { orgOrigin } from './hosts.js';
@@ -12,6 +13,8 @@ import { loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, RUNS_PREFIX, changeKey, compareRun, keepSnapshot, notCheckedParts, optionsKey, runsKey } from './reportCompare.js';
+import { saveLabelTranslation } from './labelEdit.js';
+import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
@@ -33,6 +36,12 @@ let kept = null;
 let compared = new Map(); // optionsKey -> compareRun result of this run
 let forgotten = false; // "Forget earlier runs" was clicked after this run
 const SCOPE_PART = 'What users can see'; // a scoped run's part that was not (fully) read for a language
+// Save on a row (issue #84): one save at a time; the text typed and each row's save state stay when the table is drawn again.
+const saves = saveQueue();
+const drafts = new Map(); // rowKey → text typed and not saved yet
+const rowStates = new Map(); // rowKey → { state: 'waiting' | 'saving' | 'error', text }
+
+const ORG_NOTE = 'Running the report changes nothing in the org. Save on a row writes that one translation.';
 
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
@@ -60,12 +69,13 @@ async function run() {
   kept = null;
   compared = new Map();
   forgotten = false;
+  for (const [k, st] of rowStates) if (st.state === 'error') rowStates.delete(k); // a save in progress keeps its state
   $('forget').disabled = true;
   $('scope-info').hidden = true;
   const started = Date.now();
   try {
     session = await getSession(origin + '/');
-    $('org').textContent = `${session.host} · Reads only: nothing in the org changes.`;
+    $('org').textContent = `${session.host} · ${ORG_NOTE}`;
     report = await loadMissingTranslations(session, { onProgress: (t) => ($('status').textContent = t) });
     const secs = Math.round((Date.now() - started) / 1000);
     $('status').textContent = `Read in ${secs} s, ${new Date().toLocaleTimeString()}.`;
@@ -82,8 +92,14 @@ async function run() {
     notice('error', e.message || String(e));
     log('error', e.message || String(e));
   } finally {
-    $('run').disabled = false;
+    runIdle();
   }
+}
+
+/** Run again is on unless a save is queued: a new run while a save runs could read the org before the save writes. */
+function runIdle() {
+  $('run').disabled = saves.size > 0;
+  $('run').title = saves.size ? 'Waits for the saves to finish' : '';
 }
 
 function render() {
@@ -92,21 +108,7 @@ function render() {
     notice('warn', 'No active languages besides the org default. Setup → Translation Language Settings adds and activates them.');
     return;
   }
-  $('langs').replaceChildren(
-    ...report.languages.map((l) => {
-      const card = el('div', 'lang');
-      card.append(el('h2', null, `${l.name} (${l.code})`));
-      const big = el('div', `big${l.missing ? '' : ' done'}`, l.missing ? `${l.missing} missing` : 'All translated');
-      card.append(big, el('div', 'status', `${l.checked - l.missing} of ${l.checked} items translated`));
-      const ul = el('ul');
-      for (const t of ITEM_TYPES) if (l.byType[t]) ul.append(el('li', null, `${t}: ${l.byType[t]}`));
-      card.append(ul);
-      const since = el('div', 'since status');
-      since.dataset.lang = l.code;
-      card.append(since);
-      return card;
-    })
-  );
+  renderCards();
   if (!report.items.length) return;
   masters = masterItems(report.items, report.orgDefault);
   const langSel = $('f-lang');
@@ -122,6 +124,25 @@ function render() {
   $('table-wrap').hidden = false;
   shownCount = PAGE_SIZE;
   renderRows();
+}
+
+/** One card per language: how many items are missing, by type. Its change line is filled by showChanges. */
+function renderCards() {
+  $('langs').replaceChildren(
+    ...report.languages.map((l) => {
+      const card = el('div', 'lang');
+      card.append(el('h2', null, `${l.name} (${l.code})`));
+      const big = el('div', `big${l.missing ? '' : ' done'}`, l.missing ? `${l.missing} missing` : 'All translated');
+      card.append(big, el('div', 'status', `${l.checked - l.missing} of ${l.checked} items translated`));
+      const ul = el('ul');
+      for (const t of ITEM_TYPES) if (l.byType[t]) ul.append(el('li', null, `${t}: ${l.byType[t]}`));
+      card.append(ul);
+      const since = el('div', 'since status');
+      since.dataset.lang = l.code;
+      card.append(since);
+      return card;
+    })
+  );
 }
 
 /** The Type choices: the types of this run's rows and of rows gone since the last run; the choice stays. */
@@ -162,7 +183,7 @@ async function loadScope() {
   } finally {
     if (mine === runId) {
       box.disabled = masterChosen();
-      $('run').disabled = false;
+      runIdle();
       shownCount = PAGE_SIZE;
       renderRows();
     }
@@ -370,27 +391,21 @@ function renderRows() {
   const show = $('f-show');
   show.disabled = masterChosen();
   show.title = show.disabled ? 'The org default language holds the master texts: nothing is missing there.' : '';
-  const missingCount = items.filter((i) => i.translated === false).length;
-  $('shown').textContent = `${items.length} ${items.length === 1 ? 'row' : 'rows'}${missingCount && missingCount < items.length ? `, ${missingCount} missing` : ''}`;
+  showCount(items);
   $('rows').replaceChildren(
     ...page.map((i) => {
       const tr = el('tr');
+      tr.dataset.key = rowKey(i);
       tr.append(
         el('td', null, names.get(i.language) || i.language),
         typeCell(i),
         el('td', null, i.objectLabel || ''),
         el('td', 'api', i.name),
         el('td', 'master', i.master),
-        i.translated ? el('td', 'master', i.translation) : i.translated === false ? el('td', 'missing', 'Missing') : el('td')
+        translationCell(i, names)
       );
       if (withChange) tr.append(el('td', CHANGE_CLASS[i.change] || null, i.change || ''));
-      const td = el('td', 'go');
-      tr.append(td);
-      if (!i.goto) return tr;
-      const go = el('button', null, i.translated ? 'Open translation' : 'Go to translation');
-      go.title = buildGotoUrl(i.goto, i.language, report.orgDefault) ? 'Opens the translation screen and fills in what it can' : '';
-      go.addEventListener('click', () => goTo(i, go));
-      td.append(go);
+      tr.append(goCell(i));
       return tr;
     })
   );
@@ -405,6 +420,150 @@ function renderRows() {
     });
     more.append(b);
   }
+}
+
+/** How many rows match the filter, and how many of them are missing. */
+function showCount(items) {
+  const missingCount = items.filter((i) => i.translated === false).length;
+  $('shown').textContent = `${items.length} ${items.length === 1 ? 'row' : 'rows'}${missingCount && missingCount < items.length ? `, ${missingCount} missing` : ''}`;
+}
+
+/** The Go to translation cell (Open translation once the row is translated). */
+function goCell(i) {
+  const td = el('td', 'go');
+  if (!i.goto) return td;
+  const go = el('button', null, i.translated ? 'Open translation' : 'Go to translation');
+  go.title = buildGotoUrl(i.goto, i.language, report.orgDefault) ? 'Opens the translation screen and fills in what it can' : '';
+  go.addEventListener('click', () => goTo(i, go));
+  td.append(go);
+  return td;
+}
+
+/**
+ * The Translation cell: the translation; for a missing row the report can save (reportSave.js saveTarget), a text
+ * box with Save and the row's save state; "Missing" for the others.
+ */
+function translationCell(i, names) {
+  if (i.translated) {
+    const td = el('td', 'master', i.translation);
+    if (i.saved) {
+      const b = el('span', 'badge ok', 'Saved');
+      b.title = 'Saved from this report and read back from Salesforce';
+      td.append(b);
+    }
+    return td;
+  }
+  if (i.translated !== false) return el('td');
+  const target = saveTarget(i);
+  if (!target) return el('td', 'missing', 'Missing');
+  const key = rowKey(i);
+  const td = el('td', 'edit');
+  const box = el('textarea');
+  box.rows = 1;
+  box.maxLength = target.max;
+  box.placeholder = 'Missing: type the translation';
+  box.setAttribute('aria-label', `${names.get(i.language) || i.language} translation of ${i.name}`);
+  box.value = drafts.get(key) ?? '';
+  box.addEventListener('input', () => drafts.set(key, box.value));
+  const save = el('button', null, 'Save');
+  save.title = `Saves this ${names.get(i.language) || i.language} translation in Salesforce, then reads it back`;
+  const msg = el('div', 'row-msg');
+  const st = rowStates.get(key);
+  if (st) {
+    msg.textContent = st.text;
+    if (st.state === 'error') msg.classList.add('error');
+    else box.disabled = save.disabled = true;
+  }
+  save.addEventListener('click', () => saveRow(i, target, box.value));
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveRow(i, target, box.value);
+  });
+  const line = el('div', 'edit-line');
+  line.append(box, save);
+  td.append(line, msg);
+  return td;
+}
+
+/** Draws one row's Translation and Go cells again, when the row is on the page. */
+function redrawRow(key) {
+  const tr = [...$('rows').children].find((r) => r.dataset.key === key);
+  if (!tr) return;
+  const item = filteredRow(key);
+  if (!item) return;
+  const names = new Map([[report.orgDefault, languageName(report.orgDefault) || report.orgDefault], ...report.languages.map((l) => [l.code, l.name])]);
+  tr.children[5].replaceWith(translationCell(item, names));
+  tr.lastElementChild.replaceWith(goCell(item));
+}
+
+/** The row of `key` as the table shows it (scoped copy, change mark), or null. */
+const filteredRow = (key) => {
+  const base = scopeOn() ? scoped.items : report.items;
+  const i = base.find((x) => rowKey(x) === key);
+  if (!i) return null;
+  const change = currentCompare()?.changes.get(changeKey(i));
+  return change ? { ...i, change } : i;
+};
+
+/**
+ * Save on a row: checks the text, then queues the save (one at a time). A failure shows on its own row and the
+ * next save still runs. The saved text is read back from Salesforce and the row turns translated.
+ */
+function saveRow(item, target, value) {
+  const key = rowKey(item);
+  if (rowStates.get(key) && rowStates.get(key).state !== 'error') return;
+  const bad = checkValue(target, value);
+  const setState = (state, text) => {
+    if (state) rowStates.set(key, { state, text });
+    else rowStates.delete(key);
+    redrawRow(key);
+  };
+  if (bad) return setState('error', bad);
+  drafts.set(key, value);
+  $('run').disabled = true;
+  setState('waiting', saves.size ? 'Waiting for the saves before it…' : 'Saving…');
+  const forReport = report;
+  saves
+    .add(async () => {
+      setState('saving', 'Saving…');
+      return saveOne(target, value);
+    })
+    .then(({ saved, existing }) => {
+      drafts.delete(key);
+      rowStates.delete(key);
+      if (forReport === report) applySaved(key, saved, existing);
+      log('info', `Report: saved ${target.language} translation of ${item.type} ${item.name}`, { type: item.type, name: item.name, lang: target.language, length: value.length });
+      chrome.runtime.sendMessage({ type: 'sftl:translationSaved' }).catch(() => {});
+    })
+    .catch((e) => {
+      rowStates.set(key, { state: 'error', text: e.message || String(e) });
+      log('error', `Report: save failed: ${e.message || e}`, { type: item.type, name: item.name, lang: target.language, code: e.code || null });
+    })
+    .finally(() => {
+      redrawRow(key);
+      runIdle();
+    });
+}
+
+/** Writes one row's translation with the panel's own save. Returns { saved, existing }: the text read back, and withSaved's `existing`. */
+async function saveOne(target, value) {
+  if (target.kind === SAVE_KIND.LABEL) {
+    const res = await saveLabelTranslation(session, { labelId: target.labelId, language: target.language, value });
+    if (res.saved == null) throw new Error('Saved, but the read-back did not return it. Run again to see it.');
+    const id = res.editor.languages.find((l) => l.code === target.language)?.id;
+    return { saved: res.saved, existing: id ? { [target.language]: id } : null };
+  }
+  throw new Error('This row cannot be saved from the report.');
+}
+
+/** The saved row turns translated in every list the table draws from, and the language cards count again. */
+function applySaved(key, saved, existing) {
+  report.items = withSaved(report.items, key, saved, existing);
+  report.missing = report.items.filter((i) => !i.translated);
+  if (scoped) scoped = { ...scoped, items: withSaved(scoped.items, key, saved, existing) };
+  report.languages = recount(report.languages, report.items);
+  renderCards();
+  showChanges();
+  // The row count stays as drawn: the saved row stays on the page (marked Saved) until the table is drawn again.
 }
 
 const CHANGE_CLASS = { [CHANGE.TRANSLATED]: 'chg-translated', [CHANGE.NEW_MISSING]: 'chg-missing', [CHANGE.LOST]: 'chg-missing', [CHANGE.GONE]: 'chg-gone' };
