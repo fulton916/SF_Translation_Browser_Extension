@@ -563,7 +563,7 @@ function applySaved(key, saved, existing) {
   report.languages = recount(report.languages, report.items);
   renderCards();
   showChanges();
-  showCount(filtered());
+  // The row count stays as drawn: the saved row stays on the page (marked Saved) until the table is drawn again.
 }
 
 const CHANGE_CLASS = { [CHANGE.TRANSLATED]: 'chg-translated', [CHANGE.NEW_MISSING]: 'chg-missing', [CHANGE.LOST]: 'chg-missing', [CHANGE.GONE]: 'chg-gone' };
