@@ -93,7 +93,7 @@ test('parseFlow reads screen text at any depth, not parameter names', () => {
   const s = flow.screens[0];
   assert.equal(s.name, 'Intake_Screen');
   assert.equal(s.label, 'Widget Intake');
-  assert.deepEqual(s.buttonLabels, ['Send it']);
+  assert.equal(s.nextOrFinishButtonLabel, 'Send it');
   assert.deepEqual(
     s.fields.map((f) => [f.name, f.fieldType, f.fieldText]),
     [
@@ -104,6 +104,7 @@ test('parseFlow reads screen text at any depth, not parameter names', () => {
     ]
   );
   assert.equal(s.fields[3].helpText, '<p>The name your team uses.</p>');
+  assert.equal(parseFlow('SFTL_Widget_Intake', ''), null, 'nothing read');
 });
 
 const body = (records) => `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope><soapenv:Body><readMetadataResponse><result>${records}</result></readMetadataResponse></soapenv:Body></soapenv:Envelope>`;
@@ -153,12 +154,26 @@ function fakeOrg() {
         const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
         return { ok: true, text: async () => body(names.map((n) => record('CustomObjectTranslation', n, n === 'SFTL_Widget__c-fr' ? tr : '')).join('')) };
       }
-      if (type === 'Flow') return { ok: true, text: async () => body(names.map((n) => record('Flow', n, FLOW)).join('')) };
+      if (type === 'Flow') {
+        assert.deepEqual(names, ['SFTL_Widget_Intake-2', 'SFTL_Draft']);
+        return { ok: true, text: async () => body(names.map((n) => record('Flow', n, FLOW)).join('')) };
+      }
       return { ok: true, text: async () => body(names.map((n) => record('Layout', n, n.startsWith('SFTL') ? LAYOUT : '<Layout></Layout>')).join('')) };
     }
     if (u.includes('FROM FlowDefinitionView')) {
       calls.push('flows');
-      return { ok: true, json: async () => ({ done: true, records: [{ ApiName: 'SFTL_Widget_Intake', Label: 'SFTL Widget Intake' }] }) };
+      // The active version is read: "<ApiName>-<VersionNumber>". A flow with no active version: its newest one.
+      assert.match(u, /SELECT ApiName, Label, DurableId, ActiveVersionId, LatestVersionId, VersionNumber FROM FlowDefinitionView WHERE ProcessType = 'Flow' AND NamespacePrefix = null/);
+      return {
+        ok: true,
+        json: async () => ({
+          done: true,
+          records: [
+            { ApiName: 'SFTL_Widget_Intake', Label: 'SFTL Widget Intake', DurableId: '300000000000001AAA', ActiveVersionId: '301000000000002AAA', LatestVersionId: '301000000000003AAA', VersionNumber: 2 },
+            { ApiName: 'SFTL_Draft', Label: 'SFTL Draft', DurableId: '300000000000002AAA', ActiveVersionId: null, LatestVersionId: '301000000000009AAA', VersionNumber: 1 },
+          ],
+        }),
+      };
     }
     if (u.includes('FROM WebLink')) {
       calls.push('buttons');
@@ -187,8 +202,15 @@ beforeEach(() => {
 
 test('loadOrgIndex reads layouts, flows and buttons once, then serves the cache', async () => {
   const first = await loadOrgIndex(session);
-  assert.deepEqual(calls.sort(), ['buttons', 'flows', 'listLayouts', 'readFlow:1', 'readLayout:10', 'readLayout:3']);
+  assert.deepEqual(calls.sort(), ['buttons', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
   assert.deepEqual(first.layouts.length, 1);
+  assert.deepEqual(
+    first.flows.map((f) => [f.name, f.label, f.id, f.version, f.active, f.newest]),
+    [
+      ['SFTL_Widget_Intake', 'SFTL Widget Intake', '300000000000001AAA', 2, true, false],
+      ['SFTL_Draft', 'SFTL Draft', '300000000000002AAA', null, false, true],
+    ]
+  );
   assert.deepEqual(first.layouts[0].sections, ['Widget Basics', 'Owner & Status']);
   assert.equal(first.flows[0].screens[0].fields[0].name, 'Intro_Text');
   assert.deepEqual(first.buttons, [{ name: 'Ship_It', label: 'Ship It', object: 'SFTL_Widget__c', namespace: null }]);
@@ -210,7 +232,7 @@ test('loadOrgIndex: a new browser session reads the stored copy, refresh reads a
   assert.equal(stored.at, first.at);
 
   const refreshed = await loadOrgIndex(session, { refresh: true });
-  assert.deepEqual(calls.sort(), ['buttons', 'flows', 'listLayouts', 'readFlow:1', 'readLayout:10', 'readLayout:3']);
+  assert.deepEqual(calls.sort(), ['buttons', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
   assert.equal(refreshed.layouts.length, 1);
 });
 
@@ -224,7 +246,7 @@ test('loadOrgIndex: without metadata access, buttons still load and the read is 
   retrieveFails = true;
   const index = await loadOrgIndex(session);
   assert.equal(index.layouts, null);
-  assert.equal(index.flows.length, 1, 'flows are read on their own');
+  assert.equal(index.flows.length, 2, 'flows are read on their own');
   assert.equal(index.buttons.length, 1);
   assert.match(index.warnings[0], /^Page layout sections not searched org-wide: readMetadata Layout failed/);
   assert.deepEqual(store, {});
@@ -279,10 +301,10 @@ test('layoutSections: Salesforce standard names (customLabel false) apart from t
   assert.deepEqual(parseLayoutSections(xml), ['SFTL Partner Info']);
 });
 
-test('parseFlow: footer button labels with their Translation Workbench aspect, and the version read', () => {
-  const flow = parseFlow('SFTL_Widget_Intake', FLOW, 'SFTL Widget Intake', 2);
-  assert.equal(flow.version, 2);
-  assert.deepEqual(flow.screens[0].buttons, [{ aspect: 'Next or Finish Button Label', label: 'Send it' }]);
+test('parseFlow: footer button labels, the version read and what else is known of the flow', () => {
+  const flow = parseFlow('SFTL_Widget_Intake', FLOW, 'SFTL Widget Intake', 2, { id: '300000000000001AAA', processType: 'Flow', active: true, newest: true });
+  assert.deepEqual([flow.name, flow.label, flow.version, flow.id, flow.active, flow.newest], ['SFTL_Widget_Intake', 'SFTL Widget Intake', 2, '300000000000001AAA', true, true]);
+  assert.deepEqual([flow.screens[0].nextOrFinishButtonLabel, flow.screens[0].backButtonLabel], ['Send it', null]);
 });
 
 test('loadOrgIndex: an access error is shown once and that source is not read again until a refresh', async () => {

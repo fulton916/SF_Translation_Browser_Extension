@@ -5,6 +5,8 @@
 // three translation places owns it. No chrome.* or network calls here, so it can
 // be unit tested in Node.
 
+import { flowTexts } from './reportFlows.js';
+
 export const SOURCE = {
   CUSTOM_LABEL: 'Custom Labels',
   RENAME_TABS: 'Rename Tabs and Labels',
@@ -1287,21 +1289,22 @@ function pathResults(org, needle, areas, describes, add, rawText, record) {
 // ---------- hint-only results (from page metadata, no text match needed) ----------
 
 /**
- * Text in a running flow. pageComponent.flow (background.js, from the page's Flow component and the
- * flow's active version) gives the flow, screen and screen component: TW → Flow lists display text under
- * Flow Component "Screen Component" with Aspect "Description", an input's label with Aspect "Label"
- * (dev org B-13, checked by hand). Without it, the card names what is known and never uses an
- * instruction as a row name.
+ * Text in a running flow. pageComponent.flow (background.js: the page's Flow component and the flow's active
+ * version, sfApi.loadFlowScreens) and the org-wide flows (orgIndex.js) hold every text Translation Workbench → Flow
+ * translates. flowTexts (reportFlows.js) names each one as the Missing translations report does and gives the same
+ * Go to translation target. Viewing another language, `flow.translations` ({ language, entry }, background.js) holds
+ * the flow's translated texts in it, so a translated text finds its card too. Without the flow, the card names
+ * what is known and never uses an instruction as a row name.
  */
 /**
- * How the text matches a screen component's text. Display text counts as 'exact' only for the whole text
- * or one whole line (paragraph, list item) of it, the rule path guidance uses; a phrase inside a line is
- * 'partial' ("Next" in "<p>Click Next to continue.</p>").
+ * How the text matches a flow text. Rich text (display text, help text, messages) counts as 'exact' only for the
+ * whole text or one whole line (paragraph, list item) of it, the rule path guidance uses; a phrase inside a line
+ * is 'partial' ("Next" in "<p>Click Next to continue.</p>").
  */
-function flowTextMatch(needle, f) {
-  if (!needle || !f.fieldText) return null;
-  if (f.fieldType !== 'DisplayText') return matchType(needle, f.fieldText);
-  const lines = htmlLines(f.fieldText).map(normalize).filter(Boolean);
+function flowTextMatch(needle, text) {
+  if (!needle || !text) return null;
+  if (!/</.test(text)) return matchType(needle, text);
+  const lines = htmlLines(text).map(normalize).filter(Boolean);
   const full = lines.join(' ');
   if (!full) return null;
   if (full === needle || (needle.length >= 4 && lines.includes(needle))) return 'exact';
@@ -1311,17 +1314,86 @@ function flowTextMatch(needle, f) {
 /** Salesforce's own flow navigation button names (English), normalized. */
 const FLOW_NAV_DEFAULTS = new Set(['next', 'previous', 'finish', 'pause']);
 
+/** A screen's own footer button labels (and their translations in the language viewed). */
+const FOOTER = ['Next or Finish Button Label', 'Back Button Label', 'Pause Button Label'];
+
+/** The flow's texts (flowTexts), with the translations of the language viewed when the newest version was read. */
+function textsOf(flow) {
+  if (!flow?.name) return [];
+  const entry = flow.newest !== false ? flow.translations?.entry || null : null;
+  // `label` is the flow's; the Version Label is the version's own (versionLabel, when read).
+  return flowTexts({ flow, master: { ...flow, label: flow.versionLabel ?? flow.label }, translation: entry });
+}
+
 /**
  * The flow's navigation bar (Next, Previous, Finish, Pause): Salesforce text, unless a screen sets its
  * own label for that button (FlowScreen backButtonLabel, nextOrFinishButtonLabel, pauseButtonLabel).
  */
 function flowNavigationResult(flow, needle) {
-  const own = (flow?.screens || []).some((s) => (s.buttonLabels || []).some((l) => normalize(l) === needle));
+  const own = textsOf(flow).some((t) => FOOTER.includes(t.kind) && [t.text, t.translation].some((l) => l && normalize(l) === needle));
   if (own) return null;
   return salesforceTextResult('sfdctext:flowNavigation', flow ? 'confirmed' : 'context', {
     subtitle: 'A button in the flow\'s navigation bar (Next, Previous, Finish, Pause)',
     steps: ['To show different text: in Flow Builder, open the screen → Configure Footer → set a custom label for the button.'],
   });
+}
+
+/** The flow text this text is: { t, exact, translated }, the master text first, an exact match over a partial one. */
+function flowTextHit(texts, needle) {
+  let hit = null;
+  for (const t of texts) {
+    for (const [value, translated] of [[t.text, false], [t.translation, true]]) {
+      const mt = flowTextMatch(needle, value);
+      if (mt === 'exact' ? !hit?.exact : mt && !hit) hit = { t, exact: mt === 'exact', translated };
+    }
+  }
+  return hit;
+}
+
+/** The Translation Workbench → Flow picks of a flow text (its goto.flow), as click-path steps. */
+function flowSteps(f) {
+  return [
+    f.type && `Flow Type: ${f.type}`,
+    `Flow: ${f.label}`,
+    `Flow Component: ${f.component}`,
+    f.version != null ? `Flow Version: ${f.version}` : f.component === 'Screen Info' && 'Flow Version: the newest version',
+    f.screen && `Screen: ${f.screen}`,
+    f.screenComponent && `Screen Component: ${f.screenComponent}`,
+    f.aspect && `Aspect: ${f.aspect}`,
+  ].filter(Boolean);
+}
+
+/** "Flow SFTL Intake, active version 2" for a card. */
+function flowVersionText(flow) {
+  const label = `Flow ${flow.label || flow.name}`;
+  if (flow.version == null) return label;
+  return flow.active === false ? `${label}, version ${flow.version} (not active)` : `${label}, active version ${flow.version}`;
+}
+
+/** The card of one flow text. `where`: the start of its first note ("The flow on this page is X; "), or ''. */
+function flowTextCard(org, flow, hit, text, where) {
+  const { t } = hit;
+  const base = workbench(org, { component: 'Flow' });
+  // The element: "Pick_Screen.Serial_Number" of "Intake.Pick_Screen.Serial_Number: Help Text".
+  const element = t.name.slice(flow.name.length + 1, t.name.lastIndexOf(': '));
+  const of = element ? `${element} in the flow ${flow.label || flow.name}` : `the flow ${flow.label || flow.name}`;
+  const lead = where ? `${where}this text` : 'This text';
+  const notes = [hit.exact ? `${lead} is the ${t.kind} of ${of}.` : `${lead} and the ${t.kind} of ${of} share words.`];
+  if (hit.translated) notes.push(`"${truncate(text, 80)}" is the ${languageName(flow.translations?.language)} translation. Translation Workbench lists the row by its master text: "${t.goto.rowLabel}".`);
+  return {
+    key: `flow:${t.name}`,
+    confidence: hit.exact ? 'confirmed' : 'partial',
+    title: `Flow text: ${t.kind}`,
+    subtitle: `${flowVersionText(flow)} · ${t.name}`,
+    ...base,
+    steps: [...base.steps, ...flowSteps(t.goto.flow), `Find the row: ${t.goto.rowLabel}`],
+    goto: t.goto,
+    url: SETUP.workbench,
+    copy: t.goto.flow.screenComponent || t.goto.rowLabel,
+    // Check this page (pageCheck.js): the master text and its translation in the language viewed.
+    flowText: { master: t.text, translation: t.translation },
+    notes,
+  };
 }
 
 function flowResult(org, pc, text, hints = {}) {
@@ -1332,15 +1404,9 @@ function flowResult(org, pc, text, hints = {}) {
     const nav = flowNavigationResult(flow, needle);
     if (nav) return nav;
   }
-  let hit = null;
-  for (const s of flow?.screens || []) {
-    for (const f of s.fields || []) {
-      const mt = flowTextMatch(needle, f);
-      if (mt === 'exact' ? !hit?.exact : mt && !hit) hit = { s, f, display: f.fieldType === 'DisplayText', exact: mt === 'exact' };
-    }
-  }
-  const base = workbench(org, { component: 'Flow' });
+  const hit = flowTextHit(textsOf(flow), needle);
   if (!hit) {
+    const base = workbench(org, { component: 'Flow' });
     return {
       key: 'area:flow',
       confidence: 'context',
@@ -1353,29 +1419,7 @@ function flowResult(org, pc, text, hints = {}) {
       notes: ['Flow labels referencing {!$Label...} are translated in Custom Labels instead.'],
     };
   }
-  const aspect = hit.display ? 'Description' : 'Label';
-  return {
-    key: `flow:${flow.name}.${hit.s.name}.${hit.f.name}`,
-    confidence: hit.exact ? 'confirmed' : 'partial',
-    title: `Flow screen text: ${flowName}`,
-    subtitle: `Screen "${hit.s.label}", component ${hit.f.name}${flow.version ? ` (version ${flow.version})` : ''}`,
-    ...base,
-    steps: [...base.steps, `Flow: ${flowName}`, 'Flow Component: Screen Component', `Screen: ${hit.s.label}`, `Screen Component: ${hit.f.name}`, `Aspect: ${aspect}`],
-    goto: {
-      ...base.goto,
-      flow: { label: flowName, name: flow.name, component: 'Screen Component', screen: hit.s.label, screenName: hit.s.name, screenComponent: hit.f.name, aspect },
-      rows: [hit.f.fieldText, text].filter(Boolean),
-      rowMatch: hit.display ? 'richText' : null,
-      rowLabel: truncate(text, 80),
-    },
-    url: SETUP.workbench,
-    copy: hit.f.name,
-    notes: [
-      hit.exact
-        ? `The flow on this page is ${flowName}; this text is ${hit.display ? 'the display text' : 'the label'} of its screen component ${hit.f.name}.`
-        : `The flow on this page is ${flowName}; this text and the ${hit.display ? 'display text' : 'label'} of its screen component ${hit.f.name} share words.`,
-    ],
-  };
+  return flowTextCard(org, flow, hit, text, `The flow on this page is ${flowName}; `);
 }
 
 function hintResults(org, hints, describes, areas, text, pageHandled = false, pageComponent = null) {
@@ -2734,53 +2778,28 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
     }
   }
 
-  // Screen flows (TW → Flow): a screen component whose label or display text is the text. Not when the
-  // flow on this page already explained it.
+  // Screen flows (TW → Flow): any flow text that is the text (a screen component's label or display text, help
+  // text, an error message, a choice, a stage, a screen's own footer button label), or its translation in the
+  // language viewed. Not when the flow on this page already explained it.
   if (!results.some((r) => r.key.startsWith('flow:') && ['confirmed', 'exact'].includes(r.confidence))) {
-    const hits = (idx.flows || [])
-      .map((flow) => flowResult(org, { flow, props: { flowName: flow.name } }, text))
-      .filter((r) => r.key.startsWith('flow:') && r.confidence === 'confirmed');
-    const flowArea = results.find((r) => r.key === 'area:flow');
-    for (const r of hits.slice(0, MAX_ORG_WIDE)) {
-      const f = r.goto.flow;
+    const hits = (idx.flows || []).map((flow) => ({ flow, hit: flowTextHit(textsOf(flow), needle) })).filter((h) => h.hit?.exact);
+    // The running flow's card: its screen text card, or (pointed at a footer button of a flow whose screens
+    // were not read, e.g. a flow run at /flow/Name) the Salesforce text card. A flow text found here replaces
+    // it, unless the text is one of Salesforce's own button names.
+    const flowArea = results.find(
+      (r) => r.key === 'area:flow' || (r.key === 'sfdctext:flowNavigation' && r.confidence === 'context' && !FLOW_NAV_DEFAULTS.has(needle))
+    );
+    for (const { flow, hit } of hits.slice(0, MAX_ORG_WIDE)) {
       // Pointed at a running flow: with one flow holding the text, it is that one; with several, the one the
       // page names (its screens could not be read).
-      const own = hits.length > 1 && f.name === pageFlowName && hits.filter((h) => h.goto.flow.name === pageFlowName).length === 1;
+      const own = hits.length > 1 && flow.name === pageFlowName && hits.filter((h) => h.flow.name === pageFlowName).length === 1;
+      const r = flowTextCard(org, flow, hit, text, '');
       r.confidence = flowArea && (hits.length === 1 || own) ? 'confirmed' : 'exact';
-      r.notes = [`This text is the ${f.aspect === 'Description' ? 'display text' : 'label'} of the screen component ${f.screenComponent} in the flow ${f.label}.`, 'Found by the org-wide search of screen flows.'];
+      r.notes.push('Found by the org-wide search of screen flows.');
       add(r);
     }
-    if (flowArea && hits.length) results.splice(results.indexOf(flowArea), 1);
+    if (flowArea && hits.length && results.includes(flowArea)) results.splice(results.indexOf(flowArea), 1);
   }
-
-  // A screen's own footer button label (Flow Builder → Configure Footer). TW → Flow → Flow Component "Screen
-  // Info" lists them by Flow Version (it starts at version 1) and Aspect (dev org, Nov 2026).
-  const buttonHits = (idx.flows || []).flatMap((flow) =>
-    (flow.screens || []).flatMap((sc) => (sc.buttons || []).filter((b) => normalize(b.label) === needle).map((b) => ({ flow, sc, b })))
-  );
-  // The running flow's card: its screen text card, or (pointed at a footer button of a flow whose screens
-  // were not read, e.g. a flow run at /flow/Name) the Salesforce text card. A custom label found here replaces
-  // it, unless the text is one of Salesforce's own button names.
-  const navArea = results.find(
-    (r) => r.key === 'area:flow' || (r.key === 'sfdctext:flowNavigation' && r.confidence === 'context' && !FLOW_NAV_DEFAULTS.has(needle))
-  );
-  for (const { flow, sc, b } of buttonHits.slice(0, MAX_ORG_WIDE)) {
-    const base = workbench(org, { component: 'Flow' });
-    const own = buttonHits.length === 1 || (flow.name === pageFlowName && buttonHits.filter((h) => h.flow.name === pageFlowName).length === 1);
-    add({
-      key: `flowbtn:${flow.name}.${sc.name}.${b.aspect}`,
-      confidence: navArea && own ? 'confirmed' : 'exact',
-      title: `Flow button label: ${flow.label}`,
-      subtitle: `Screen "${sc.label}", ${b.aspect}`,
-      ...base,
-      steps: [...base.steps, `Flow: ${flow.label}`, 'Flow Component: Screen Info', `Flow Version: ${flow.version ?? 'the newest version'}`, `Aspect: ${b.aspect}`],
-      goto: { ...base.goto, flow: { label: flow.label, name: flow.name, component: 'Screen Info', version: flow.version ?? null, aspect: b.aspect }, rows: [b.label], rowLabel: truncate(b.label, 80) },
-      url: SETUP.workbench,
-      copy: b.label,
-      notes: [`This text is the ${b.aspect.toLowerCase()} the screen ${sc.label} sets in its footer (Flow Builder → Configure Footer) in the flow ${flow.label}.`, 'Found by the org-wide search of screen flows.'],
-    });
-  }
-  if (navArea && buttonHits.length && results.includes(navArea)) results.splice(results.indexOf(navArea), 1);
 
   // Custom buttons and links (TW → Button and Link Label lists them by object). Same key as the card the
   // page metadata gives (btn:Object.Name), so a button you pointed at keeps its confirmed card.

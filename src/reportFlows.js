@@ -120,6 +120,38 @@ export function parseFlowVersion(body) {
   };
 }
 
+/**
+ * Tooling API Flow.Metadata (JSON, one version) → the parseFlowVersion shape, so the side panel names the texts of
+ * the flow on the page as the report does. `fullName`: the version's name, for `name`.
+ */
+export function flowVersionFromMetadata(m, fullName = null) {
+  if (!m || typeof m !== 'object') return null;
+  const str = (v) => (typeof v === 'string' ? v : null);
+  const fields = (list) =>
+    (list || []).flatMap((f) => [
+      { name: str(f.name), fieldType: str(f.fieldType), fieldText: str(f.fieldText), helpText: str(f.helpText), errorMessage: str(f.validationRule?.errorMessage) },
+      ...fields(f.fields),
+    ]);
+  return {
+    name: fullName,
+    label: str(m.label),
+    processType: str(m.processType),
+    screens: (m.screens || []).map((s) => ({
+      name: str(s.name),
+      label: str(s.label),
+      helpText: str(s.helpText),
+      pausedText: str(s.pausedText),
+      backButtonLabel: str(s.backButtonLabel),
+      nextOrFinishButtonLabel: str(s.nextOrFinishButtonLabel),
+      pauseButtonLabel: str(s.pauseButtonLabel),
+      fields: fields(s.fields).filter((f) => f.name),
+    })),
+    choices: (m.choices || []).map((c) => ({ name: str(c.name), choiceText: str(c.choiceText), promptText: str(c.userInput?.promptText), errorMessage: str(c.userInput?.validationRule?.errorMessage) })),
+    stages: (m.stages || []).map((s) => ({ name: str(s.name), label: str(s.label) })),
+    customErrors: (m.customErrors || []).map((e) => ({ name: str(e.name), messages: (e.customErrorMessages || []).map((x) => ({ errorMessage: str(x.errorMessage), field: str(x.fieldSelection) })) })),
+  };
+}
+
 // ---------- Translations: each flow's elements and translated texts in one language ----------
 
 /** A translated text of `xml`'s own element `tag`: the slot ({ translation }) or null when the element is not there. */
@@ -194,30 +226,31 @@ const FLOW_TYPE = { Flow: 'Screen Flow', AutoLaunchedFlow: 'Autolaunched Flow' }
 const LABEL_ONLY = /^\s*(<p>)?\s*\{!\$Label\.[\w]+\}\s*(<\/p>)?\s*$/i;
 
 /**
- * The report rows of one flow in one language. `flow`: { name, label, version, processType } (flowsToCheck),
- * `master`: parseFlowVersion of its active version, `translation`: its parseFlowTranslations entry. Only elements
- * the Translations file lists are checked (Salesforce lists the ones it translates), with the active version's text.
- * Name: "<flow API name>.<element>: <what>", for example "Intake.Pick_Screen.Serial_Number: Help Text".
+ * Every text of one flow version that Translation Workbench → Flow translates, named as the report names it, with
+ * its Go to translation target. The side panel's flow cards (locator.js) and the report's rows use it, so both
+ * name a text alike and open the same Workbench list and row. `flow`: { name, label, id, version, processType }
+ * (flowsToCheck), `master`: parseFlowVersion of the version (its active one), `translation`: its
+ * parseFlowTranslations entry in one language, or null. Text that is only a custom label reference is left out
+ * (translated in Custom Labels).
+ * Returns [{ name, kind, text, listed, translation, goto }]: `name` "<flow API name>.<element>: <kind>", for example
+ * "Intake.Pick_Screen.Serial_Number: Help Text"; `kind` the part after the colon; `listed` whether the Translations
+ * entry lists the element (Salesforce lists the ones it translates); `translation` the translated text or null.
  */
-export function flowItems({ language, flow, master, translation }) {
-  if (!master || !translation || !flow?.name) return [];
-  const objectLabel = `Flow ${flow.label || flow.name}`;
+export function flowTexts({ flow, master, translation = null }) {
+  if (!master || !flow?.name) return [];
   const typeLabel = FLOW_TYPE[flow.processType] || null;
   const out = [];
+  // `found`: the element's slot in the Translations entry: undefined when not listed, null when listed and untranslated.
   // `rowWith`: the grid's other column for this row (Screen, Choice or the error element), told apart from rows of the same text.
-  const add = (name, text, found, wbArgs, rowWith = null) => {
+  const add = (path, kind, text, found, wbArgs, rowWith = null) => {
     if (!text || !String(text).trim() || LABEL_ONLY.test(text)) return;
-    const t = found?.translation || null;
     const base = workbench({}, { component: 'Flow', row: text, rows: [text] }).goto;
     out.push({
-      language,
-      type: ITEM_TYPE.FLOW,
-      object: null,
-      objectLabel,
-      name: `${flow.name}${name}`,
-      master: text,
-      translated: !!t,
-      translation: t,
+      name: `${flow.name}${path}: ${kind}`,
+      kind,
+      text,
+      listed: found !== undefined,
+      translation: found?.translation || null,
       // Version Name has no Flow Version list: its grid lists every version, the newest (here the active one) first.
       // Rich text (<p>…</p>): the grid row is found as stored, and the message names it without its tags.
       goto: {
@@ -229,45 +262,61 @@ export function flowItems({ language, flow, master, translation }) {
       },
     });
   };
-  add(': Version Label', master.label, translation.versionLabel, { component: 'Version Name' });
+  // A listed element's text: its slot, or null (listed, untranslated); undefined when the element is not listed.
+  const slotOf = (entry, key) => (entry ? (entry[key] ?? null) : undefined);
+  add('', 'Version Label', master.label, translation ? (translation.versionLabel ?? null) : undefined, { component: 'Version Name' });
   for (const s of master.screens || []) {
-    const tr = translation.screens.get(s.name);
-    if (!s.name || !tr) continue;
-    const info = (key, aspect) => add(`.${s.name}: ${aspect}`, s[key], tr[key], { component: 'Screen Info', aspect }, s.label || s.name);
+    if (!s.name) continue;
+    const tr = translation?.screens.get(s.name);
+    const info = (key, aspect) => add(`.${s.name}`, aspect, s[key], slotOf(tr, key), { component: 'Screen Info', aspect }, s.label || s.name);
     info('helpText', 'Help Text');
     info('pausedText', 'Paused Message');
     info('nextOrFinishButtonLabel', 'Next or Finish Button Label');
     info('backButtonLabel', 'Back Button Label');
     info('pauseButtonLabel', 'Pause Button Label');
     for (const f of s.fields || []) {
-      const ft = tr.fields.get(f.name);
-      if (!ft) continue;
+      const ft = tr ? tr.fields.get(f.name) : undefined;
       const where = { component: 'Screen Component', screen: s.label || s.name, screenName: s.name, screenComponent: f.name };
+      const at = `.${s.name}.${f.name}`;
       // Display text is the Aspect "Description" there; an input's label is "Field Label".
-      if (f.fieldType === 'DisplayText') add(`.${s.name}.${f.name}: Display Text`, f.fieldText, ft.fieldText, { ...where, aspect: 'Description' });
-      else add(`.${s.name}.${f.name}: Field Label`, f.fieldText, ft.fieldText, { ...where, aspect: 'Field Label' });
-      add(`.${s.name}.${f.name}: Help Text`, f.helpText, ft.helpText, { ...where, aspect: 'Help Text' });
-      add(`.${s.name}.${f.name}: Error Message`, f.errorMessage, ft.errorMessage, { ...where, aspect: 'Error Message' });
+      if (f.fieldType === 'DisplayText') add(at, 'Display Text', f.fieldText, slotOf(ft, 'fieldText'), { ...where, aspect: 'Description' });
+      else add(at, 'Field Label', f.fieldText, slotOf(ft, 'fieldText'), { ...where, aspect: 'Field Label' });
+      add(at, 'Help Text', f.helpText, slotOf(ft, 'helpText'), { ...where, aspect: 'Help Text' });
+      add(at, 'Error Message', f.errorMessage, slotOf(ft, 'errorMessage'), { ...where, aspect: 'Error Message' });
     }
   }
   for (const c of master.choices || []) {
-    const tr = translation.choices.get(c.name);
-    if (!c.name || !tr) continue;
-    add(`.${c.name}: Choice Label`, c.choiceText, tr.choiceText, { component: 'Choice', aspect: 'Field Label' });
-    add(`.${c.name}: Input Label`, c.promptText, tr.promptText, { component: 'Choice', aspect: 'Input Label' }, c.choiceText);
-    add(`.${c.name}: Error Message`, c.errorMessage, tr.errorMessage, { component: 'Choice', aspect: 'Error Message' }, c.choiceText);
+    if (!c.name) continue;
+    const tr = translation?.choices.get(c.name);
+    add(`.${c.name}`, 'Choice Label', c.choiceText, slotOf(tr, 'choiceText'), { component: 'Choice', aspect: 'Field Label' });
+    add(`.${c.name}`, 'Input Label', c.promptText, slotOf(tr, 'promptText'), { component: 'Choice', aspect: 'Input Label' }, c.choiceText);
+    add(`.${c.name}`, 'Error Message', c.errorMessage, slotOf(tr, 'errorMessage'), { component: 'Choice', aspect: 'Error Message' }, c.choiceText);
   }
   for (const s of master.stages || []) {
-    if (s.name && translation.stages.has(s.name)) add(`.${s.name}: Stage Label`, s.label, translation.stages.get(s.name), { component: 'Stage' });
+    if (!s.name) continue;
+    add(`.${s.name}`, 'Stage Label', s.label, translation?.stages.has(s.name) ? translation.stages.get(s.name) : undefined, { component: 'Stage' });
   }
   for (const e of master.customErrors || []) {
+    if (!e.name) continue;
     for (const m of e.messages || []) {
       const key = `${e.name}|${m.field || ''}`;
-      if (!e.name || !translation.customErrors.has(key)) continue;
-      add(`.${e.name}${m.field ? `.${m.field}` : ''}: Error Message`, m.errorMessage, translation.customErrors.get(key), { component: 'Custom Error Message' }, e.name);
+      const found = translation?.customErrors.has(key) ? translation.customErrors.get(key) : undefined;
+      add(`.${e.name}${m.field ? `.${m.field}` : ''}`, 'Error Message', m.errorMessage, found, { component: 'Custom Error Message' }, e.name);
     }
   }
   return out;
+}
+
+/**
+ * The report rows of one flow in one language: its texts (flowTexts) that the Translations file lists, with the
+ * active version's text.
+ */
+export function flowItems({ language, flow, master, translation }) {
+  if (!master || !translation || !flow?.name) return [];
+  const objectLabel = `Flow ${flow.label || flow.name}`;
+  return flowTexts({ flow, master, translation })
+    .filter((t) => t.listed)
+    .map((t) => ({ language, type: ITEM_TYPE.FLOW, object: null, objectLabel, name: t.name, master: t.text, translated: !!t.translation, translation: t.translation, goto: t.goto }));
 }
 
 /** Text without HTML tags, for the "Found …" message. */

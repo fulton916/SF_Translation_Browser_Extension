@@ -17,27 +17,31 @@ const orgIndex = {
     { object: 'Account', layout: 'Account (Sales) Layout', sections: ['Shared Notes'], standardSections: ['Account Information', 'System Information'] },
     { object: 'SFTL_Widget__c', layout: 'Widget Layout', sections: ['Widget Basics', 'Shared Notes'], standardSections: ['System Information'] },
   ],
-  // Shape of loadOrgIndex's flows (dev org SFTL_Widget_Intake, read with readMetadata).
+  // Shape of loadOrgIndex's flows (dev org SFTL_Widget_Intake, its active version read with readMetadata).
   flows: [
     {
       name: 'SFTL_Widget_Intake',
       label: 'SFTL Widget Intake',
+      id: '300000000000001AAA',
+      processType: 'Flow',
+      version: 2,
+      active: true,
+      newest: true,
       screens: [
         {
           name: 'Intake_Screen',
           label: 'Widget Intake',
           fields: [
-            { name: 'Intro_Text', fieldType: 'DisplayText', fieldText: '<p>Tell us about the widget.</p>', helpText: null },
-            { name: 'Widget_Nickname', fieldType: 'InputField', fieldText: 'Widget Nickname', helpText: null },
+            { name: 'Intro_Text', fieldType: 'DisplayText', fieldText: '<p>Tell us about the widget.</p>', helpText: null, errorMessage: null },
+            { name: 'Widget_Nickname', fieldType: 'InputField', fieldText: 'Widget Nickname', helpText: null, errorMessage: null },
           ],
-          buttonLabels: ['Go Back Now', 'Send Widget'],
-          buttons: [
-            { aspect: 'Back Button Label', label: 'Go Back Now' },
-            { aspect: 'Next or Finish Button Label', label: 'Send Widget' },
-          ],
+          backButtonLabel: 'Go Back Now',
+          nextOrFinishButtonLabel: 'Send Widget',
         },
       ],
-      version: 2,
+      choices: [],
+      stages: [],
+      customErrors: [],
     },
   ],
   buttons: [
@@ -160,20 +164,22 @@ test('flow screen text from a flow that is not on a Lightning page gets its Flow
   const out = run('Tell us about the widget.', flowHints);
   assert.equal(out.results.some((r) => r.key === 'area:flow'), false, 'the generic flow card is replaced');
   const r = out.results[0];
-  assert.equal(r.key, 'flow:SFTL_Widget_Intake.Intake_Screen.Intro_Text');
+  assert.equal(r.key, 'flow:SFTL_Widget_Intake.Intake_Screen.Intro_Text: Display Text');
   assert.equal(r.confidence, 'confirmed');
   assert.ok(r.steps.includes('Setup Component: Flow'));
+  assert.ok(r.steps.includes('Flow Type: Screen Flow'));
+  assert.ok(r.steps.includes('Flow Version: 2'));
   assert.ok(r.steps.includes('Flow: SFTL Widget Intake'));
   assert.ok(r.steps.includes('Screen Component: Intro_Text'));
   assert.ok(r.steps.includes('Aspect: Description'));
   assert.deepEqual([r.goto.component, r.goto.flow.name, r.goto.flow.screen], ['FlowDefinition', 'SFTL_Widget_Intake', 'Widget Intake']);
-  assert.equal(r.notes[0], 'This text is the display text of the screen component Intro_Text in the flow SFTL Widget Intake.');
+  assert.deepEqual(r.notes, ['This text is the Display Text of Intake_Screen.Intro_Text in the flow SFTL Widget Intake.', 'Found by the org-wide search of screen flows.']);
 });
 
 test('a flow input label found anywhere in the org is an exact match', () => {
-  const r = run('Widget Nickname').results.find((x) => x.key === 'flow:SFTL_Widget_Intake.Intake_Screen.Widget_Nickname');
+  const r = run('Widget Nickname').results.find((x) => x.key === 'flow:SFTL_Widget_Intake.Intake_Screen.Widget_Nickname: Field Label');
   assert.equal(r.confidence, 'exact');
-  assert.ok(r.steps.includes('Aspect: Label'));
+  assert.ok(r.steps.includes('Aspect: Field Label'));
 });
 
 test('a few words of a flow text are not matched org-wide', () => {
@@ -191,7 +197,7 @@ test('the flow on this page already explained the text: no org-wide flow cards',
 const otherFlow = {
   name: 'SFTL_Other',
   label: 'SFTL Other',
-  screens: [{ name: 'S1', label: 'Other Screen', fields: [{ name: 'Nick', fieldType: 'InputField', fieldText: 'Widget Nickname', helpText: null }], buttonLabels: [] }],
+  screens: [{ name: 'S1', label: 'Other Screen', fields: [{ name: 'Nick', fieldType: 'InputField', fieldText: 'Widget Nickname', helpText: null }] }],
 };
 
 test('text from a subflow: the page flow was read and lacks it, so the other flow is confirmed', () => {
@@ -199,7 +205,7 @@ test('text from a subflow: the page flow was read and lacks it, so the other flo
   const pageFlow = { page: 'P', id: 'c1', component: 'flowruntime:interview', props: { flowName: 'SFTL_Parent' }, flow: emptyFlow };
   const out = locate({ text: 'Tell us about the widget.', hints: flowHints, org, describes: [account], pageComponent: pageFlow });
   assert.equal(out.results.some((r) => r.key === 'area:flow'), false);
-  assert.equal(out.results[0].key, 'flow:SFTL_Widget_Intake.Intake_Screen.Intro_Text');
+  assert.equal(out.results[0].key, 'flow:SFTL_Widget_Intake.Intake_Screen.Intro_Text: Display Text');
   assert.equal(out.results[0].confidence, 'confirmed');
 });
 
@@ -239,13 +245,15 @@ test('another language: a translated section header finds its master name and la
 });
 
 test('a custom flow footer button label gets its Flow → Screen Info location', () => {
-  const r = run('Send Widget').results.find((x) => x.key.startsWith('flowbtn:'));
-  assert.equal(r.key, 'flowbtn:SFTL_Widget_Intake.Intake_Screen.Next or Finish Button Label');
+  const r = run('Send Widget').results.find((x) => x.key.startsWith('flow:'));
+  assert.equal(r.key, 'flow:SFTL_Widget_Intake.Intake_Screen: Next or Finish Button Label');
   assert.equal(r.confidence, 'exact');
-  assert.equal(r.title, 'Flow button label: SFTL Widget Intake');
-  assert.deepEqual(r.steps.slice(-4), ['Flow: SFTL Widget Intake', 'Flow Component: Screen Info', 'Flow Version: 2', 'Aspect: Next or Finish Button Label']);
-  assert.deepEqual(r.goto.flow, { label: 'SFTL Widget Intake', name: 'SFTL_Widget_Intake', component: 'Screen Info', version: 2, aspect: 'Next or Finish Button Label' });
+  assert.equal(r.title, 'Flow text: Next or Finish Button Label');
+  assert.equal(r.subtitle, 'Flow SFTL Widget Intake, active version 2 · SFTL_Widget_Intake.Intake_Screen: Next or Finish Button Label');
+  assert.deepEqual(r.steps.slice(-6), ['Flow Type: Screen Flow', 'Flow: SFTL Widget Intake', 'Flow Component: Screen Info', 'Flow Version: 2', 'Aspect: Next or Finish Button Label', 'Find the row: Send Widget']);
+  assert.deepEqual(r.goto.flow, { label: 'SFTL Widget Intake', name: 'SFTL_Widget_Intake', id: '300000000000001AAA', type: 'Screen Flow', version: 2, component: 'Screen Info', aspect: 'Next or Finish Button Label' });
   assert.deepEqual(r.goto.rows, ['Send Widget']);
+  assert.equal(r.goto.rowWith, 'Widget Intake', 'the screen picks the row when several share the text');
 });
 
 test('pointed at a custom footer button in the running flow: its card is confirmed', () => {
@@ -253,7 +261,7 @@ test('pointed at a custom footer button in the running flow: its card is confirm
   const pageFlow = { page: 'P', id: 'c1', component: 'flowruntime:interview', props: { flowName: 'SFTL_Widget_Intake' }, flow: orgIndex.flows[0] };
   const out = locate({ text: 'Go Back Now', hints: navHints, org, describes: [account], pageComponent: pageFlow });
   assert.equal(out.results.some((r) => r.key === 'area:flow' || r.key === 'sfdctext:flowNavigation'), false);
-  assert.equal(out.results[0].key, 'flowbtn:SFTL_Widget_Intake.Intake_Screen.Back Button Label');
+  assert.equal(out.results[0].key, 'flow:SFTL_Widget_Intake.Intake_Screen: Back Button Label');
   assert.equal(out.results[0].confidence, 'confirmed');
 });
 
@@ -261,17 +269,17 @@ test('a flow run on its own page (/flow/Name): a custom footer button label repl
   const navHints = { tags: ['button', 'flowruntime-navigation-bar', 'flowruntime-flow'] };
   const out = run('Send Widget', navHints);
   assert.equal(out.results.some((r) => r.key === 'sfdctext:flowNavigation'), false);
-  assert.equal(out.results[0].key, 'flowbtn:SFTL_Widget_Intake.Intake_Screen.Next or Finish Button Label');
+  assert.equal(out.results[0].key, 'flow:SFTL_Widget_Intake.Intake_Screen: Next or Finish Button Label');
   assert.equal(out.results[0].confidence, 'confirmed');
 });
 
 test("a footer label that is one of Salesforce's own button names keeps the Salesforce text card", () => {
   const navHints = { tags: ['button', 'flowruntime-navigation-bar', 'flowruntime-flow'] };
   const flow = orgIndex.flows[0];
-  const withNext = { ...org, orgIndex: { ...orgIndex, flows: [{ ...flow, screens: [{ ...flow.screens[0], buttonLabels: ['Next'], buttons: [{ aspect: 'Next or Finish Button Label', label: 'Next' }] }] }] } };
+  const withNext = { ...org, orgIndex: { ...orgIndex, flows: [{ ...flow, screens: [{ ...flow.screens[0], backButtonLabel: null, nextOrFinishButtonLabel: 'Next' }] }] } };
   const out = run('Next', navHints, withNext);
   assert.ok(out.results.some((r) => r.key === 'sfdctext:flowNavigation'));
-  assert.equal(out.results.find((r) => r.key.startsWith('flowbtn:')).confidence, 'exact');
+  assert.equal(out.results.find((r) => r.key.startsWith('flow:')).confidence, 'exact');
 });
 
 test('a standard section name you pointed at makes same-text custom labels partial', () => {

@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations } from './sfApi.js';
+import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
 // org, not only the object on the current page. Metadata API listMetadata + readMetadata, 10 names per call,
@@ -12,8 +13,9 @@ import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSe
 export const ORG_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
 // A read with a missing source (no metadata access, an error) is kept 5 minutes, in memory only.
 const PARTIAL_TTL_MS = 5 * 60 * 1000;
-// The shape of the stored copy: 2 = sections split from standardSections, flow versions and footer buttons.
-const INDEX_VERSION = 2;
+// The shape of the stored copy: 2 = sections split from standardSections, flow versions and footer buttons;
+// 3 = each flow's active version with every text Translation Workbench translates (reportFlows.js), and its Id.
+const INDEX_VERSION = 3;
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 6;
 const STORAGE_PREFIX = 'sftl:orgIndex:';
@@ -97,56 +99,18 @@ export function childBlocks(xml, tag) {
   return blockSpans(s, tag).map((b) => s.slice(b.inner, b.end));
 }
 
-/** `xml` without its top-level <tag> blocks (nesting-aware, unlike dropBlocks). */
-function withoutChildren(xml, tag) {
-  const s = String(xml || '');
-  let out = '';
-  let at = 0;
-  for (const b of blockSpans(s, tag)) {
-    out += s.slice(at, b.start);
-    at = b.close;
-  }
-  return out + s.slice(at);
-}
-
-// Child elements of a screen field that hold a <name> or text of their own.
-const FIELD_PARTS = ['inputParameters', 'outputParameters', 'visibilityRule', 'validationRule', 'dataTypeMappings', 'choiceReferences', 'defaultValue', 'processMetadataValues'];
-
-function screenFields(xml) {
-  return childBlocks(xml, 'fields').flatMap((b) => {
-    const own = dropBlocks(withoutChildren(b, 'fields'), FIELD_PARTS);
-    return [{ name: xmlValue(own, 'name'), fieldType: xmlValue(own, 'fieldType'), fieldText: xmlValue(own, 'fieldText'), helpText: xmlValue(own, 'helpText') }, ...screenFields(b)];
-  });
-}
-
 /**
- * A Flow (readMetadata record) and its label (FlowDefinitionView: the Flow XML has many <label>s, one per
- * element) → { name, label, version, screens: [{ name, label, fields: [{ name, fieldType, fieldText, helpText }],
- * buttonLabels, buttons: [{ aspect, label }] }] }, the shape loadFlowScreens returns for the flow on the current
- * page. `version`: the number of the version read (readMetadata reads the newest one).
+ * A Flow version (readMetadata record) → every text Translation Workbench → Flow translates (parseFlowVersion in
+ * reportFlows.js, the shape the report reads), with `name` the flow's API name, `label` its FlowDefinition label
+ * (the Flow XML has many <label>s, one per element), `versionLabel` the version's own label and `version` the number of the version read. `extra`: more
+ * about the flow ({ id, processType, active, newest }). Null when the record holds nothing.
  */
-export function parseFlow(name, xml, label = null, version = null) {
-  const screens = childBlocks(xml, 'screens').map((b) => {
-    const own = dropBlocks(withoutChildren(b, 'fields'), ['rules', 'connector', 'triggers', 'actions', 'processMetadataValues']);
-    const buttons = FOOTER_BUTTONS.map(([tag, aspect]) => ({ aspect, label: xmlValue(own, tag) })).filter((x) => x.label && x.label.trim());
-    return {
-      name: xmlValue(own, 'name'),
-      label: xmlValue(own, 'label') || xmlValue(own, 'name'),
-      fields: screenFields(b).filter((f) => f.name),
-      buttonLabels: buttons.map((x) => x.label),
-      buttons,
-    };
-  });
-  return { name, label: label || name, version, screens };
+export function parseFlow(name, xml, label = null, version = null, extra = {}) {
+  const v = parseFlowVersion(xml);
+  if (!v) return null;
+  // `versionLabel`: the version's own label (Translation Workbench → Version Name), apart from the flow's.
+  return { ...v, ...extra, name, label: label || name, versionLabel: v.label, version };
 }
-
-// A screen's own footer button labels (Flow Builder → Configure Footer), and their Aspect in Translation
-// Workbench → Flow → Flow Component "Screen Info" (dev org, Nov 2026).
-const FOOTER_BUTTONS = [
-  ['backButtonLabel', 'Back Button Label'],
-  ['nextOrFinishButtonLabel', 'Next or Finish Button Label'],
-  ['pauseButtonLabel', 'Pause Button Label'],
-];
 
 /** A readMetadata response → its records: [{ fullName, xml }]. Names that do not exist are left out by Salesforce. */
 export function readMetadataRecords(xml) {
@@ -212,25 +176,30 @@ export async function loadLayoutSections(session, warn) {
 }
 
 /**
- * The newest version number of each of the org's own screen flows (readMetadata reads that version). Translation
- * Workbench → Flow → Screen Info asks for the Flow Version and starts at version 1. {} when it cannot be read.
+ * The org's own screen flows (not managed-package ones), each its active version (the one users run; FlowDefinitionView
+ * VersionNumber is the active version's, dev org Dec 2026) read with readMetadata Flow "<ApiName>-<version>". A
+ * flow with no active version: its newest version ("<ApiName>"). Translation Workbench → Flow asks for the Flow
+ * Version and starts at version 1. `newest`: no newer version than the one read (the Translations file of a
+ * language holds a flow's newest version only).
  */
-async function flowVersions(session) {
-  const rows = await queryAll(session, "SELECT FlowDefinitionView.ApiName, VersionNumber FROM FlowVersionView WHERE FlowDefinitionView.ProcessType = 'Flow' AND FlowDefinitionView.NamespacePrefix = null").catch(() => []);
-  const out = {};
-  for (const r of rows) {
-    const name = r.FlowDefinitionView?.ApiName;
-    if (name && Number.isInteger(r.VersionNumber) && !(out[name] >= r.VersionNumber)) out[name] = r.VersionNumber;
-  }
-  return out;
-}
-
-/** The org's own screen flows (not managed-package ones), with their screens. */
 export async function loadScreenFlows(session, warn) {
-  const [rows, versions] = await Promise.all([queryAll(session, "SELECT ApiName, Label FROM FlowDefinitionView WHERE ProcessType = 'Flow' AND NamespacePrefix = null"), flowVersions(session)]);
-  const labels = new Map(rows.filter((r) => /^[A-Za-z0-9_]+$/.test(r.ApiName || '')).map((r) => [r.ApiName, r.Label]));
-  const records = await readMetadataAll(session, 'Flow', [...labels.keys()], warn);
-  return records.map((r) => parseFlow(r.fullName, r.xml, labels.get(r.fullName), versions[r.fullName] ?? null)).filter((f) => f.screens.length);
+  const rows = await queryAll(session, "SELECT ApiName, Label, DurableId, ActiveVersionId, LatestVersionId, VersionNumber FROM FlowDefinitionView WHERE ProcessType = 'Flow' AND NamespacePrefix = null");
+  const byRead = new Map();
+  for (const r of rows) {
+    if (!/^[A-Za-z0-9_]+$/.test(r.ApiName || '')) continue;
+    const active = !!r.ActiveVersionId && Number.isInteger(r.VersionNumber);
+    byRead.set(active ? `${r.ApiName}-${r.VersionNumber}` : r.ApiName, r);
+  }
+  const records = await readMetadataAll(session, 'Flow', [...byRead.keys()], warn);
+  return records
+    .map((rec) => {
+      const r = byRead.get(rec.fullName);
+      if (!r) return null;
+      const active = !!r.ActiveVersionId && rec.fullName !== r.ApiName;
+      const extra = { id: r.DurableId || null, processType: 'Flow', active, newest: !active || !r.LatestVersionId || r.LatestVersionId === r.ActiveVersionId };
+      return parseFlow(r.ApiName, rec.xml, r.Label, active ? r.VersionNumber : null, extra);
+    })
+    .filter((f) => f?.screens.length);
 }
 
 /** Custom buttons and links (Translation Workbench → Button and Link Label), every object. */
@@ -385,6 +354,49 @@ export function loadOrgSectionTranslations(session, index, language) {
   });
 }
 
+const flowTranslationMemory = new Map();
+
+/**
+ * Viewing another language than the org default: the flows' translated texts in it (issue #88), so a translated
+ * flow text finds its flow card. readMetadata Translations "<language>" (one call; it also holds every custom label
+ * and report type, so it is kept 5 minutes in memory, per org and language). Returns { map: Map flow API name →
+ * parseFlowTranslations entry, warning }; on an error the map is null, the warning is given once and the error is
+ * kept 5 minutes too. `refresh`: read it again.
+ */
+export function loadFlowTranslations(session, language, { refresh = false } = {}) {
+  if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ map: null, warning: null });
+  const key = `${session.host}|${language}`;
+  let entry = flowTranslationMemory.get(key);
+  if (refresh || !entry || Date.now() - entry.at >= PARTIAL_TTL_MS) {
+    // A failed read is kept too (5 minutes), so the lookups of one Check this page do not each read it again.
+    entry = { at: Date.now(), warned: false };
+    entry.promise = readMetadataAll(session, 'Translations', [language]).then(
+      (records) => ({ map: parseFlowTranslations(records[0]?.xml), warning: null }),
+      (e) => {
+        if (e?.status === 401) {
+          flowTranslationMemory.delete(key);
+          throw e;
+        }
+        return { map: null, warning: `Flow translations not searched: ${e?.message || e}` };
+      }
+    );
+    flowTranslationMemory.set(key, entry);
+  }
+  const e2 = entry;
+  // The warning is shown by the first lookup only.
+  return entry.promise.then((r) => {
+    const warning = e2.warned ? null : r.warning;
+    e2.warned = true;
+    return { map: r.map, warning };
+  });
+}
+
+/**
+ * A flow (loadFlowScreens, loadScreenFlows) with its texts in `language` (`map`: loadFlowTranslations), or the flow as
+ * it is. A flow the Translations file does not list has none: { language, entry: null }.
+ */
+export const withFlowTranslations = (flow, language, map) => (flow && map ? { ...flow, translations: { language, entry: map.get(flow.name) || null } } : flow);
+
 /** Forget one org's section translations in `language`, after a save changed them (issue #29). */
 export function forgetSectionTranslations(host, language) {
   for (const k of translationMemory.keys()) if (k.startsWith(`${host}|${language}|`)) translationMemory.delete(k);
@@ -394,4 +406,5 @@ export function forgetSectionTranslations(host, language) {
 export function clearOrgIndexMemory() {
   memory.clear();
   translationMemory.clear();
+  flowTranslationMemory.clear();
 }
