@@ -3,7 +3,7 @@
 
 // "Check this page" (issue #82): the texts every frame of a page shows (src/pageTexts.js), looked up a few at a
 // time with the same lookup as a right-click (background.js), one row per text. Pure, so it is unit tested.
-import { normalize, languageName, SOURCE } from './locator.js';
+import { normalize, languageName, SOURCE, htmlLines, htmlToText } from './locator.js';
 
 /** Most texts one check looks up: a busy record page shows about 100. */
 export const CHECK_LIMIT = 150;
@@ -124,12 +124,17 @@ export function pageScope(url) {
 
 const isCustom = (api) => /__c$/.test(api || '');
 
+/** A flow text as the page can show it: rich text as a whole and line by line. */
+const flowShown = (s) => (!s ? [] : /</.test(s) ? [htmlToText(s), ...htmlLines(s)] : [s]);
+
 /**
  * The master (org default language) texts of a card's item, from the master describes: custom fields, custom
  * objects, record types and the values of custom picklists. Salesforce translates its own standard items itself.
+ * A flow text card (#88) holds its own master text.
  */
 export function masterTexts(card, masters = {}) {
   const key = String(card?.key || '');
+  if (card?.flowText) return flowShown(card.flowText.master);
   let m;
   if ((m = /^field:([^.]+)\.(.+)$/.exec(key)) && isCustom(m[2])) {
     return [masters[m[1]]?.fields?.find((f) => f.name === m[2])?.label].filter(Boolean);
@@ -165,6 +170,8 @@ export function languageGap(text, card, language = {}, masters = {}) {
     return `No ${languageName(user)} translation`;
   }
   const shown = normalize(text);
+  // A flow text whose translation is the same words as its master text is translated.
+  if (flowShown(card.flowText?.translation).some((t) => normalize(t) === shown)) return null;
   if (masterTexts(card, masters).some((t) => normalize(t) === shown)) return `Shows the ${languageName(orgDefault)} text`;
   return null;
 }

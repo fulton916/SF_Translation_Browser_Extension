@@ -3,7 +3,7 @@
 
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds } from './sfApi.js';
 import { locate, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
-import { loadOrgIndex, loadOrgSectionTranslations } from './orgIndex.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit } from './workbenchEdit.js';
@@ -487,6 +487,19 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     // The flow's screens (active version), so the card can name the screen and component of this text.
     if (pageComponent?.props?.flowName) pageComponent = { ...pageComponent, flow: await loadFlowScreens(session, pageComponent.props.flowName) };
   }
+  // Viewing another language: the flows' translated texts in it, so a translated flow text finds its card (#88).
+  const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
+  // Read once per lookup; null when it could not be read (the flows are then matched by their master text only).
+  let flowTranslations;
+  const readFlowTranslations = async () => {
+    if (flowTranslations === undefined) {
+      const tr = await loadFlowTranslations(session, org.userLanguage, { refresh });
+      if (tr.warning) warnings.push(tr.warning);
+      flowTranslations = tr.map;
+    }
+    return flowTranslations;
+  };
+  if (otherLanguage && pageComponent?.flow) pageComponent = { ...pageComponent, flow: withFlowTranslations(pageComponent.flow, org.userLanguage, await readFlowTranslations()) };
   // The standard Related Lists component (force:relatedListContainer, one card per page layout related list)
   // holds no list of its own in the page metadata: the title's link names the relationship (content.js).
   if (areas.has('relatedList') && !pageComponent && /^[A-Za-z0-9_]+$/.test(hints.relatedListApi || '')) {
@@ -610,7 +623,14 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         sectionTranslations = tr.list;
         if (tr.warning) warnings.push(tr.warning);
       }
-      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, sectionTranslations } } });
+      // Viewing another language, a flow text shows its translation: match the flows' translations too. Only for
+      // text in a flow: the Translations file is large in a big org.
+      let flows = orgIndex.flows;
+      if (flows?.length && otherLanguage && areas.has('flow')) {
+        const map = await readFlowTranslations();
+        flows = flows.map((f) => withFlowTranslations(f, org.userLanguage, map));
+      }
+      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations } } });
     }
   }
   return {

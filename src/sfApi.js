@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 import { PAGE_COMPONENT_KINDS, namespaceOf } from './locator.js';
+import { flowVersionFromMetadata } from './reportFlows.js';
 
 // Salesforce API access from the extension service worker.
 // Session: reuse the browser's existing login (sid cookie), the same approach
@@ -501,10 +502,11 @@ export async function loadTranslationsTabIds(session, flexipageTag, objects = []
 const flowCache = new Map();
 
 /**
- * The screens of a flow's active version (else its latest), for the screen text you point at. Tooling
- * FlowDefinition → Flow.Metadata (one row at a time). Dev org, checked live: screens[] { name, label,
- * fields[] { name, fieldType DisplayText|InputField|RegionContainer…, fieldText, helpText, fields[] } }.
- * Returns { name, label, version, screens: [{ name, label, fields: [{ name, fieldType, fieldText, helpText }], buttonLabels }] } or null.
+ * The flow on the page: its active version (else its latest), with every text Translation Workbench → Flow
+ * translates (flowVersionFromMetadata in reportFlows.js, the shape the report reads), for the text you point at.
+ * Tooling FlowDefinition → Flow.Metadata (one row at a time). Returns { name, label, id, version, processType,
+ * active, newest, screens, choices, stages, customErrors } or null. `id`: the FlowDefinition Id (Translation
+ * Workbench lists flows by it); `newest`: no newer version than the one read.
  */
 export function loadFlowScreens(session, flowName) {
   const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+)$/.exec(flowName || '');
@@ -515,24 +517,20 @@ export function loadFlowScreens(session, flowName) {
   const [, ns, dev] = m;
   const promise = (async () => {
     // No namespace: the org's own flow, not a packaged flow with the same DeveloperName.
-    const def = await queryAll(session, `SELECT ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND NamespacePrefix = ${ns ? `'${ns}'` : 'null'} LIMIT 1`, { tooling: true });
-    const id = def[0]?.ActiveVersionId || def[0]?.LatestVersionId;
+    const def = (await queryAll(session, `SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND NamespacePrefix = ${ns ? `'${ns}'` : 'null'} LIMIT 1`, { tooling: true }))[0];
+    const id = def?.ActiveVersionId || def?.LatestVersionId;
     if (!/^[a-zA-Z0-9]{15,18}$/.test(id || '')) return null;
     const v = (await queryAll(session, `SELECT MasterLabel, VersionNumber, Metadata FROM Flow WHERE Id = '${id}'`, { tooling: true }))[0];
-    if (!v) return null;
-    // Sections hold their fields in columns: fields[].fields[] (any depth).
-    const flat = (fields) => (fields || []).flatMap((f) => [{ name: f.name, fieldType: f.fieldType, fieldText: f.fieldText ?? null, helpText: f.helpText ?? null }, ...flat(f.fields)]);
+    const flow = flowVersionFromMetadata(v?.Metadata);
+    if (!flow) return null;
     return {
+      ...flow,
       name: flowName,
-      label: v.MasterLabel || flowName,
+      label: def.MasterLabel || v.MasterLabel || flowName,
+      id: def.Id || null,
       version: v.VersionNumber ?? null,
-      screens: (v.Metadata?.screens || []).map((s) => ({
-        name: s.name,
-        label: s.label || s.name,
-        fields: flat(s.fields),
-        // The screen's own labels for its navigation buttons, when set (else Salesforce's Next, Previous…).
-        buttonLabels: [s.backButtonLabel, s.nextOrFinishButtonLabel, s.pauseButtonLabel].filter((l) => typeof l === 'string' && l.trim()),
-      })),
+      active: !!def.ActiveVersionId,
+      newest: !def.LatestVersionId || id === def.LatestVersionId,
     };
   })().catch(() => null);
   flowCache.set(key, { at: Date.now(), promise });

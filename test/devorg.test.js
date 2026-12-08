@@ -142,15 +142,17 @@ test('A-17 / B-13: flow screen text names the flow, screen, screen component and
   };
   const hints = { tags: ['p', 'span', 'lightning-formatted-rich-text', 'flowruntime-display-text-lwc', 'flowruntime-flow', 'flexipage-component2'], componentIds: ['demo_flow'] };
   const r = locate({ text: 'Tell us about the gadget.', org: baseOrg, describes: [gadget], hints, pageComponent: pc }).results[0];
-  assert.equal(r.key, 'flow:Demo_Gadget_Intake.Intake_Screen.Intro_Text');
+  assert.equal(r.key, 'flow:Demo_Gadget_Intake.Intake_Screen.Intro_Text: Display Text');
   assert.equal(r.confidence, 'confirmed');
-  assert.equal(r.title, 'Flow screen text: Demo Gadget Intake');
-  assert.deepEqual(r.steps.slice(-5), ['Flow: Demo Gadget Intake', 'Flow Component: Screen Component', 'Screen: Gadget Intake', 'Screen Component: Intro_Text', 'Aspect: Description']);
-  assert.deepEqual(r.goto.flow, { label: 'Demo Gadget Intake', name: 'Demo_Gadget_Intake', component: 'Screen Component', screen: 'Gadget Intake', screenName: 'Intake_Screen', screenComponent: 'Intro_Text', aspect: 'Description' });
-  assert.equal(r.goto.rows[0], '<p>Tell us about the gadget.</p>');
+  assert.equal(r.title, 'Flow text: Display Text');
+  assert.equal(r.subtitle, 'Flow Demo Gadget Intake, active version 1 · Demo_Gadget_Intake.Intake_Screen.Intro_Text: Display Text');
+  assert.deepEqual(r.steps.slice(-7), ['Flow: Demo Gadget Intake', 'Flow Component: Screen Component', 'Flow Version: 1', 'Screen: Gadget Intake', 'Screen Component: Intro_Text', 'Aspect: Description', 'Find the row: Tell us about the gadget.']);
+  assert.deepEqual(r.goto.flow, { label: 'Demo Gadget Intake', name: 'Demo_Gadget_Intake', id: null, type: null, version: 1, component: 'Screen Component', screen: 'Gadget Intake', screenName: 'Intake_Screen', screenComponent: 'Intro_Text', aspect: 'Description' });
+  assert.deepEqual(r.goto.rows, ['<p>Tell us about the gadget.</p>']);
   assert.equal(r.goto.rowMatch, 'richText');
   const input = locate({ text: 'Gadget Nickname', org: baseOrg, describes: [gadget], hints, pageComponent: pc }).results.find((x) => x.key.startsWith('flow:'));
-  assert.equal(input.goto.flow.aspect, 'Label');
+  assert.equal(input.goto.flow.aspect, 'Field Label', 'the Aspect Translation Workbench lists an input label under');
+  assert.equal(input.title, 'Flow text: Field Label');
   // No flow metadata: no instruction sentence is used as a row name.
   const generic = locate({ text: 'Tell us about the gadget.', org: baseOrg, describes: [gadget], hints }).results.find((x) => x.key === 'area:flow');
   assert.deepEqual(generic.goto.rows, ['Tell us about the gadget.']);
@@ -234,7 +236,7 @@ test('A-15: a nearer component of another kind does not hide the one the text be
 
 const flowPc = (fields, screen = {}) => ({
   page: 'Demo Gadget Record Page', id: 'demo_flow', component: 'flowruntime:interview', label: null, props: { flowName: 'Demo' },
-  flow: { name: 'Demo', label: 'Demo', version: 1, screens: [{ name: 'S', label: 'Intro', fields, buttonLabels: [], ...screen }] },
+  flow: { name: 'Demo', label: 'Demo', version: 1, screens: [{ name: 'S', label: 'Intro', fields, ...screen }] },
 });
 const flowHints = { tags: ['p', 'span', 'lightning-formatted-rich-text', 'flowruntime-display-text-lwc', 'flowruntime-flow', 'flexipage-component2'], componentIds: ['demo_flow'] };
 
@@ -242,9 +244,10 @@ test('A-17: a phrase inside a display text line is similar text; a whole line is
   const pc = flowPc([{ name: 'Intro', fieldType: 'DisplayText', fieldText: '<p>Click Next to continue.</p><ul><li>Bring the gadget box.</li></ul>', helpText: null }]);
   const find = (text) => locate({ text, org: baseOrg, describes: [gadget], hints: flowHints, pageComponent: pc }).results.find((r) => r.key.startsWith('flow:'));
   const phrase = find('Next to continue');
-  assert.equal(phrase.key, 'flow:Demo.S.Intro');
+  assert.equal(phrase.key, 'flow:Demo.S.Intro: Display Text');
   assert.equal(phrase.confidence, 'partial');
-  assert.ok(!/this text is the display text/.test(phrase.notes[0]));
+  assert.ok(!/this text is the Display Text/.test(phrase.notes[0]));
+  assert.match(phrase.notes[0], /^The flow on this page is Demo; this text and the Display Text of S\.Intro in the flow Demo share words\.$/);
   assert.equal(find('Bring the gadget box.').confidence, 'confirmed', 'one whole list item');
   assert.equal(find('Click Next to continue.').confidence, 'confirmed', 'one whole paragraph');
   assert.equal(find('Click Next to continue. Bring the gadget box.').confidence, 'confirmed', 'the whole text');
@@ -268,7 +271,7 @@ test('A-17: the flow navigation bar buttons are Salesforce text, not the display
   const unread = locate({ text: 'Send Gadget', org: baseOrg, describes: [gadget], hints, pageComponent: { ...pc, flow: null } }).results.find((x) => x.key === 'sfdctext:flowNavigation');
   assert.equal(unread.confidence, 'context');
   // A screen with its own button label: not Salesforce text.
-  const own = flowPc([], { buttonLabels: ['Send Gadget'] });
+  const own = flowPc([], { nextOrFinishButtonLabel: 'Send Gadget' });
   const out = locate({ text: 'Send Gadget', org: baseOrg, describes: [gadget], hints, pageComponent: own });
   assert.ok(!out.results.some((r) => r.key === 'sfdctext:flowNavigation'));
 });
@@ -301,27 +304,33 @@ test('B-04: a tree hit counts only once the Object list shows the target object'
   assert.deepEqual(await untilFound(() => [{ row: 'previous' }], { ready: () => false, clock, pause, timeout: 2000 }), []);
 });
 
-test('loadFlowScreens: the org\'s own flow without a namespace, fields in sections flattened', async () => {
+test('loadFlowScreens: the org\'s own flow without a namespace, every text Translation Workbench translates, fields in sections flattened', async () => {
   const urls = [];
   globalThis.fetch = async (u) => {
     const url = decodeURIComponent(u);
     urls.push(url);
-    if (url.includes('FROM FlowDefinition')) return { ok: true, json: async () => ({ done: true, records: [{ ActiveVersionId: '301000000000001AAA', LatestVersionId: '301000000000002AAA' }] }) };
+    if (url.includes('FROM FlowDefinition')) return { ok: true, json: async () => ({ done: true, records: [{ Id: '300000000000001AAA', MasterLabel: 'Demo Intake Flow', ActiveVersionId: '301000000000001AAA', LatestVersionId: '301000000000002AAA' }] }) };
     return {
       ok: true,
       json: async () => ({
         done: true,
         records: [{
           attributes: { type: 'Flow' }, MasterLabel: 'Demo Intake', VersionNumber: 3,
-          Metadata: { screens: [{
-            name: 'Intro', label: 'Intro Screen', nextOrFinishButtonLabel: 'Send Gadget', backButtonLabel: null,
-            fields: [
-              { name: 'Welcome', fieldType: 'DisplayText', fieldText: '<p>Welcome.</p>' },
-              { name: 'Section1', fieldType: 'RegionContainer', fields: [
-                { name: 'Section1_Column1', fieldType: 'Region', fields: [{ name: 'Nick', fieldType: 'InputField', fieldText: 'Gadget Nickname', helpText: 'Short name' }] },
-              ] },
-            ],
-          }] },
+          Metadata: {
+            label: 'Demo Intake', processType: 'Flow',
+            screens: [{
+              name: 'Intro', label: 'Intro Screen', nextOrFinishButtonLabel: 'Send Gadget', backButtonLabel: null, helpText: '<p>Take your time.</p>',
+              fields: [
+                { name: 'Welcome', fieldType: 'DisplayText', fieldText: '<p>Welcome.</p>' },
+                { name: 'Section1', fieldType: 'RegionContainer', fields: [
+                  { name: 'Section1_Column1', fieldType: 'Region', fields: [{ name: 'Nick', fieldType: 'InputField', fieldText: 'Gadget Nickname', helpText: 'Short name', validationRule: { errorMessage: 'Too short.', formulaExpression: 'TRUE' } }] },
+                ] },
+              ],
+            }],
+            choices: [{ name: 'Pick_Other', choiceText: 'Other', userInput: { promptText: 'Which one?', validationRule: { errorMessage: 'Letters only.' } } }],
+            stages: [{ name: 'Start', label: 'Getting Started' }],
+            customErrors: [],
+          },
         }],
       }),
     };
@@ -330,12 +339,15 @@ test('loadFlowScreens: the org\'s own flow without a namespace, fields in sectio
   const flow = await loadFlowScreens(s, 'Demo_Intake');
   assert.match(urls[0], /FROM FlowDefinition WHERE DeveloperName = 'Demo_Intake' AND NamespacePrefix = null LIMIT 1/);
   assert.match(urls[1], /FROM Flow WHERE Id = '301000000000001AAA'/, 'the active version');
-  assert.deepEqual([flow.name, flow.label, flow.version], ['Demo_Intake', 'Demo Intake', 3]);
+  assert.match(urls[0], /SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition/);
+  assert.deepEqual([flow.name, flow.label, flow.id, flow.version, flow.processType, flow.active, flow.newest], ['Demo_Intake', 'Demo Intake Flow', '300000000000001AAA', 3, 'Flow', true, false]);
   const [screen] = flow.screens;
-  assert.deepEqual([screen.name, screen.label, screen.buttonLabels], ['Intro', 'Intro Screen', ['Send Gadget']]);
+  assert.deepEqual([screen.name, screen.label, screen.nextOrFinishButtonLabel, screen.backButtonLabel, screen.helpText], ['Intro', 'Intro Screen', 'Send Gadget', null, '<p>Take your time.</p>']);
   assert.deepEqual(screen.fields.map((f) => f.name), ['Welcome', 'Section1', 'Section1_Column1', 'Nick']);
-  assert.deepEqual(screen.fields[3], { name: 'Nick', fieldType: 'InputField', fieldText: 'Gadget Nickname', helpText: 'Short name' });
+  assert.deepEqual(screen.fields[3], { name: 'Nick', fieldType: 'InputField', fieldText: 'Gadget Nickname', helpText: 'Short name', errorMessage: 'Too short.' });
   assert.equal(screen.fields[1].fieldText, null);
+  assert.deepEqual(flow.choices, [{ name: 'Pick_Other', choiceText: 'Other', promptText: 'Which one?', errorMessage: 'Letters only.' }]);
+  assert.deepEqual(flow.stages, [{ name: 'Start', label: 'Getting Started' }]);
   // A packaged flow: its namespace is the filter.
   urls.length = 0;
   await loadFlowScreens(s, 'demo__Packaged_Intake');
