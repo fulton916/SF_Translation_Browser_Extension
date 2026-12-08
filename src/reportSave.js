@@ -8,7 +8,7 @@
 
 import { ITEM_TYPE, isOwnItem } from './report.js';
 import { MAX_VALUE as MAX_LABEL_VALUE } from './labelEdit.js';
-import { MAX_WORKBENCH_VALUE } from './sfApi.js';
+import { workbenchLimit } from './workbenchLimits.js';
 import { changeKey } from './reportCompare.js';
 
 export const SAVE_KIND = { LABEL: 'label', WORKBENCH: 'workbench' };
@@ -111,8 +111,8 @@ export function flowSaveTarget(item) {
 /**
  * What Save on a report row writes, or null when the row keeps Go to translation only (a translated row, the org
  * default's master rows, package items, Salesforce's own text, and types the report cannot save).
- * Custom label: { kind: 'label', labelId, language, max }. Workbench: { kind: 'workbench', target, language, max },
- * `target` as workbenchSaveTarget gives it.
+ * Custom label: { kind: 'label', labelId, language, max }. Workbench: { kind: 'workbench', target, language, max,
+ * tooLong }, `target` as workbenchSaveTarget gives it, `max` and `tooLong` (the message) its kind's limit.
  */
 export function saveTarget(item) {
   if (!item || item.translated !== false || !item.language || !item.goto) return null;
@@ -123,14 +123,24 @@ export function saveTarget(item) {
     return { kind: SAVE_KIND.LABEL, labelId: g.labelId, language: item.language, max: MAX_LABEL_VALUE };
   }
   const target = workbenchSaveTarget(item);
-  return target ? { kind: SAVE_KIND.WORKBENCH, target, language: item.language, max: MAX_WORKBENCH_VALUE } : null;
+  const limit = target && workbenchLimit(target);
+  return limit ? { kind: SAVE_KIND.WORKBENCH, target, language: item.language, max: limit.max, tooLong: limit.message } : null;
+}
+
+/** The message when the typed text is longer than the row's limit: it names the limit. */
+export const tooLongMessage = (target) => target?.tooLong || `A translation holds at most ${target?.max} characters.`;
+
+/** The typed text's length, as the box counts it, and whether it is over the row's limit. */
+export function typedLength(target, value) {
+  const count = String(value ?? '').length;
+  return { count, over: Boolean(target?.max) && count > target.max };
 }
 
 /** The text typed in a row, checked before it is sent: the message to show, or null when it can be saved. */
 export function checkValue(target, value) {
   const text = String(value ?? '');
   if (!text.trim()) return 'Type a translation before saving.';
-  if (target?.max && text.length > target.max) return `A translation holds at most ${target.max} characters.`;
+  if (typedLength(target, text).over) return tooLongMessage(target);
   return null;
 }
 

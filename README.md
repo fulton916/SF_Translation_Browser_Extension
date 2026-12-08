@@ -144,7 +144,8 @@ sections, quick actions, buttons and links, web tabs, and flow text. Save writes
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
-saves); a save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
+saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
+editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
 **Go to translation**. Related list labels, global value set values, custom object tabs, standard fields and renamed standard objects
 and fields have **Go to translation** only. Running the report itself changes nothing in the org.
 
@@ -207,8 +208,9 @@ To test a language, switch to it first (**Switch my language**), then check the 
    validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
-2. Type the translation (at most 1000 characters) and click **Save**. Save is off while the box is empty or
-   unchanged. Only that one translation is saved: the other translations of the object stay as they are
+2. Type the translation and click **Save**. The count under the box shows the characters typed and the limit
+   for that kind of text (see the table below). Save is off while the box is empty, unchanged or over the limit,
+   and the message under the box names the limit. Only that one translation is saved: the other translations of the object stay as they are
    (Metadata API `upsertMetadata` with that one entry).
 3. The panel reads the value back from the org and shows it under the box.
 4. There is no **Remove** here: Salesforce keeps a translation when an empty one is saved. Clear it on the
@@ -216,6 +218,21 @@ To test a language, switch to it first (**Switch my language**), then check the 
 5. Not offered for package items that are translated on the Override page, standard fields and standard picklists
    (Rename Tabs and Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list
    titles (**Related List Label**): use **Go to translation** for those.
+
+Length limits of Workbench translations. The panel and the report's **Save** use the same table. Each limit is
+the one on Salesforce's own Translate page; for flow texts it is the one the Metadata API enforces. The Metadata
+API stores longer object translations (up to 4000 characters) without an error, so the extension stops them
+first.
+
+| Kind | Most characters |
+|---|---|
+| Field label, web tab label, app label | 40 |
+| Related list label, record type, layout section, action label | 80 |
+| Picklist value, flow version name, flow stage label, flow custom error message | 255 |
+| Button and link label | 240 |
+| Help text | 510 |
+| Validation error message | 765 |
+| Other flow texts (screen and component labels, help texts, error messages, buttons, choices) | 1000 |
 
 ### Switch your Salesforce language
 
@@ -489,6 +506,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
 | `src/sfApi.js` | REST, Tooling and Metadata API calls, the write helper (`sfWrite`) and the Workbench save (`saveWorkbenchTranslation`) |
 | `src/labelEdit.js` | Custom label translation editor: requests, plain-word errors, save and read back (unit tested) |
+| `src/workbenchLimits.js` | The length limit of each kind of Workbench translation, for the panel, the report and the save (unit tested) |
 | `src/workbenchEdit.js` | Translation Workbench editor: which cards can be saved, the languages and values to show, save and read back (unit tested) |
 | `src/myLanguage.js` | Switch my language: reads and saves the signed-in user's own language, remembers the one before the first switch (unit tested) |
 | `src/popup.html`, `src/popup.js` | Toolbar menu: opens the missing translations report or the test log |

@@ -15,7 +15,7 @@ import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, RUNS_PREFIX, changeKey, compareRun, keepSnapshot, notCheckedParts, optionsKey, runsKey } from './reportCompare.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, saveWorkbenchTranslation } from './sfApi.js';
-import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, withSaved } from './reportSave.js';
+import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
@@ -461,13 +461,13 @@ function translationCell(i, names) {
   const td = el('td', 'edit');
   const box = el('textarea');
   box.rows = 1;
-  box.maxLength = target.max;
+  // No maxLength: it would cut pasted text without a word. Over the limit, Save turns off and the row says why.
   box.placeholder = 'Missing: type the translation';
   box.setAttribute('aria-label', `${names.get(i.language) || i.language} translation of ${i.name}`);
   box.value = drafts.get(key) ?? '';
-  box.addEventListener('input', () => drafts.set(key, box.value));
   const save = el('button', null, 'Save');
   save.title = `Saves this ${names.get(i.language) || i.language} translation in Salesforce, then reads it back`;
+  const count = el('span', 'row-count');
   const msg = el('div', 'row-msg');
   const st = rowStates.get(key);
   if (st) {
@@ -475,13 +475,34 @@ function translationCell(i, names) {
     if (st.state === 'error') msg.classList.add('error');
     else box.disabled = save.disabled = true;
   }
+  const busy = st && st.state !== 'error';
+  const update = (typed) => {
+    const { count: n, over } = typedLength(target, box.value);
+    count.textContent = `${n} / ${target.max}`;
+    count.classList.toggle('over', over);
+    if (!busy) save.disabled = over;
+    if (over) {
+      msg.textContent = tooLongMessage(target);
+      msg.classList.add('error');
+    } else if (typed && msg.textContent === tooLongMessage(target)) {
+      msg.textContent = '';
+      msg.classList.remove('error');
+      // Ctrl+Enter over the limit kept the message as the row's state: it is gone with the extra characters.
+      if (rowStates.get(key)?.text === tooLongMessage(target)) rowStates.delete(key);
+    }
+  };
+  box.addEventListener('input', () => {
+    drafts.set(key, box.value);
+    update(true);
+  });
+  update(false);
   save.addEventListener('click', () => saveRow(i, target, box.value));
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveRow(i, target, box.value);
   });
   const line = el('div', 'edit-line');
   line.append(box, save);
-  td.append(line, msg);
+  td.append(line, count, msg);
   return td;
 }
 

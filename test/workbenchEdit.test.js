@@ -98,6 +98,11 @@ test('the editor offers active languages without the org default, one item per l
   assert.deepEqual(ed.items[0].values, { fr: 'Bases', de: null });
   assert.deepEqual(ed.items[1].values, { fr: null, de: null });
   assert.equal(ed.items[0].target.layout, 'Gadget Layout');
+  // Each item carries its kind's limit for the edit box (issue #101).
+  for (const i of ed.items) {
+    assert.equal(i.max, 80);
+    assert.equal(i.tooLong, 'Layout section translations hold at most 80 characters.');
+  }
 });
 
 test('a save writes one layout and returns the editor read again', async () => {
