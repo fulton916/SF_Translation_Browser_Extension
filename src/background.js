@@ -9,6 +9,7 @@ import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
+import { ORG_PAGES as SF_PAGES } from './hosts.js';
 import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
 
 // ---------- test log (viewer: Test log in the toolbar popup, or the panel link) ----------
@@ -37,7 +38,6 @@ const openPage = (path, fromTab) =>
 
 const MENU_SELECTION = 'sftl-selection';
 const MENU_ELEMENT = 'sftl-element';
-const SF_PAGES = ['https://*.force.com/*', 'https://*.my.salesforce.com/*', 'https://*.my.salesforce-setup.com/*'];
 
 // ---------- dev only: reload after a code change (`npm run dev`, see dev/reload-server.mjs) ----------
 // Off unless the dev server wrote dev.json next to manifest.json: that file is gitignored and not in

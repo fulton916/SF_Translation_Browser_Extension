@@ -5,6 +5,7 @@
 // calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
 
 import { languageName, namespaceOf, workbench } from './locator.js';
+import { orgOrigin } from './hosts.js';
 
 /**
  * Translation Workbench languages that are active, without the org default (its text is the master, not a
@@ -411,14 +412,9 @@ export function toCsv(items, { languageNames = {}, pageOf = () => '' } = {}) {
 
 /**
  * The report page for the Salesforce tab at `tabUrl` (the toolbar popup and the panel link open the same page),
- * or null when the tab is no Salesforce page.
+ * or null when the tab is no Salesforce org page (hosts.js).
  */
 export function reportPath(tabUrl) {
-  let origin = null;
-  try {
-    origin = new URL(tabUrl || '').origin;
-  } catch {
-    return null;
-  }
-  return /^https:\/\/[^/]+\.(force\.com|salesforce\.com|salesforce-setup\.com)$/.test(origin) ? `src/report.html?org=${encodeURIComponent(origin)}` : null;
+  const origin = orgOrigin(tabUrl);
+  return origin ? `src/report.html?org=${encodeURIComponent(origin)}` : null;
 }
