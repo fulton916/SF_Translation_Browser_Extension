@@ -138,6 +138,12 @@ the object, Step 1 with Singular marked; for a field, it clicks Next and marks t
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
+**Translate from the report:** a missing custom label row has a text box and **Save**. Save writes that one translation with the
+panel's label save (it needs the Manage Translation permission), reads it back, shows it in the Translation column with a **Saved**
+mark, and counts the row as translated, without running the report again. Saves run one at a time (Ctrl+Enter in the box also
+saves); a save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
+**Go to translation**. Running the report itself changes nothing in the org.
+
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
 language had and which of them were translated: item names only, not the translations, and nothing is sent anywhere. It keeps the latest
 run per org, language and options. The next run shows on each language card what changed since then (newly translated, newly missing,
@@ -487,6 +493,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
 | `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
+| `src/reportSave.js` | Report: which rows Save can write and what it writes, one save at a time (pure logic, unit tested) |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
 | `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (`version.mjs` is unit tested) |

@@ -224,6 +224,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// The report saved a translation (issue #84): "Check this page" reads the saved text anew.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type === 'sftl:translationSaved' && sender.url?.startsWith(chrome.runtime.getURL(''))) checkResults.clear();
+});
+
 // Panel Translation Workbench editor (issue #29): op 'load' reads the item's translations in every active
 // language; 'save' writes one language (Metadata API upsertMetadata), then reads them back. Plain-word errors.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
