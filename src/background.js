@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds } from './sfApi.js';
-import { locate, withLayoutLabels, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
+import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
@@ -531,9 +531,12 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // object's records, so its field labels are searched too.
   let listObject = null;
   const listComponentId = (hints.componentIds || []).find((c) => /^(lst_|force_relatedList)/.test(c));
-  if (areas.has('relatedListRow') && hints.flexipage && listComponentId) {
-    const pc = await loadFlexiPageComponent(session, hints.flexipage, listComponentId, objects).catch(() => null);
-    const child = pc?.props?.relatedListApiName ? await relatedChild(session, parentDescribe, pc.props.relatedListApiName, refresh, language) : null;
+  if (areas.has('relatedListRow')) {
+    // The standard Related Lists component (force_relatedListContainer) names no list in the page metadata:
+    // then the list's own title link names it (content.js, #98).
+    const pc = hints.flexipage && listComponentId ? await loadFlexiPageComponent(session, hints.flexipage, listComponentId, objects).catch(() => null) : null;
+    const name = rowListName(pc, hints);
+    const child = name ? await relatedChild(session, parentDescribe, name, refresh, language) : null;
     if (child?.describe) {
       listObject = child.describe.name;
       if (!liveDescribes.some((d) => d.name === listObject)) liveDescribes.push(child.describe);

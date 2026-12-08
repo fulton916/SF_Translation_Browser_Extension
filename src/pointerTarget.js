@@ -101,5 +101,55 @@ globalThis.sftlPointer = (() => {
     return (shown.length ? shown : lines).join('\n');
   }
 
-  return { composedAncestors, deepElementAt, innermostAt, shortcutPath, insideId, visibleText };
+  // A related list's own element (one list each): Related Lists component (lst-related-list-view-manager,
+  // lst-related-list-single-container) and Dynamic Related Lists (lst-dynamic-related-list…).
+  const LIST_TAG = /^(lst-related-list|force-related-list|lst-dynamic-related-list)/;
+  // The list's title and View All link name its relationship (dev org: .../related/Opportunities/view).
+  const LIST_HREF = /\/related\/([A-Za-z0-9_]+)\/view\b/;
+
+  /**
+   * Relationship names in the links under el, shadow roots too. Stops at the second name; capped: true when it
+   * stopped at limit elements first (the names are then only part of the answer).
+   */
+  function listNamesUnder(el, limit = 5000) {
+    const names = new Set();
+    const stack = [el];
+    let seen = 0;
+    for (; stack.length && seen < limit && names.size < 2; seen++) {
+      const n = stack.pop();
+      if (n.tagName === 'A') {
+        const m = LIST_HREF.exec(n.getAttribute?.('href') || '');
+        if (m) names.add(m[1]);
+      }
+      stack.push(...(n.children || []), ...(n.shadowRoot?.children || []));
+    }
+    return { names, capped: stack.length > 0 && seen >= limit && names.size < 2 };
+  }
+
+  // Found names by list element: Check this page asks once per row text, and a list keeps its title link.
+  const listNameCache = new WeakMap();
+
+  /**
+   * The relationship name of the related list a row text is in (#98). A tile label ("Stage:") is not on the path
+   * of the title link, so the nearest related list element on the path is searched for its link. An element
+   * holding links to two lists is the whole Related Lists component: no answer then. A search cut short by the
+   * element limit gives no answer either, so a larger element never answers with another list's name.
+   */
+  function relatedListApiNear(path) {
+    for (const el of path || []) {
+      if (!LIST_TAG.test(String(el?.tagName || '').toLowerCase())) continue;
+      const known = listNameCache.get(el);
+      if (known) return known;
+      const { names, capped } = listNamesUnder(el);
+      if (capped || names.size > 1) return null;
+      if (names.size === 1) {
+        const name = [...names][0];
+        listNameCache.set(el, name);
+        return name;
+      }
+    }
+    return null;
+  }
+
+  return { composedAncestors, deepElementAt, innermostAt, shortcutPath, insideId, visibleText, relatedListApiNear };
 })();

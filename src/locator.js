@@ -585,6 +585,15 @@ export function withLayoutLabels(d, labels) {
 }
 
 /**
+ * The relationship name of the related list a row text is in: from the page metadata (a Dynamic Related List
+ * or a related list component), else from the list's title link (hints.relatedListApi, #98).
+ */
+export function rowListName(pc, hints) {
+  const name = pc?.props?.relatedListApiName || hints?.relatedListApi || '';
+  return /^[A-Za-z0-9_]+$/.test(name) ? name : null;
+}
+
+/**
  * Every label a field can show on a Lightning page: the describe label first. The highlights panel labels
  * (layoutLabels) come from Salesforce in the user's language; the English rules below cover the rest.
  */
