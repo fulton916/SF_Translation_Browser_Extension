@@ -104,6 +104,7 @@ export async function loadWorkbenchEditor(session, target) {
   for (const t of targets) {
     const values = await loadWorkbenchTranslations(session, t, codes);
     const limit = workbenchLimit(t);
+    if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
     items.push({ layout: t.layout || null, target: t, max: limit.max, tooLong: limit.message, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) });
   }
   return { languages, items };
