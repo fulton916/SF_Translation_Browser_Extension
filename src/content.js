@@ -698,13 +698,16 @@
    * label and Translation Workbench editors. `send(op, text)` writes and draws the editor again; when it
    * fails, the row shows the error and can be used again.
    */
-  function translationRow({ lang, current, max, removable, send, onError }) {
+  /**
+   * One language's edit box. `max`: the longest translation Salesforce takes; `tooLong`: the message when the typed
+   * text is longer (it names the limit). No maxLength on the box: it would cut pasted text without a word.
+   */
+  function translationRow({ lang, current, max, tooLong, removable, send, onError }) {
     const row = el('div', 'edit-row');
     const head = el('div', 'edit-head');
     head.append(el('span', 'edit-lang', `${lang.name} (${lang.code})`), el('span', 'muted', current != null ? 'Translated' : 'No translation yet'));
     const ta = el('textarea', 'edit-text');
     ta.rows = 2;
-    ta.maxLength = max;
     ta.value = current ?? '';
     ta.setAttribute('aria-label', `${lang.name} translation`);
     const count = el('span', 'muted edit-count');
@@ -727,10 +730,22 @@
       acts.append(remove);
     }
     acts.append(count);
+    let overShown = false;
     const update = () => {
-      count.textContent = `${ta.value.length} / ${max}`;
-      save.disabled = !ta.value.trim() || ta.value === (current ?? '');
+      const n = ta.value.length;
+      const over = n > max;
+      count.textContent = `${n} / ${max}`;
+      count.classList.toggle('over', over);
+      save.disabled = over || !ta.value.trim() || ta.value === (current ?? '');
       ta.dataset.dirty = ta.value === (current ?? '') ? '' : '1';
+      if (over) {
+        status.className = 'error edit-status';
+        status.textContent = tooLong || `A translation holds at most ${max} characters.`;
+      } else if (overShown) {
+        status.className = 'muted edit-status';
+        status.textContent = '';
+      }
+      overShown = over;
     };
     ta.addEventListener('input', update);
     update();
@@ -762,7 +777,6 @@
 
   // ---------- Translation Workbench editor (issue #29): save through the Metadata API ----------
 
-  const MAX_WORKBENCH_VALUE = 1000;
   const WORKBENCH_CACHE_NOTE = 'Salesforce pages in that language show the new text after a reload; Lightning can take a few minutes to refresh its label cache.';
 
   function toggleWorkbenchEditor(c, r, b) {
@@ -809,7 +823,8 @@
         const row = translationRow({
           lang,
           current: item.values[lang.code],
-          max: MAX_WORKBENCH_VALUE,
+          max: item.max,
+          tooLong: item.tooLong,
           removable: false,
           send: (op, text) =>
             ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
@@ -1120,6 +1135,7 @@
       .edit-lang { font-weight: 600; }
       .edit-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px; border: 1px solid #c9c9c9; border-radius: 4px; resize: vertical; margin-top: 2px; }
       .edit-count { margin-left: auto; align-self: center; }
+      .edit-count.over { color: #ba0517; font-weight: 600; }
       .my-lang { margin: 2px 0 4px; }
       .my-lang .actions { margin-top: 0; }
       .btn.secondary:disabled { color: #fff; }

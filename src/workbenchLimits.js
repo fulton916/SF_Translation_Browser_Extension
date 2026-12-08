@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// The longest translation each kind of Translation Workbench text takes (issue #101). The panel's edit box
+// (workbenchEdit.js → content.js), the report's Save (reportSave.js) and the save itself (sfApi.js) all read this
+// one table. Pure, unit tested.
+//
+// Each limit is the smaller of two, both read on the dev org in Dec 2026:
+// - Salesforce's own Translate page (Setup → Translate) caps its edit box per kind (its fieldMaxLength).
+// - The Metadata API save (upsertMetadata): object translations (CustomObjectTranslation, and the Translations
+//   record for tabs, apps and global actions) take up to 4000 characters of any kind, so a longer label than the
+//   Translate page allows is stored as is. Flow texts are refused over 1000 characters ("All translation labels
+//   must be under 1,000 characters"), and a flow's custom error message over 255.
+
+/** kind → [limit, what the message calls it]. */
+const KINDS = {
+  fieldLabel: [40, 'Field label'],
+  relationshipLabel: [80, 'Related list label'],
+  fieldHelp: [510, 'Help text'],
+  picklistValue: [255, 'Picklist value'],
+  recordType: [80, 'Record type'],
+  layoutSection: [80, 'Layout section'],
+  quickAction: [80, 'Action label'],
+  globalQuickAction: [80, 'Action label'],
+  webLink: [240, 'Button and link label'],
+  validationRule: [765, 'Validation error message'],
+  customTab: [40, 'Web tab label'],
+  customApplication: [40, 'App label'],
+};
+
+/** Flow text: "<part>.<tag>" (sfApi.js flowTextEntry) → [limit, what the message calls it]. */
+const FLOW_TEXTS = {
+  'version.label': [255, 'Flow version name'],
+  'screen.helpText': [1000, 'Flow screen help text'],
+  'screen.pausedText': [1000, 'Flow paused message'],
+  'screen.nextOrFinishButtonLabel': [1000, 'Flow button label'],
+  'screen.backButtonLabel': [1000, 'Flow button label'],
+  'screen.pauseButtonLabel': [1000, 'Flow button label'],
+  'screenField.fieldText': [1000, 'Flow screen component label'],
+  'screenField.helpText': [1000, 'Flow screen component help text'],
+  'screenField.errorMessage': [1000, 'Flow screen component error message'],
+  'choice.choiceText': [1000, 'Flow choice label'],
+  'choice.promptText': [1000, 'Flow choice input label'],
+  'choice.errorMessage': [1000, 'Flow choice error message'],
+  'stage.label': [255, 'Flow stage label'],
+  'customError.errorMessage': [255, 'Flow custom error message'],
+};
+
+/**
+ * The limit of one Workbench save target (sfApi.js workbenchEntry): { max, message }, `message` naming the limit;
+ * null for a target that is not one of the kinds above.
+ */
+export function workbenchLimit(target) {
+  const t = target || {};
+  const hit = t.kind === 'flowText' ? FLOW_TEXTS[`${t.part}.${t.tag}`] : Object.hasOwn(KINDS, t.kind || '') ? KINDS[t.kind] : null;
+  if (!hit) return null;
+  const [max, what] = hit;
+  return { max, message: `${what} translations hold at most ${max} characters.` };
+}

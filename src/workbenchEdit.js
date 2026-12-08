@@ -9,6 +9,7 @@
 import { SfError, queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError } from './sfApi.js';
 import { SOURCE } from './locator.js';
 import { forgetSectionTranslations } from './orgIndex.js';
+import { workbenchLimit } from './workbenchLimits.js';
 import { activeLanguages } from './report.js';
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -102,7 +103,8 @@ export async function loadWorkbenchEditor(session, target) {
   const items = [];
   for (const t of targets) {
     const values = await loadWorkbenchTranslations(session, t, codes);
-    items.push({ layout: t.layout || null, target: t, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) });
+    const limit = workbenchLimit(t);
+    items.push({ layout: t.layout || null, target: t, max: limit.max, tooLong: limit.message, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) });
   }
   return { languages, items };
 }

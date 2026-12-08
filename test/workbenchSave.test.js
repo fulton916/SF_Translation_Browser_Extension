@@ -129,8 +129,19 @@ test('empty and too long values are refused before any call', async () => {
   const calls = mockFetch([upsertOk]);
   const t = { kind: 'fieldLabel', object: 'A', field: 'B__c' };
   await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', '  '), { message: WORKBENCH_MESSAGES.empty });
-  await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'x'.repeat(1001)), { message: WORKBENCH_MESSAGES.tooLong });
+  // Issue #101: a field label holds 40 characters, a help text 510, a flow's custom error message 255.
+  await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'x'.repeat(41)), { message: 'Field label translations hold at most 40 characters.' });
+  await assert.rejects(saveWorkbenchTranslation(session, { ...t, kind: 'fieldHelp' }, 'fr', 'x'.repeat(511)), { message: 'Help text translations hold at most 510 characters.' });
+  const flowError = { kind: 'flowText', flow: 'Demo_Intake', part: 'customError', tag: 'errorMessage', name: 'Block_Name' };
+  await assert.rejects(saveWorkbenchTranslation(session, flowError, 'fr', 'x'.repeat(256)), { message: 'Flow custom error message translations hold at most 255 characters.' });
   assert.equal(calls.length, 0);
+});
+
+test('a value at the limit of its kind is sent (spaces around it are trimmed first)', async () => {
+  const calls = mockFetch([upsertOk, readReply('<records xsi:type="CustomObjectTranslation"><fullName>A-fr</fullName><fields><label>' + 'x'.repeat(40) + '</label><name>B__c</name></fields></records>')]);
+  const res = await saveWorkbenchTranslation(session, { kind: 'fieldLabel', object: 'A', field: 'B__c' }, 'fr', `  ${'x'.repeat(40)}  `);
+  assert.equal(res.saved, 'x'.repeat(40));
+  assert.match(calls[0].body, new RegExp(`<s:label>x{40}</s:label>`));
 });
 
 test('loadWorkbenchTranslations reads ten records a call and maps them by language', async () => {

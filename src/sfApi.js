@@ -3,6 +3,7 @@
 
 import { PAGE_COMPONENT_KINDS, namespaceOf } from './locator.js';
 import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
+import { workbenchLimit } from './workbenchLimits.js';
 
 // Salesforce API access from the extension service worker.
 // Session: reuse the browser's existing login (sid cookie), the same approach
@@ -854,7 +855,6 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
 // Permission (dev org test user): Manage Translation alone is refused. Saving needs "Modify Metadata Through
 // Metadata API Functions" or Modify All Data; field items also need read access to the field.
 
-export const MAX_WORKBENCH_VALUE = 1000;
 const LANGUAGE_CODE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const FREE_TEXT = new Set(['layout', 'section', 'value']);
@@ -863,7 +863,6 @@ export const WORKBENCH_MESSAGES = {
   noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
   noField: 'Salesforce did not find this field for you. Either your user cannot read it (field-level security), or it was renamed or deleted: click Refresh org data.',
   empty: 'Type a translation before saving.',
-  tooLong: `A translation holds at most ${MAX_WORKBENCH_VALUE} characters.`,
   notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',
   notKept: 'Salesforce accepted the save but did not keep it: this item is translated in another place. Use Go to translation.',
 };
@@ -1052,8 +1051,11 @@ export async function loadWorkbenchTranslations(session, target, languages) {
 export async function saveWorkbenchTranslation(session, target, language, value) {
   const text = String(value ?? '').trim();
   if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
-  if (text.length > MAX_WORKBENCH_VALUE) throw new Error(WORKBENCH_MESSAGES.tooLong);
   const e = workbenchEntry(target, language, text);
+  // Each kind has its own limit (workbenchLimits.js); object translations over it would be stored as is.
+  const limit = workbenchLimit(target);
+  if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
+  if (text.length > limit.max) throw new Error(limit.message);
   try {
     checkUpsertResult(await soapCall(session, 'metadata', '', `<s:upsertMetadata><s:metadata xsi:type="s:${e.type}"><s:fullName>${escapeXml(e.fullName)}</s:fullName>${e.xml}</s:metadata></s:upsertMetadata>`));
   } catch (err) {

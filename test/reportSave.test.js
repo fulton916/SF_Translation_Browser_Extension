@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { labelItems, summarize, ITEM_TYPE, objectItems, parseObjectTranslation, parseTranslations, tabItems, valueSetItems, renamedItems } from '../src/report.js';
-import { SAVE_KIND, saveTarget, checkValue, rowKey, withSaved, recount, saveQueue } from '../src/reportSave.js';
+import { SAVE_KIND, saveTarget, checkValue, rowKey, withSaved, recount, saveQueue, tooLongMessage, typedLength } from '../src/reportSave.js';
 import { workbenchEntry } from '../src/sfApi.js';
 
 const LABEL = '101000000000001AAA';
@@ -85,7 +85,10 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
     if (!t) continue;
     assert.equal(t.kind, SAVE_KIND.WORKBENCH);
     assert.equal(t.language, 'fr');
-    assert.equal(t.max, 1000);
+    // Each kind's own limit (issue #101), the same as the panel's.
+    const max = { fieldLabel: 40, fieldHelp: 510, picklistValue: 255, recordType: 80, validationRule: 765, layoutSection: 80, quickAction: 80, webLink: 240 }[t.target.kind];
+    assert.equal(t.max, max, t.target.kind);
+    assert.match(t.tooLong, new RegExp(`hold at most ${max} characters\.$`));
     // The Workbench save takes every target the report builds.
     const e = workbenchEntry(t.target, t.language, 'Texte');
     assert.equal(e.type, 'CustomObjectTranslation');
@@ -127,6 +130,13 @@ test('the typed text is checked before it is sent', () => {
   assert.equal(checkValue(t, '   '), 'Type a translation before saving.');
   assert.equal(checkValue(t, 'Salut'), null);
   assert.equal(checkValue(t, 'Bonjour'), 'A translation holds at most 5 characters.');
+  // A Workbench row names its kind's limit; the count is the typed length.
+  const w = { kind: SAVE_KIND.WORKBENCH, max: 40, tooLong: 'Field label translations hold at most 40 characters.' };
+  assert.equal(checkValue(w, 'x'.repeat(40)), null);
+  assert.equal(checkValue(w, 'x'.repeat(41)), 'Field label translations hold at most 40 characters.');
+  assert.equal(tooLongMessage(w), w.tooLong);
+  assert.deepEqual(typedLength(w, 'x'.repeat(41)), { count: 41, over: true });
+  assert.deepEqual(typedLength(w, ''), { count: 0, over: false });
 });
 
 test('a saved row turns translated with the text read back, and Open translation opens the new record', () => {
