@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds } from './sfApi.js';
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
-import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations } from './orgIndex.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit } from './workbenchEdit.js';
@@ -224,9 +224,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-// The report saved a translation (issue #84): "Check this page" reads the saved text anew.
+// The report saved a translation (issue #84): "Check this page" reads the saved text anew, and a Workbench save
+// drops what this worker read of the org's labels and section names, as a panel save does.
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type === 'sftl:translationSaved' && sender.url?.startsWith(chrome.runtime.getURL(''))) checkResults.clear();
+  if (msg?.type !== 'sftl:translationSaved' || !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
+  checkResults.clear();
+  if (msg.kind !== 'workbench' || typeof msg.host !== 'string') return;
+  forgetOrgCaches(msg.host);
+  if (msg.targetKind === 'layoutSection') forgetSectionTranslations(msg.host, msg.language);
 });
 
 // Panel Translation Workbench editor (issue #29): op 'load' reads the item's translations in every active

@@ -3,20 +3,116 @@
 
 // Translate a missing item from its report row (issue #84). Pure logic, unit tested in Node: which rows can be
 // saved and what Save writes (saveTarget), the typed text checked before it is sent, the rows after a save, and
-// a queue that saves one row at a time. reportPage.js saves with the panel's own saves (labelEdit.js).
+// a queue that saves one row at a time. reportPage.js saves with the panel's own saves (labelEdit.js,
+// workbenchEdit.js).
 
-import { ITEM_TYPE } from './report.js';
+import { ITEM_TYPE, isOwnItem } from './report.js';
 import { MAX_VALUE as MAX_LABEL_VALUE } from './labelEdit.js';
+import { MAX_WORKBENCH_VALUE } from './sfApi.js';
 import { changeKey } from './reportCompare.js';
 
-export const SAVE_KIND = { LABEL: 'label' };
+export const SAVE_KIND = { LABEL: 'label', WORKBENCH: 'workbench' };
 
 const ID = /^[a-zA-Z0-9]{15,18}$/;
+const API = /^[A-Za-z][A-Za-z0-9_]*$/;
+const CUSTOM_FIELD = /__c$/;
+
+/**
+ * The Workbench save target (sfApi.js workbenchEntry) of one report row, or null. The report names a row
+ * "<Object>.<API name>" (picklist values "<Object>.<Field>: <value>", layout sections "<Object>.<layout>: <section>").
+ * Standard fields and their values are Salesforce's text; global value sets, related list labels, custom object
+ * tabs (Rename Tabs and Labels) and renamed standard objects and fields keep Go to translation only.
+ */
+export function workbenchSaveTarget(item) {
+  const g = item.goto;
+  if (g?.page !== 'workbench') return null;
+  const object = item.object;
+  const after = object && String(item.name).startsWith(`${object}.`) ? String(item.name).slice(object.length + 1) : null;
+  // Package items are not in the report (report.js isOwnItem); one here still keeps Go to translation only.
+  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name'].includes(k) || isOwnItem(v)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
+  switch (item.type) {
+    case ITEM_TYPE.FIELD_LABEL:
+      return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldLabel', object, field: after }) : null;
+    case ITEM_TYPE.HELP_TEXT:
+      return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
+    case ITEM_TYPE.PICKLIST_VALUE: {
+      if (!after) return null; // a global value set's value: Go to translation only
+      const colon = after.indexOf(': ');
+      const field = colon > 0 ? after.slice(0, colon) : '';
+      return CUSTOM_FIELD.test(field) ? ok({ kind: 'picklistValue', object, field, value: item.master }) : null;
+    }
+    case ITEM_TYPE.RECORD_TYPE:
+      return after ? ok({ kind: 'recordType', object, name: after }) : null;
+    case ITEM_TYPE.VALIDATION_MESSAGE:
+      return after ? ok({ kind: 'validationRule', object, name: after }) : null;
+    case ITEM_TYPE.QUICK_ACTION:
+      return after ? ok({ kind: 'quickAction', object, name: after }) : null;
+    case ITEM_TYPE.BUTTON_LINK:
+      return after ? ok({ kind: 'webLink', object, name: after }) : null;
+    case ITEM_TYPE.LAYOUT_SECTION:
+      return after && item.layout && after === `${item.layout}: ${item.master}` ? ok({ kind: 'layoutSection', object, layout: item.layout, section: item.master }) : null;
+    case ITEM_TYPE.TAB:
+      return !object && g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: item.name }) : null;
+    case ITEM_TYPE.FLOW: {
+      const t = flowSaveTarget(item);
+      return t && ['flow', 'screen', 'field', 'name'].every((k) => t[k] === undefined || (API.test(t[k]) && isOwnItem(t[k]))) ? t : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// Flow text: the row's kind (after ": " in its name, reportFlows.js flowTexts) → the element's tag in the
+// Translations file, per Workbench Flow Component.
+const FLOW_TAGS = {
+  'Version Name': { part: 'version', tags: { 'Version Label': 'label' } },
+  'Screen Info': {
+    part: 'screen',
+    tags: { 'Help Text': 'helpText', 'Paused Message': 'pausedText', 'Next or Finish Button Label': 'nextOrFinishButtonLabel', 'Back Button Label': 'backButtonLabel', 'Pause Button Label': 'pauseButtonLabel' },
+  },
+  'Screen Component': { part: 'screenField', tags: { 'Field Label': 'fieldText', 'Display Text': 'fieldText', 'Help Text': 'helpText', 'Error Message': 'errorMessage' } },
+  Choice: { part: 'choice', tags: { 'Choice Label': 'choiceText', 'Input Label': 'promptText', 'Error Message': 'errorMessage' } },
+  Stage: { part: 'stage', tags: { 'Stage Label': 'label' } },
+  'Custom Error Message': { part: 'customError', tags: { 'Error Message': 'errorMessage' } },
+};
+
+/**
+ * The flow text save target (sfApi.js flowTextEntry) of a Flow text row, or null. The row is named
+ * "<flow>.<element path>: <kind>" and its goto names the flow, the Workbench Flow Component and, for a screen
+ * component, the screen and the component.
+ */
+export function flowSaveTarget(item) {
+  const f = item.goto?.flow;
+  const map = FLOW_TAGS[f?.component];
+  if (!f?.name || !map) return null;
+  const name = String(item.name);
+  const colon = name.lastIndexOf(': ');
+  if (colon < 0 || !name.startsWith(f.name)) return null;
+  const tag = map.tags[name.slice(colon + 2)];
+  const path = name.slice(f.name.length, colon).split('.').slice(1); // "" → []; ".A.B" → ["A", "B"]
+  if (!tag) return null;
+  const t = { kind: 'flowText', flow: f.name, part: map.part, tag };
+  switch (map.part) {
+    case 'version':
+      return path.length === 0 ? t : null;
+    case 'screen':
+      return path.length === 1 ? { ...t, screen: path[0] } : null;
+    case 'screenField':
+      return f.screenName && f.screenComponent ? { ...t, screen: f.screenName, field: f.screenComponent } : null;
+    case 'choice':
+    case 'stage':
+      return path.length === 1 ? { ...t, name: path[0] } : null;
+    case 'customError':
+      return path.length === 1 || path.length === 2 ? { ...t, name: path[0], ...(path[1] ? { field: path[1] } : {}) } : null;
+  }
+  return null;
+}
 
 /**
  * What Save on a report row writes, or null when the row keeps Go to translation only (a translated row, the org
  * default's master rows, package items, Salesforce's own text, and types the report cannot save).
- * Custom label: { kind: 'label', labelId, language, max }.
+ * Custom label: { kind: 'label', labelId, language, max }. Workbench: { kind: 'workbench', target, language, max },
+ * `target` as workbenchSaveTarget gives it.
  */
 export function saveTarget(item) {
   if (!item || item.translated !== false || !item.language || !item.goto) return null;
@@ -26,7 +122,8 @@ export function saveTarget(item) {
     if (!ID.test(g.labelId || '') || g.namespace || g.masterLanguage === item.language) return null;
     return { kind: SAVE_KIND.LABEL, labelId: g.labelId, language: item.language, max: MAX_LABEL_VALUE };
   }
-  return null;
+  const target = workbenchSaveTarget(item);
+  return target ? { kind: SAVE_KIND.WORKBENCH, target, language: item.language, max: MAX_WORKBENCH_VALUE } : null;
 }
 
 /** The text typed in a row, checked before it is sent: the message to show, or null when it can be saved. */

@@ -14,6 +14,7 @@ import { scopeItems } from './accessScope.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, RUNS_PREFIX, changeKey, compareRun, keepSnapshot, notCheckedParts, optionsKey, runsKey } from './reportCompare.js';
 import { saveLabelTranslation } from './labelEdit.js';
+import { WORKBENCH_MESSAGES, saveWorkbenchTranslation } from './sfApi.js';
 import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
@@ -532,7 +533,7 @@ function saveRow(item, target, value) {
       rowStates.delete(key);
       if (forReport === report) applySaved(key, saved, existing);
       log('info', `Report: saved ${target.language} translation of ${item.type} ${item.name}`, { type: item.type, name: item.name, lang: target.language, length: value.length });
-      chrome.runtime.sendMessage({ type: 'sftl:translationSaved' }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'sftl:translationSaved', kind: target.kind, targetKind: target.target?.kind || null, host: session.host, language: target.language }).catch(() => {});
     })
     .catch((e) => {
       rowStates.set(key, { state: 'error', text: e.message || String(e) });
@@ -551,6 +552,12 @@ async function saveOne(target, value) {
     if (res.saved == null) throw new Error('Saved, but the read-back did not return it. Run again to see it.');
     const id = res.editor.languages.find((l) => l.code === target.language)?.id;
     return { saved: res.saved, existing: id ? { [target.language]: id } : null };
+  }
+  if (target.kind === SAVE_KIND.WORKBENCH) {
+    const res = await saveWorkbenchTranslation(session, target.target, target.language, value);
+    if (!res.readBack) throw new Error('Saved, but the read-back did not return it. Run again to see it.');
+    if (res.saved == null) throw new Error(WORKBENCH_MESSAGES.notKept);
+    return { saved: res.saved, existing: null };
   }
   throw new Error('This row cannot be saved from the report.');
 }

@@ -138,11 +138,15 @@ the object, Step 1 with Singular marked; for a field, it clicks Next and marks t
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
-**Translate from the report:** a missing custom label row has a text box and **Save**. Save writes that one translation with the
-panel's label save (it needs the Manage Translation permission), reads it back, shows it in the Translation column with a **Saved**
-mark, and counts the row as translated, without running the report again. Saves run one at a time (Ctrl+Enter in the box also
+**Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
+the org's own: custom field labels and help texts, picklist values of custom fields, record types, validation messages, layout
+sections, quick actions, buttons and links, web tabs, and flow text. Save writes that one translation with the panel's own save
+(custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
+Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
+running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
 saves); a save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
-**Go to translation**. Running the report itself changes nothing in the org.
+**Go to translation**. Related list labels, global value set values, custom object tabs, standard fields and renamed standard objects
+and fields have **Go to translation** only. Running the report itself changes nothing in the org.
 
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
 language had and which of them were translated: item names only, not the translations, and nothing is sent anywhere. It keeps the latest

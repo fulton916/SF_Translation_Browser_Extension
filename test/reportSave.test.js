@@ -3,8 +3,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { labelItems, summarize, ITEM_TYPE } from '../src/report.js';
+import { labelItems, summarize, ITEM_TYPE, objectItems, parseObjectTranslation, parseTranslations, tabItems, valueSetItems, renamedItems } from '../src/report.js';
 import { SAVE_KIND, saveTarget, checkValue, rowKey, withSaved, recount, saveQueue } from '../src/reportSave.js';
+import { workbenchEntry } from '../src/sfApi.js';
 
 const LABEL = '101000000000001AAA';
 const LABEL2 = '101000000000002AAA';
@@ -35,11 +36,89 @@ test("a label is never saved into its own language: that is its master text", ()
   assert.equal(saveTarget({ ...missing, goto: { ...missing.goto, masterLanguage: 'fr' } }), null);
 });
 
-test('rows of other types keep Go to translation only (Workbench rows come in the next part of #84)', () => {
-  for (const type of Object.values(ITEM_TYPE).filter((t) => t !== ITEM_TYPE.CUSTOM_LABEL)) {
-    assert.equal(saveTarget({ language: 'fr', type, name: 'X', translated: false, goto: { page: 'workbench' } }), null, type);
+// Untranslated everywhere: the org default's shape (comments only), as Salesforce returns an untranslated file.
+const gadget =
+  '<fullName>Demo_Gadget__c-fr</fullName>' +
+  '<caseValues><plural>true</plural><value><!-- Gadgets --></value></caseValues>' +
+  '<fields><label><!-- Gadget Owner --></label><name>Demo_Owner__c</name><relationshipLabel><!-- Owned Gadgets --></relationshipLabel></fields>' +
+  '<fields><help><!-- Pick one. --></help><label><!-- Coat Color --></label><name>Demo_Color__c</name></fields>' +
+  '<fields><label><!-- Stage --></label><name>Demo_Stage__c</name><picklistValues><masterLabel>Shipped &amp; Done</masterLabel><translation><!-- Shipped &amp; Done --></translation></picklistValues></fields>' +
+  '<fields><label><!-- Industry --></label><name>Industry</name><picklistValues><masterLabel>Banking</masterLabel><translation><!-- Banking --></translation></picklistValues></fields>' +
+  '<layouts><layout>Gadget (Sales) Layout</layout><sections><label><!-- A &amp; B --></label><section>A &amp; B</section></sections></layouts>' +
+  '<quickActions><label><!-- Check It --></label><name>Demo_Check</name></quickActions>' +
+  '<recordTypes><label><!-- Big Gadget --></label><name>Demo_Big</name></recordTypes>' +
+  '<validationRules><errorMessage><!-- Needs a color. --></errorMessage><name>Demo_Need_Color</name></validationRules>' +
+  '<webLinks><label><!-- Demo_Docs --></label><name>Demo_Docs</name></webLinks>';
+const gadgetItems = () =>
+  objectItems({
+    object: 'Demo_Gadget__c',
+    objectLabel: 'Gadget',
+    language: 'fr',
+    translation: parseObjectTranslation(gadget),
+    master: parseObjectTranslation(gadget),
+    hasTab: true,
+    ownLayouts: new Set(['Gadget (Sales) Layout']),
+    actions: new Map([['Demo_Gadget__c.Demo_Check', 'Check It']]),
+    buttonLabels: new Map([['Demo_Gadget__c.Demo_Docs', 'Open Docs']]),
+  });
+
+test('each Workbench row type saves to its own Metadata API entry', () => {
+  const targets = gadgetItems().map((i) => [i.type, i.name, saveTarget(i)?.target ?? null]);
+  assert.deepEqual(targets, [
+    [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Demo_Owner__c', { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Owner__c' }],
+    [ITEM_TYPE.RELATED_LIST_LABEL, 'Demo_Gadget__c.Demo_Owner__c', null],
+    [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Demo_Color__c', { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Color__c' }],
+    [ITEM_TYPE.HELP_TEXT, 'Demo_Gadget__c.Demo_Color__c', { kind: 'fieldHelp', object: 'Demo_Gadget__c', field: 'Demo_Color__c' }],
+    [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Demo_Stage__c', { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Stage__c' }],
+    [ITEM_TYPE.PICKLIST_VALUE, 'Demo_Gadget__c.Demo_Stage__c: Shipped & Done', { kind: 'picklistValue', object: 'Demo_Gadget__c', field: 'Demo_Stage__c', value: 'Shipped & Done' }],
+    [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Industry', null],
+    [ITEM_TYPE.PICKLIST_VALUE, 'Demo_Gadget__c.Industry: Banking', null],
+    [ITEM_TYPE.RECORD_TYPE, 'Demo_Gadget__c.Demo_Big', { kind: 'recordType', object: 'Demo_Gadget__c', name: 'Demo_Big' }],
+    [ITEM_TYPE.VALIDATION_MESSAGE, 'Demo_Gadget__c.Demo_Need_Color', { kind: 'validationRule', object: 'Demo_Gadget__c', name: 'Demo_Need_Color' }],
+    [ITEM_TYPE.LAYOUT_SECTION, 'Demo_Gadget__c.Gadget (Sales) Layout: A & B', { kind: 'layoutSection', object: 'Demo_Gadget__c', layout: 'Gadget (Sales) Layout', section: 'A & B' }],
+    [ITEM_TYPE.QUICK_ACTION, 'Demo_Gadget__c.Demo_Check', { kind: 'quickAction', object: 'Demo_Gadget__c', name: 'Demo_Check' }],
+    [ITEM_TYPE.BUTTON_LINK, 'Demo_Gadget__c.Demo_Docs', { kind: 'webLink', object: 'Demo_Gadget__c', name: 'Demo_Docs' }],
+    [ITEM_TYPE.TAB, 'Demo_Gadget__c', null],
+  ]);
+  for (const i of gadgetItems()) {
+    const t = saveTarget(i);
+    if (!t) continue;
+    assert.equal(t.kind, SAVE_KIND.WORKBENCH);
+    assert.equal(t.language, 'fr');
+    assert.equal(t.max, 1000);
+    // The Workbench save takes every target the report builds.
+    const e = workbenchEntry(t.target, t.language, 'Texte');
+    assert.equal(e.type, 'CustomObjectTranslation');
+    assert.equal(e.fullName, 'Demo_Gadget__c-fr');
   }
-  assert.equal(saveTarget({ language: 'fr', type: ITEM_TYPE.RENAMED, name: 'Account', translated: false, goto: { page: 'rename' } }), null);
+});
+
+test('a web tab saves to the Translations file; a global value set value keeps Go to translation only', () => {
+  const tr = parseTranslations('<customTabs><label><!-- Docs --></label><name>Demo_Docs_Tab</name></customTabs>');
+  const [tab] = tabItems({ language: 'fr', translation: tr, master: tr });
+  assert.deepEqual(saveTarget(tab).target, { kind: 'customTab', name: 'Demo_Docs_Tab' });
+  assert.equal(workbenchEntry(saveTarget(tab).target, 'fr', 'Docs').type, 'Translations');
+  const [value] = valueSetItems({ language: 'fr', valueSet: { name: 'Colors', label: 'Colors' }, values: [{ masterLabel: 'Red', translation: { translation: null } }] });
+  assert.equal(value.translated, false);
+  assert.equal(saveTarget(value), null);
+});
+
+test('renamed standard objects and fields keep Go to translation only (Rename Tabs and Labels)', () => {
+  const master = parseObjectTranslation('<caseValues><plural>false</plural><value>Client</value></caseValues>');
+  const fr = parseObjectTranslation('<caseValues><plural>false</plural><value><!-- Client --></value></caseValues>');
+  const [row] = renamedItems({ object: 'Account', language: 'fr', translation: fr, master });
+  assert.equal(row.translated, false);
+  assert.equal(saveTarget(row), null);
+});
+
+test('package items and standard fields keep Go to translation only', () => {
+  const [field] = gadgetItems();
+  assert.equal(saveTarget({ ...field, object: 'acme__Gadget__c', name: 'acme__Gadget__c.Demo_Owner__c' }), null);
+  assert.equal(saveTarget({ ...field, name: 'Demo_Gadget__c.acme__Owner__c' }), null);
+  assert.equal(saveTarget({ ...field, name: 'Demo_Gadget__c.Owner' }), null);
+  assert.equal(saveTarget({ ...field, goto: { ...field.goto, page: 'override' } }), null);
+  const section = gadgetItems().find((i) => i.type === ITEM_TYPE.LAYOUT_SECTION);
+  assert.equal(saveTarget({ ...section, layout: 'Other Layout' }), null, 'the name and the layout must agree');
 });
 
 test('the typed text is checked before it is sent', () => {
@@ -103,4 +182,58 @@ test('saves run one at a time, in order, and a failure does not stop the next', 
   assert.deepEqual(seen, ['start a', 'end a', 'start b', 'end b', 'start c', 'end c']);
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(q.size, 0);
+});
+
+test('flow text rows save to the flow element in the Translations file', async () => {
+  const { flowItems } = await import('../src/reportFlows.js');
+  const master = {
+    name: 'Demo_Intake-3',
+    label: 'Intake v3',
+    processType: 'Flow',
+    screens: [{ name: 'Ask', label: 'Ask', helpText: 'Fill it in.', nextOrFinishButtonLabel: 'Go on', fields: [{ name: 'Serial', fieldType: 'InputField', fieldText: 'Serial', helpText: 'Under it.', errorMessage: 'Too short.' }, { name: 'Intro', fieldType: 'DisplayText', fieldText: '<p>Hi</p>' }] }],
+    choices: [{ name: 'Pick_Other', choiceText: 'Other', promptText: 'Which one?', errorMessage: 'Letters only.' }],
+    stages: [{ name: 'Start_Stage', label: 'Start' }],
+    customErrors: [{ name: 'Block_It', messages: [{ errorMessage: 'Blocked.', field: null }, { errorMessage: 'Pick another.', field: 'Name' }] }],
+  };
+  // Listed and untranslated: every element is in the entry, with no text.
+  const listed = { versionLabel: null, screens: new Map([['Ask', { helpText: null, nextOrFinishButtonLabel: null, fields: new Map([['Serial', {}], ['Intro', {}]]) }]]), choices: new Map([['Pick_Other', {}]]), stages: new Map([['Start_Stage', null]]), customErrors: new Map([['Block_It|', null], ['Block_It|Name', null]]) };
+  const items = flowItems({ language: 'fr', flow: { name: 'Demo_Intake', label: 'Intake', version: 3, processType: 'Flow' }, master, translation: listed });
+  const got = Object.fromEntries(items.map((i) => [i.name, saveTarget(i)?.target ?? null]));
+  const t = (part, tag, more = {}) => ({ kind: 'flowText', flow: 'Demo_Intake', part, tag, ...more });
+  assert.deepEqual(got, {
+    'Demo_Intake: Version Label': t('version', 'label'),
+    'Demo_Intake.Ask: Help Text': t('screen', 'helpText', { screen: 'Ask' }),
+    'Demo_Intake.Ask: Next or Finish Button Label': t('screen', 'nextOrFinishButtonLabel', { screen: 'Ask' }),
+    'Demo_Intake.Ask.Serial: Field Label': t('screenField', 'fieldText', { screen: 'Ask', field: 'Serial' }),
+    'Demo_Intake.Ask.Serial: Help Text': t('screenField', 'helpText', { screen: 'Ask', field: 'Serial' }),
+    'Demo_Intake.Ask.Serial: Error Message': t('screenField', 'errorMessage', { screen: 'Ask', field: 'Serial' }),
+    'Demo_Intake.Ask.Intro: Display Text': t('screenField', 'fieldText', { screen: 'Ask', field: 'Intro' }),
+    'Demo_Intake.Pick_Other: Choice Label': t('choice', 'choiceText', { name: 'Pick_Other' }),
+    'Demo_Intake.Pick_Other: Input Label': t('choice', 'promptText', { name: 'Pick_Other' }),
+    'Demo_Intake.Pick_Other: Error Message': t('choice', 'errorMessage', { name: 'Pick_Other' }),
+    'Demo_Intake.Start_Stage: Stage Label': t('stage', 'label', { name: 'Start_Stage' }),
+    'Demo_Intake.Block_It: Error Message': t('customError', 'errorMessage', { name: 'Block_It' }),
+    'Demo_Intake.Block_It.Name: Error Message': t('customError', 'errorMessage', { name: 'Block_It', field: 'Name' }),
+  });
+  for (const i of items) assert.equal(workbenchEntry(saveTarget(i).target, 'fr', 'X').type, 'Translations', i.name);
+});
+
+test('a flow text entry is written in schema order and read back from the flow entry', () => {
+  const e = (target) => workbenchEntry({ kind: 'flowText', flow: 'Demo_Intake', ...target }, 'fr', 'Texte & co');
+  assert.equal(e({ part: 'screenField', tag: 'fieldText', screen: 'Ask', field: 'Serial' }).xml,
+    '<s:flowDefinitions><s:flows><s:screens><s:fields><s:fieldText>Texte &amp; co</s:fieldText><s:name>Serial</s:name></s:fields><s:name>Ask</s:name></s:screens></s:flows><s:fullName>Demo_Intake</s:fullName></s:flowDefinitions>');
+  assert.equal(e({ part: 'screenField', tag: 'errorMessage', screen: 'Ask', field: 'Serial' }).xml,
+    '<s:flowDefinitions><s:flows><s:screens><s:fields><s:name>Serial</s:name><s:validationRule><s:errorMessage>Texte &amp; co</s:errorMessage></s:validationRule></s:fields><s:name>Ask</s:name></s:screens></s:flows><s:fullName>Demo_Intake</s:fullName></s:flowDefinitions>');
+  assert.match(e({ part: 'screen', tag: 'nextOrFinishButtonLabel', screen: 'Ask' }).xml, /<s:name>Ask<\/s:name><s:nextOrFinishButtonLabel>/);
+  assert.match(e({ part: 'screen', tag: 'backButtonLabel', screen: 'Ask' }).xml, /<s:backButtonLabel>Texte &amp; co<\/s:backButtonLabel><s:name>Ask/);
+  assert.match(e({ part: 'choice', tag: 'promptText', name: 'Pick' }).xml, /<s:name>Pick<\/s:name><s:userInput><s:promptText>/);
+  assert.match(e({ part: 'customError', tag: 'errorMessage', name: 'Block_It', field: 'Name' }).xml, /<s:developerName>Block_It<\/s:developerName><s:errorMessage>Texte &amp; co<\/s:errorMessage><s:field>Name<\/s:field>/);
+  assert.throws(() => e({ part: 'screen', tag: 'fieldText', screen: 'Ask' }), /cannot be saved/);
+  assert.throws(() => e({ part: 'screen', tag: 'helpText', screen: 'Ask</s:name>' }), /Unexpected screen/);
+  const entry = e({ part: 'screenField', tag: 'fieldText', screen: 'Ask', field: 'Serial' });
+  assert.equal(entry.fullName, 'fr');
+  const record = '<fullName>fr</fullName><flowDefinitions><flows><screens><fields><fieldText>Numéro</fieldText><name>Serial</name></fields><name>Ask</name></screens></flows><fullName>Demo_Intake</fullName></flowDefinitions>';
+  assert.equal(entry.read(record), 'Numéro');
+  assert.equal(e({ part: 'screenField', tag: 'helpText', screen: 'Ask', field: 'Serial' }).read(record), null, 'listed, not translated');
+  assert.equal(entry.read('<fullName>fr</fullName>'), undefined, 'the flow is not in the file');
 });

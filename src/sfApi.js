@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 import { PAGE_COMPONENT_KINDS, namespaceOf } from './locator.js';
-import { flowVersionFromMetadata } from './reportFlows.js';
+import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
 
 // Salesforce API access from the extension service worker.
 // Session: reuse the browser's existing login (sid cookie), the same approach
@@ -925,7 +925,71 @@ export function workbenchEntry(target, language, value = '') {
     case 'globalQuickAction': return need('name'), global('quickActions');
     case 'customTab': return need('name'), global('customTabs');
     case 'customApplication': return need('name'), global('customApplications');
+    case 'flowText': return flowTextEntry(t, val, tr);
     default: throw new Error('This kind of translation cannot be saved from the panel.');
+  }
+}
+
+// Flow text (issue #84): one element of a flow's entry in the Translations file of a language (`flowDefinitions`).
+// The file holds the flow's newest version only; the report lists a flow's text only when that is the active one.
+// Elements follow the Metadata API schema order, which is alphabetical (as sf retrieve writes them, dev org).
+const FLOW_SCREEN_TAGS = ['backButtonLabel', 'helpText', 'nextOrFinishButtonLabel', 'pauseButtonLabel', 'pausedText'];
+const FLOW_PARTS = {
+  version: ['label'],
+  screen: FLOW_SCREEN_TAGS,
+  screenField: ['fieldText', 'helpText', 'errorMessage'],
+  choice: ['choiceText', 'promptText', 'errorMessage'],
+  stage: ['label'],
+  customError: ['errorMessage'],
+};
+
+/**
+ * The Translations entry of one flow text. `t`: { kind: 'flowText', flow, part, tag, screen, field, name }:
+ * part version (the version label), screen (`screen`'s own text `tag`), screenField (`field` of `screen`), choice,
+ * stage and customError (`name`; a custom error on a record field also has `field`). Reads back the translation.
+ */
+function flowTextEntry(t, val, tr) {
+  const api = (k) => {
+    if (typeof t[k] !== 'string' || !API_NAME.test(t[k])) throw new Error(`Unexpected ${k} for a flow translation.`);
+    return escapeXml(t[k]);
+  };
+  const tags = FLOW_PARTS[t.part];
+  if (!tags || !tags.includes(t.tag)) throw new Error('This flow text cannot be saved.');
+  const flow = api('flow');
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  const nameTag = (k) => tag('name', api(k));
+  const flows = (inner) => tag('flowDefinitions', tag('flows', inner) + tag('fullName', flow));
+  const slotOf = (entry) => (entry === undefined ? undefined : entry?.translation ?? null);
+  const read = (pick) => (x) => {
+    const entry = parseFlowTranslations(x).get(t.flow);
+    return entry ? slotOf(pick(entry)) : undefined;
+  };
+  switch (t.part) {
+    case 'version':
+      // The version's label is in `flows` (parseFlowTranslations); the definition's own `label` is the flow's name.
+      return tr(flows(val('label')), read((e) => e.versionLabel ?? null));
+    case 'screen': {
+      const before = t.tag === 'backButtonLabel' || t.tag === 'helpText';
+      return tr(flows(tag('screens', before ? val(t.tag) + nameTag('screen') : nameTag('screen') + val(t.tag))), read((e) => (e.screens.has(t.screen) ? e.screens.get(t.screen)[t.tag] : undefined)));
+    }
+    case 'screenField': {
+      const inner = t.tag === 'errorMessage' ? nameTag('field') + tag('validationRule', val('errorMessage')) : val(t.tag) + nameTag('field');
+      return tr(flows(tag('screens', tag('fields', inner) + nameTag('screen'))), read((e) => {
+        const f = e.screens.get(t.screen)?.fields.get(t.field);
+        return f ? f[t.tag] : undefined;
+      }));
+    }
+    case 'choice': {
+      const inner = t.tag === 'choiceText' ? val('choiceText') + nameTag('name') : nameTag('name') + tag('userInput', t.tag === 'promptText' ? val('promptText') : tag('validationRule', val('errorMessage')));
+      return tr(flows(tag('choices', inner)), read((e) => (e.choices.has(t.name) ? e.choices.get(t.name)[t.tag] : undefined)));
+    }
+    case 'stage':
+      return tr(flows(tag('stages', val('label') + nameTag('name'))), read((e) => e.stages.get(t.name)));
+    case 'customError': {
+      if (t.field != null) api('field');
+      const key = `${t.name}|${t.field || ''}`;
+      return tr(flows(tag('customErrorMessages', tag('developerName', api('name')) + val('errorMessage') + (t.field ? tag('field', escapeXml(t.field)) : ''))), read((e) => e.customErrors.get(key)));
+    }
   }
 }
 
@@ -936,6 +1000,11 @@ export function checkUpsertResult(xml) {
   if (xmlValue(dropBlocks(result, ['errors']), 'success') === 'true') return;
   const err = xmlBlocks(result, 'errors')[0] || '';
   throw new SfError(400, (xmlValue(err, 'message') || 'Salesforce refused the save.').slice(0, 300), xmlValue(err, 'statusCode'));
+}
+
+/** Forgets the describes and section names read for org `host`: a saved Workbench translation changes them. */
+export function forgetOrgCaches(host) {
+  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
 }
 
 /** Salesforce's refusal of a Workbench read or save in plain words. */
@@ -990,8 +1059,7 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   } catch (err) {
     throw asWorkbenchError(err);
   }
-  // Translated labels change what these caches hold for this org.
-  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache]) for (const k of cache.keys()) if (k.startsWith(`${session.host}|`)) cache.delete(k);
+  forgetOrgCaches(session.host);
   let back;
   try {
     back = (await loadWorkbenchTranslations(session, target, [language]))[language];
