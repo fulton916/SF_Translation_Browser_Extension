@@ -701,8 +701,10 @@
   /**
    * One language's edit box. `max`: the longest translation Salesforce takes; `tooLong`: the message when the typed
    * text is longer (it names the limit). No maxLength on the box: it would cut pasted text without a word.
+   * `onRemove(status, button)`: Remove does that instead of writing (Workbench, issue #102: one click, as it only
+   * opens the Translate page).
    */
-  function translationRow({ lang, current, max, tooLong, removable, send, onError }) {
+  function translationRow({ lang, current, max, tooLong, removable, send, onError, onRemove }) {
     const row = el('div', 'edit-row');
     const head = el('div', 'edit-head');
     head.append(el('span', 'edit-lang', `${lang.name} (${lang.code})`), el('span', 'muted', current != null ? 'Translated' : 'No translation yet'));
@@ -716,7 +718,10 @@
     const acts = el('div', 'actions');
     acts.append(save);
     let remove = null;
-    if (removable) {
+    if (removable && onRemove) {
+      remove = button('Remove', 'btn secondary', `Open the Translate page with the steps to clear the ${lang.name} translation`, () => onRemove(status, remove));
+      acts.append(remove);
+    } else if (removable) {
       remove = button('Remove', 'btn secondary', `Delete the ${lang.name} translation in Salesforce`, () => {
         // Two clicks: a removed translation can only be typed again.
         if (remove.dataset.armed !== '1') {
@@ -825,10 +830,12 @@
           current: item.values[lang.code],
           max: item.max,
           tooLong: item.tooLong,
-          removable: false,
+          removable: item.values[lang.code] != null,
+          onRemove: (status, b) => guidedRemove(box, r, item, i, lang, status, b),
           send: (op, text) =>
             ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
               if (res?.error) throw new Error(res.error);
+              dropPendingRemove(box, i, lang.code); // a new value replaces a Remove not done yet
               const message = !res.readBack
                 ? 'Saved, but the read-back failed. Click Reload.'
                 : res.saved == null
@@ -848,6 +855,107 @@
       }
     });
   }
+
+  // ---------- guided Remove (issue #102): the Metadata API cannot clear a Workbench translation ----------
+  // Remove opens the Translate page at that one value; back on this tab, the editor reads it again.
+
+  // One entry per editor row with a Remove not yet seen done: { box, r, code, name, group, reading, again }.
+  const pendingRemoves = new Set();
+  const findPending = (box, group, code) => [...pendingRemoves].find((p) => p.box === box && p.group === group && p.code === code);
+  const dropPendingRemove = (box, group, code) => pendingRemoves.delete(findPending(box, group, code));
+  const rowStatus = (box, group, code) => [...box.querySelectorAll('.edit-row')].find((x) => x.dataset.lang === code && x.dataset.group === String(group))?.querySelector('.edit-status');
+
+  const removeSteps = (name) => [
+    'On the Translate page that opened, double-click the translation cell of the marked row.',
+    'Delete all the text, then click Save.',
+    `Come back to this tab: the panel reads the ${name} translation again.`,
+  ];
+
+  /** Remove's steps, with Check again, in a row's status. */
+  function showRemoveSteps(p, status, intro) {
+    const ol = el('ol', 'steps');
+    removeSteps(p.name).forEach((t) => ol.append(el('li', '', t)));
+    status.className = 'muted edit-status';
+    status.replaceChildren(el('div', '', intro), ol, button('Check again', 'link', `Read the ${p.name} translation again from Salesforce`, () => rereadRemoved(p)));
+  }
+
+  function guidedRemove(box, r, item, group, lang, status, b) {
+    b.disabled = true;
+    b.textContent = 'Opening…';
+    ask({ type: 'sftl:workbenchRemove', goto: r.goto, lang: lang.code, layout: item.layout })
+      .then((res) => {
+        if (res?.error) throw new Error(res.error);
+        dropPendingRemove(box, group, lang.code);
+        const p = { box, r, code: lang.code, name: lang.name, group };
+        pendingRemoves.add(p);
+        showRemoveSteps(p, status, `Salesforce clears a Workbench translation only on its Translate page. To remove the ${lang.name} translation:`);
+      })
+      .catch((e) => {
+        status.className = 'error edit-status';
+        status.textContent = e.message;
+        logEvent('error', 'panel', `Workbench Remove failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target });
+      })
+      .finally(() => {
+        b.disabled = false;
+        b.textContent = 'Remove';
+      });
+  }
+
+  /**
+   * Draws the editor again and puts back each other row's message (a save's, another Remove's steps): the
+   * nodes themselves, so their buttons keep working.
+   */
+  function redrawKeepingStatus(box, draw) {
+    const kept = [...box.querySelectorAll('.edit-row')]
+      .map((row) => ({ group: row.dataset.group, code: row.dataset.lang, status: row.querySelector('.edit-status') }))
+      .filter((k) => k.status?.childNodes.length);
+    keepTyped(box, draw);
+    for (const k of kept) {
+      const fresh = rowStatus(box, k.group, k.code);
+      if (fresh && !fresh.childNodes.length) {
+        fresh.className = k.status.className;
+        fresh.replaceChildren(...k.status.childNodes);
+      }
+    }
+  }
+
+  /** Reads the translation of a pending Remove again and says whether Salesforce still has it. */
+  function rereadRemoved(p) {
+    if (!pendingRemoves.has(p)) return;
+    if (!p.box.isConnected) return void pendingRemoves.delete(p);
+    // A return while a read is under way: read once more after it, as the value can have changed since.
+    if (p.reading) return void (p.again = true);
+    p.reading = true;
+    p.again = false;
+    ask({ type: 'sftl:workbenchEdit', op: 'reread', target: p.r.edit, language: p.code }, 30000)
+      .then((res) => {
+        if (res?.error) throw new Error(res.error);
+        if (!pendingRemoves.has(p)) return; // saved over or removed meanwhile
+        redrawKeepingStatus(p.box, () => renderWorkbenchEditor(p.box, p.r, res));
+        const status = rowStatus(p.box, p.group, p.code);
+        const left = res.items[p.group]?.values[p.code];
+        if (left == null) {
+          pendingRemoves.delete(p);
+          showRowStatus(p.box, p.code, `Removed. Salesforce has no ${p.name} translation now. ${WORKBENCH_CACHE_NOTE}`, p.group);
+        } else if (status) showRemoveSteps(p, status, `Salesforce still has "${left}" for ${p.name}. To remove it:`);
+      })
+      .catch((e) => {
+        const status = rowStatus(p.box, p.group, p.code);
+        if (status) {
+          status.className = 'error edit-status';
+          status.replaceChildren(el('div', '', e.message), button('Check again', 'link', 'Read the translation again from Salesforce', () => rereadRemoved(p)));
+        }
+      })
+      .finally(() => {
+        p.reading = false;
+        if (p.again) rereadRemoved(p);
+      });
+  }
+
+  // Back on this tab after the Translate page: read each pending Remove again.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) for (const p of [...pendingRemoves]) rereadRemoved(p);
+  });
 
   // ---------- the user's own Salesforce language (issue #46) ----------
 
@@ -1453,7 +1561,9 @@
       row = hits[0]?.row || null;
       if (hits.length > 1) warnings.push(`Also in: ${hits.slice(1).map((h) => h.place).join(', ')}. Each layout has its own copy, so translate each one.`);
     } else if (p.rows?.length && isTree) {
-      row = await untilFound((last) => findTreeRow(p.parent ? [p.parent] : [], p.rows, last));
+      // Remove of a layout section (issue #102): only the copy in that one layout, never another layout's.
+      const onlyUnder = !!p.remove && p.component === 'LayoutSection';
+      row = await untilFound((last) => findTreeRow(p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
     } else if (p.rows?.length) {
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null);
     }
@@ -1466,14 +1576,17 @@
       mark(row, false, true);
       // The edit box is not opened for you: one opened by a script closed on the next click, and the
       // text typed into it was lost with no warning (dev org B-07, B-09). A double-click opens a stable one.
-      toast(`Found "${shown(row)}" (marked). Double-click its translation cell, type the translation, then Save.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length > 0);
+      // Remove (issue #102): the steps to clear this one value; the panel tab reads it again when you go back.
+      const todo = p.remove ? 'Double-click its translation cell, delete all the text, then click Save. Then go back to the panel tab.' : 'Double-click its translation cell, type the translation, then Save.';
+      toast(`Found "${shown(row)}" (marked). ${todo}${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length > 0);
     } else if (flowStop) {
       // Not "Filters are set": some Flow lists are still to pick.
       const done = [langSet && 'Language', `Setup Component "${p.componentLabel}"`, ...flowStop.set].filter(Boolean);
       const rowName = p.rows?.length ? ` Then find the row "${p.rowLabel || p.rows[0]}".` : ' Then pick the row in the list.';
       toast(`Set: ${done.join(', ')}. ${warnings.join(' ')}${rowName}`, true);
     } else {
-      toast(`Filters are set. ${p.rows?.length ? `Row "${p.rowLabel || p.rows[0]}" was not found; scroll to it.` : 'Pick the row in the list.'} ${warnings.join(' ')}`, true);
+      const clear = p.remove ? ' To remove its translation: double-click the translation cell, delete all the text, then click Save.' : '';
+      toast(`Filters are set. ${p.rows?.length ? `Row "${p.rowLabel || p.rows[0]}" was not found; scroll to it.` : 'Pick the row in the list.'}${clear} ${warnings.join(' ')}`, true);
     }
     finish();
   }
@@ -1605,7 +1718,7 @@
   }
 
   /** Picklist Value tree: expand the field's node, then find the value under it. Verified live (Nov 2026). */
-  async function findTreeRow(parents, candidates, log = true) {
+  async function findTreeRow(parents, candidates, log = true, onlyUnder = false) {
     const want = candidates.filter(Boolean).map(norm);
     const pw = parents.filter(Boolean).map(norm);
     const label = (li) => norm(li.querySelector(':scope > .x-tree-node-el .x-tree-node-anchor')?.innerText);
@@ -1623,7 +1736,10 @@
     }
     // No field given or not found under it: a value already visible anywhere. With a field given, only on
     // the last try: a tree about to be replaced can show another field's value with the same label.
-    if (pw.length && !log) return null;
+    if (pw.length && (!log || onlyUnder)) {
+      if (onlyUnder && log) logEvent('warn', 'auto-fill', 'Row not found under its parent', { parent: parents, looking_for: candidates, parentNodes: parentNodes.length });
+      return null;
+    }
     const any = nodes().find((li) => want.includes(label(li)) && !pw.includes(label(li)));
     if (!any && log) logEvent('warn', 'auto-fill', 'Picklist value not found in the tree', { field: parents, looking_for: candidates, fieldNodes: parentNodes.length });
     return any ? any.querySelector(':scope > .x-tree-node-el') : null;
