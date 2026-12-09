@@ -240,4 +240,5 @@ test('value set refusals in plain words; no permission is the same message as ot
   mockFetch([[500, '<soapenv:Fault><faultcode>sf:INSUFFICIENT_ACCESS</faultcode><faultstring>INSUFFICIENT_ACCESS: use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions</faultstring></soapenv:Fault>']]);
   await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'Web'), { message: WORKBENCH_MESSAGES.noPermission });
   await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'x'.repeat(256)), { message: 'Picklist value translations hold at most 255 characters.' });
+  await assert.rejects(saveWorkbenchTranslation(session, { kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'North Zone' }, 'fr', 'x'.repeat(41)), { message: 'Global value set value translations hold at most 40 characters.' });
 });

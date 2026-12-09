@@ -16,7 +16,7 @@ const CASES = [
   [{ kind: 'relationshipLabel', ...O, field: 'Demo_Account__c' }, 80, 'Related list label'],
   [{ kind: 'fieldHelp', ...O, field: 'Demo_Color__c' }, 510, 'Help text'],
   [{ kind: 'picklistValue', ...O, field: 'Demo_Finish__c', value: 'Gloss' }, 255, 'Picklist value'],
-  [{ kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'North Zone' }, 255, 'Picklist value'],
+  [{ kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'North Zone' }, 40, 'Global value set value'],
   [{ kind: 'standardValueSetValue', valueSet: 'LeadSource', value: 'Web' }, 255, 'Picklist value'],
   [{ kind: 'recordType', ...O, name: 'Demo_Standard' }, 80, 'Record type'],
   [{ kind: 'layoutSection', ...O, layout: 'Widget Layout', section: 'Basics' }, 80, 'Layout section'],

@@ -104,7 +104,7 @@ test('a web tab saves to the Translations file; a global value set value to its 
   const [value] = valueSetItems({ language: 'fr', valueSet: { name: 'Colors', label: 'Colors' }, values: [{ masterLabel: 'Red', translation: { translation: null } }] });
   assert.equal(value.translated, false);
   // Issue #103: the report's Save reuses the panel's value set save.
-  assert.deepEqual(saveTarget(value), { kind: 'workbench', target: { kind: 'globalValueSetValue', valueSet: 'Colors', value: 'Red' }, language: 'fr', max: 255, tooLong: 'Picklist value translations hold at most 255 characters.' });
+  assert.deepEqual(saveTarget(value), { kind: 'workbench', target: { kind: 'globalValueSetValue', valueSet: 'Colors', value: 'Red' }, language: 'fr', max: 40, tooLong: 'Global value set value translations hold at most 40 characters.' });
   const e = workbenchEntry(saveTarget(value).target, 'fr', 'Rouge');
   assert.equal(e.type, 'GlobalValueSetTranslation');
   assert.equal(e.fullName, 'Colors-fr');

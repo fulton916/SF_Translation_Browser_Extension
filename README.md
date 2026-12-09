@@ -233,9 +233,9 @@ first.
 
 | Kind | Most characters |
 |---|---|
-| Field label, web tab label, app label | 40 |
+| Field label, web tab label, app label, global value set value | 40 |
 | Related list label, record type, layout section, action label | 80 |
-| Picklist value (custom field, global or standard value set), flow version name, flow stage label, flow custom error message | 255 |
+| Picklist value (custom field or standard picklist), flow version name, flow stage label, flow custom error message | 255 |
 | Button and link label | 240 |
 | Help text | 510 |
 | Validation error message | 765 |
