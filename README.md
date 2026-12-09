@@ -213,8 +213,11 @@ To test a language, switch to it first (**Switch my language**), then check the 
    and the message under the box names the limit. Only that one translation is saved: the other translations of the object stay as they are
    (Metadata API `upsertMetadata` with that one entry).
 3. The panel reads the value back from the org and shows it under the box.
-4. There is no **Remove** here: Salesforce keeps a translation when an empty one is saved. Clear it on the
-   Translate page (**Go to translation**).
+4. To delete a translation, click **Remove** under it. Salesforce clears a Workbench translation only on its
+   Translate page (an empty value saved through the Metadata API leaves it as it is), so Remove opens that page
+   with the language, Setup Component, object and aspect set and the row marked, and the panel lists the steps:
+   double-click the translation cell, delete all the text, click **Save**. Back on the panel's tab, the editor
+   reads the value again: **No translation yet** and "Removed" once it is gone. **Check again** reads it on demand.
 5. Not offered for package items that are translated on the Override page, standard fields and standard picklists
    (Rename Tabs and Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list
    titles (**Related List Label**): use **Go to translation** for those.

@@ -6,7 +6,7 @@ import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle,
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
-import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit } from './workbenchEdit.js';
+import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
 import { ORG_PAGES as SF_PAGES } from './hosts.js';
@@ -154,6 +154,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   }
+  // Guided Remove (issue #102): the Translate page at one Workbench translation, with the steps to clear it.
+  if (msg?.type === 'sftl:workbenchRemove' && sender.tab) {
+    const built = workbenchRemoveLink(msg.goto, msg.lang, msg.layout || null);
+    (built ? openBuilt(built, sender.tab, { goto: msg.goto, lang: msg.lang, layout: msg.layout || null }) : Promise.reject(new Error('No Translate page for this translation.'))).then(sendResponse, (e) => {
+      log('error', 'workbench-remove', e.message, { page: pathOf(sender.tab.url), details: { goto: msg.goto, lang: msg.lang }, stack: e.stack });
+      sendResponse({ error: e.message });
+    });
+    return true;
+  }
   // Auto-fill on a record page: the Translations tab's App Builder identifier, read from the page metadata.
   if (msg?.type === 'sftl:translationsTab' && sender.tab) {
     getSession(sender.tab.url)
@@ -244,10 +253,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     .then((session) => {
       if (op === 'load') return loadWorkbenchEditor(session, target);
       if (op === 'save') return saveWorkbenchEdit(session, target, language, value);
+      if (op === 'reread') return rereadAfterRemove(session, target, language);
       throw new Error(`Unknown Workbench edit: ${op}`);
     })
     .then((res) => {
-      if (op === 'save') checkResults.clear();
+      if (op !== 'load') checkResults.clear(); // "Check this page" reads the org's text anew
+      if (op === 'reread') log('info', 'workbench-edit', `Read the ${language} translation again after Remove: ${res.items.some((it) => it.values[language] != null) ? 'still there' : 'gone'}`, { page, details: { target, language } });
       if (op === 'save') log('info', 'workbench-edit', `Saved ${language} translation of ${target?.kind} ${[target?.object, target?.field, target?.name, target?.layout, target?.section].filter(Boolean).join(' / ')}`, { page, details: { target, language, length: value?.length ?? null, readBack: res.readBack } });
       sendResponse(res);
     })
@@ -287,6 +298,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function openTranslation({ goto, lang, orgDefault }, fromTab) {
   const built = buildGotoUrl(goto, lang, orgDefault);
   if (!built) throw new Error('No direct page for this result.');
+  return openBuilt(built, fromTab, { goto, lang: lang || null });
+}
+
+/** Opens `built.path` next to `fromTab` and stores its auto-fill for the new tab. */
+async function openBuilt(built, fromTab, details) {
   const origin = new URL(fromTab.url).origin;
   const tab = await chrome.tabs.create({ url: origin + built.path, index: fromTab.index + 1, openerTabId: fromTab.id });
   if (built.autofill) {
@@ -294,7 +310,7 @@ async function openTranslation({ goto, lang, orgDefault }, fromTab) {
   }
   log('info', 'go-to-translation', `Opened ${built.path.split('?')[0]}${built.autofill ? ' (auto-fill: ' + built.autofill.page + ')' : ''}`, {
     page: pathOf(fromTab.url),
-    details: { goto, lang: lang || null, autofill: built.autofill },
+    details: { ...details, autofill: built.autofill },
   });
   return {
     ok: true,

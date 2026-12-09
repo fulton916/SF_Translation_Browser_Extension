@@ -701,8 +701,10 @@
   /**
    * One language's edit box. `max`: the longest translation Salesforce takes; `tooLong`: the message when the typed
    * text is longer (it names the limit). No maxLength on the box: it would cut pasted text without a word.
+   * `onRemove(status, button)`: Remove does that instead of writing (Workbench, issue #102: one click, as it only
+   * opens the Translate page).
    */
-  function translationRow({ lang, current, max, tooLong, removable, send, onError }) {
+  function translationRow({ lang, current, max, tooLong, removable, send, onError, onRemove }) {
     const row = el('div', 'edit-row');
     const head = el('div', 'edit-head');
     head.append(el('span', 'edit-lang', `${lang.name} (${lang.code})`), el('span', 'muted', current != null ? 'Translated' : 'No translation yet'));
@@ -716,7 +718,10 @@
     const acts = el('div', 'actions');
     acts.append(save);
     let remove = null;
-    if (removable) {
+    if (removable && onRemove) {
+      remove = button('Remove', 'btn secondary', `Open the Translate page with the steps to clear the ${lang.name} translation`, () => onRemove(status, remove));
+      acts.append(remove);
+    } else if (removable) {
       remove = button('Remove', 'btn secondary', `Delete the ${lang.name} translation in Salesforce`, () => {
         // Two clicks: a removed translation can only be typed again.
         if (remove.dataset.armed !== '1') {
@@ -825,7 +830,8 @@
           current: item.values[lang.code],
           max: item.max,
           tooLong: item.tooLong,
-          removable: false,
+          removable: item.values[lang.code] != null,
+          onRemove: (status, b) => guidedRemove(box, r, item, i, lang, status, b),
           send: (op, text) =>
             ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
               if (res?.error) throw new Error(res.error);
@@ -848,6 +854,81 @@
       }
     });
   }
+
+  // ---------- guided Remove (issue #102): the Metadata API cannot clear a Workbench translation ----------
+  // Remove opens the Translate page at that one value; back on this tab, the editor reads it again.
+
+  const pendingRemoves = new Map(); // editor box → { r, code, name, group }
+
+  const removeSteps = (name) => [
+    'On the Translate page that opened, double-click the translation cell of the marked row.',
+    'Delete all the text, then click Save.',
+    `Come back to this tab: the panel reads the ${name} translation again.`,
+  ];
+
+  /** Remove's steps, with Check again, in a row's status. */
+  function showRemoveSteps(box, status, intro) {
+    const p = pendingRemoves.get(box);
+    const ol = el('ol', 'steps');
+    removeSteps(p.name).forEach((t) => ol.append(el('li', '', t)));
+    status.replaceChildren(el('div', '', intro), ol, button('Check again', 'link', `Read the ${p.name} translation again from Salesforce`, () => rereadRemoved(box)));
+  }
+
+  function guidedRemove(box, r, item, group, lang, status, b) {
+    b.disabled = true;
+    b.textContent = 'Opening…';
+    ask({ type: 'sftl:workbenchRemove', goto: r.goto, lang: lang.code, layout: item.layout })
+      .then((res) => {
+        if (res?.error) throw new Error(res.error);
+        pendingRemoves.set(box, { r, code: lang.code, name: lang.name, group });
+        status.className = 'muted edit-status';
+        showRemoveSteps(box, status, `Salesforce clears a Workbench translation only on its Translate page. To remove the ${lang.name} translation:`);
+      })
+      .catch((e) => {
+        status.className = 'error edit-status';
+        status.textContent = e.message;
+        logEvent('error', 'panel', `Workbench Remove failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target });
+      })
+      .finally(() => {
+        b.disabled = false;
+        b.textContent = 'Remove';
+      });
+  }
+
+  /** Reads the translation of a pending Remove again and says whether Salesforce still has it. */
+  function rereadRemoved(box) {
+    const p = pendingRemoves.get(box);
+    if (!p) return;
+    if (!box.isConnected) return void pendingRemoves.delete(box);
+    if (p.reading) return;
+    p.reading = true;
+    ask({ type: 'sftl:workbenchEdit', op: 'reread', target: p.r.edit, language: p.code }, 30000)
+      .then((res) => {
+        if (res?.error) throw new Error(res.error);
+        keepTyped(box, () => renderWorkbenchEditor(box, p.r, res));
+        const left = res.items[p.group]?.values[p.code];
+        if (left == null) {
+          pendingRemoves.delete(box);
+          showRowStatus(box, p.code, `Removed. Salesforce has no ${p.name} translation now. ${WORKBENCH_CACHE_NOTE}`, p.group);
+          return;
+        }
+        const status = [...box.querySelectorAll('.edit-row')].find((x) => x.dataset.lang === p.code && x.dataset.group === String(p.group))?.querySelector('.edit-status');
+        if (status) showRemoveSteps(box, status, `Salesforce still has "${left}" for ${p.name}. To remove it:`);
+      })
+      .catch((e) => {
+        const status = [...box.querySelectorAll('.edit-row')].find((x) => x.dataset.lang === p.code && x.dataset.group === String(p.group))?.querySelector('.edit-status');
+        if (status) {
+          status.className = 'error edit-status';
+          status.replaceChildren(el('div', '', e.message), button('Check again', 'link', 'Read the translation again from Salesforce', () => rereadRemoved(box)));
+        }
+      })
+      .finally(() => (p.reading = false));
+  }
+
+  // Back on this tab after the Translate page: read each pending Remove again.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) for (const box of [...pendingRemoves.keys()]) rereadRemoved(box);
+  });
 
   // ---------- the user's own Salesforce language (issue #46) ----------
 
@@ -1466,14 +1547,17 @@
       mark(row, false, true);
       // The edit box is not opened for you: one opened by a script closed on the next click, and the
       // text typed into it was lost with no warning (dev org B-07, B-09). A double-click opens a stable one.
-      toast(`Found "${shown(row)}" (marked). Double-click its translation cell, type the translation, then Save.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length > 0);
+      // Remove (issue #102): the steps to clear this one value; the panel tab reads it again when you go back.
+      const todo = p.remove ? 'Double-click its translation cell, delete all the text, then click Save. Then go back to the panel tab.' : 'Double-click its translation cell, type the translation, then Save.';
+      toast(`Found "${shown(row)}" (marked). ${todo}${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length > 0);
     } else if (flowStop) {
       // Not "Filters are set": some Flow lists are still to pick.
       const done = [langSet && 'Language', `Setup Component "${p.componentLabel}"`, ...flowStop.set].filter(Boolean);
       const rowName = p.rows?.length ? ` Then find the row "${p.rowLabel || p.rows[0]}".` : ' Then pick the row in the list.';
       toast(`Set: ${done.join(', ')}. ${warnings.join(' ')}${rowName}`, true);
     } else {
-      toast(`Filters are set. ${p.rows?.length ? `Row "${p.rowLabel || p.rows[0]}" was not found; scroll to it.` : 'Pick the row in the list.'} ${warnings.join(' ')}`, true);
+      const clear = p.remove ? ' To remove its translation: double-click the translation cell, delete all the text, then click Save.' : '';
+      toast(`Filters are set. ${p.rows?.length ? `Row "${p.rowLabel || p.rows[0]}" was not found; scroll to it.` : 'Pick the row in the list.'}${clear} ${warnings.join(' ')}`, true);
     }
     finish();
   }

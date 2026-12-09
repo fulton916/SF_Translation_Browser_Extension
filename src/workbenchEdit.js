@@ -6,8 +6,8 @@
 // Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
 // read access to the field (dev org test user, Dec 2026).
 
-import { SfError, queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError } from './sfApi.js';
-import { SOURCE } from './locator.js';
+import { SfError, queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches } from './sfApi.js';
+import { SOURCE, buildGotoUrl } from './locator.js';
 import { forgetSectionTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
 import { activeLanguages } from './report.js';
@@ -116,4 +116,31 @@ export async function saveWorkbenchEdit(session, target, language, value) {
   if (target.kind === 'layoutSection') forgetSectionTranslations(session.host, language);
   const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
   return { ...res, editor };
+}
+
+// ---------- guided Remove (issue #102) ----------
+// The Metadata API cannot clear a Workbench translation (dev org, Dec 2026): upsertMetadata with an empty, nil,
+// blank or left-out value, and a deploy of the translation file with an empty entry or without it, all keep the
+// value. Only the Translate page clears one, so Remove opens it at that one value and the panel reads it again.
+
+const LANGUAGE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
+
+/**
+ * The Translate page that clears one language's translation of a Workbench card: Go to translation's page with
+ * its filters (language, setup component, object, aspect) and `remove` for the steps it shows. A layout
+ * section is in each layout that has it: `layout` picks the one row to clear. Null when there is no such page.
+ * Pure, unit tested.
+ */
+export function workbenchRemoveLink(goto, language, layout = null) {
+  if (goto?.page !== 'workbench' || !LANGUAGE.test(language || '')) return null;
+  const built = buildGotoUrl(goto, language);
+  if (!built?.autofill) return null;
+  return { path: built.path, autofill: { ...built.autofill, remove: true, ...(layout ? { parent: layout } : {}) } };
+}
+
+/** After a guided Remove: forgets what was read of the org's texts, then reads the editor again. */
+export async function rereadAfterRemove(session, target, language) {
+  forgetOrgCaches(session.host);
+  if (target?.kind === 'layoutSection' && LANGUAGE.test(language || '')) forgetSectionTranslations(session.host, language);
+  return loadWorkbenchEditor(session, target);
 }
