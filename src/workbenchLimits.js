@@ -18,6 +18,8 @@ const KINDS = {
   relationshipLabel: [80, 'Related list label'],
   fieldHelp: [510, 'Help text'],
   picklistValue: [255, 'Picklist value'],
+  globalValueSetValue: [255, 'Picklist value'],
+  standardValueSetValue: [255, 'Picklist value'],
   recordType: [80, 'Record type'],
   layoutSection: [80, 'Layout section'],
   quickAction: [80, 'Action label'],

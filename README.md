@@ -139,14 +139,14 @@ The report lists missing translations by default. **Show** switches to translate
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
-the org's own: custom field labels and help texts, picklist values of custom fields, record types, validation messages, layout
+the org's own: custom field labels and help texts, picklist values of custom fields and global value sets, record types, validation messages, layout
 sections, quick actions, buttons and links, web tabs, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
 saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
 editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
-**Go to translation**. Related list labels, global value set values, custom object tabs, standard fields and renamed standard objects
+**Go to translation**. Related list labels, custom object tabs, standard fields and renamed standard objects
 and fields have **Go to translation** only. Running the report itself changes nothing in the org.
 
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
@@ -208,18 +208,22 @@ To test a language, switch to it first (**Switch my language**), then check the 
    validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
+   Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
+   Opportunity Stage: a global value set value is saved once for every field that uses the set, and a standard
+   picklist value in its standard value set.
 2. Type the translation and click **Save**. The count under the box shows the characters typed and the limit
    for that kind of text (see the table below). Save is off while the box is empty, unchanged or over the limit,
-   and the message under the box names the limit. Only that one translation is saved: the other translations of the object stay as they are
-   (Metadata API `upsertMetadata` with that one entry).
+   and the message under the box names the limit. Only that one translation is saved: the other translations of the object
+   or value set stay as they are (Metadata API `upsertMetadata` with that one entry; value sets through
+   `GlobalValueSetTranslation` and `StandardValueSetTranslation`).
 3. The panel reads the value back from the org and shows it under the box.
 4. To delete a translation, click **Remove** under it. Salesforce clears a Workbench translation only on its
    Translate page (an empty value saved through the Metadata API leaves it as it is), so Remove opens that page
    with the language, Setup Component, object and aspect set and the row marked, and the panel lists the steps:
    double-click the translation cell, delete all the text, click **Save**. Back on the panel's tab, the editor
    reads the value again: **No translation yet** and "Removed" once it is gone. **Check again** reads it on demand.
-5. Not offered for package items that are translated on the Override page, standard fields and standard picklists
-   (Rename Tabs and Labels, Standard Value Set), global value sets, standard apps, buttons and links, and related list
+5. Not offered for package items that are translated on the Override page, standard fields (Rename Tabs and Labels),
+   package global value sets, standard apps, buttons and links, and related list
    titles (**Related List Label**): use **Go to translation** for those.
 
 Length limits of Workbench translations. The panel and the report's **Save** use the same table. Each limit is
@@ -231,7 +235,7 @@ first.
 |---|---|
 | Field label, web tab label, app label | 40 |
 | Related list label, record type, layout section, action label | 80 |
-| Picklist value, flow version name, flow stage label, flow custom error message | 255 |
+| Picklist value (custom field, global or standard value set), flow version name, flow stage label, flow custom error message | 255 |
 | Button and link label | 240 |
 | Help text | 510 |
 | Validation error message | 765 |
@@ -396,7 +400,7 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
 ## Known limits
 
 - **Edit translations** saves custom label translations and the Translation Workbench items listed above. Override
-  page items, standard fields, standard picklists, global value sets and record data use **Go to translation**.
+  page items, standard fields, package global value sets and record data use **Go to translation**.
   A user set up only as a translator for a language (Translation Settings), without Manage Translation, is not tested
   for custom labels. For Workbench items such a user needs Modify Metadata (see Requirements).
 - Fields, picklists, record types, and actions are searched for the object on the current page only. In a

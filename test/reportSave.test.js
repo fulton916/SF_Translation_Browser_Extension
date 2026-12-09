@@ -96,14 +96,20 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
   }
 });
 
-test('a web tab saves to the Translations file; a global value set value keeps Go to translation only', () => {
+test('a web tab saves to the Translations file; a global value set value to its GlobalValueSetTranslation', () => {
   const tr = parseTranslations('<customTabs><label><!-- Docs --></label><name>Demo_Docs_Tab</name></customTabs>');
   const [tab] = tabItems({ language: 'fr', translation: tr, master: tr });
   assert.deepEqual(saveTarget(tab).target, { kind: 'customTab', name: 'Demo_Docs_Tab' });
   assert.equal(workbenchEntry(saveTarget(tab).target, 'fr', 'Docs').type, 'Translations');
   const [value] = valueSetItems({ language: 'fr', valueSet: { name: 'Colors', label: 'Colors' }, values: [{ masterLabel: 'Red', translation: { translation: null } }] });
   assert.equal(value.translated, false);
-  assert.equal(saveTarget(value), null);
+  // Issue #103: the report's Save reuses the panel's value set save.
+  assert.deepEqual(saveTarget(value), { kind: 'workbench', target: { kind: 'globalValueSetValue', valueSet: 'Colors', value: 'Red' }, language: 'fr', max: 255, tooLong: 'Picklist value translations hold at most 255 characters.' });
+  const e = workbenchEntry(saveTarget(value).target, 'fr', 'Rouge');
+  assert.equal(e.type, 'GlobalValueSetTranslation');
+  assert.equal(e.fullName, 'Colors-fr');
+  const [pkg] = valueSetItems({ language: 'fr', valueSet: { name: 'acme__Colors', label: 'Colors' }, values: [{ masterLabel: 'Red', translation: { translation: null } }] });
+  assert.equal(saveTarget(pkg), null, "a package's value set keeps Go to translation only");
 });
 
 test('renamed standard objects and fields keep Go to translation only (Rename Tabs and Labels)', () => {

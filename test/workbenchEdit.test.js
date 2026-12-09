@@ -35,14 +35,14 @@ test('Workbench cards from the locator get their save target', () => {
 });
 
 test('no edit box where this save would be wrong', () => {
-  assert.equal(workbenchTarget(top('Banking')), null, 'standard picklist: Standard Value Set, not CustomObjectTranslation');
   const pkg = top('Grade');
   assert.equal(pkg.goto.page, 'override');
   assert.equal(workbenchTarget(pkg), null, 'package items are translated on the Override page');
   assert.equal(workbenchTarget({ key: 'label:101000000000001AAA', source: SOURCE.LABEL, goto: { page: 'label' } }), null);
   assert.equal(workbenchTarget(null), null);
   const gvs = { key: 'picklist:Demo_Gadget__c.Demo_Region__c.North', source: SOURCE.WORKBENCH, goto: { page: 'workbench', componentLabel: 'Global Value Set', rows: ['North'] } };
-  assert.equal(workbenchTarget(gvs), null);
+  assert.equal(workbenchTarget(gvs), null, 'a global value set card without the set name');
+  assert.equal(workbenchTarget({ ...gvs, valueSet: 'acme__Regions' }), null, "a package's global value set");
   const stdHelp = { key: 'help:Account.Industry', source: SOURCE.WORKBENCH, goto: { page: 'workbench', componentLabel: 'Standard Field Help', object: 'Account' } };
   assert.equal(workbenchTarget(stdHelp), null);
   const stdApp = { key: 'app:LightningSales', source: SOURCE.WORKBENCH, title: 'Salesforce standard app LightningSales', goto: { page: 'workbench', componentLabel: 'App' } };
@@ -61,6 +61,19 @@ test('sections, tabs, apps and global actions', () => {
   assert.deepEqual(workbenchTarget(wb('qa:Demo_Log', 'Action', { object: 'Global' })), { kind: 'globalQuickAction', name: 'Demo_Log' });
   assert.deepEqual(workbenchTarget(wb('field:Demo_Gadget__c.Demo_Owner__c', 'Custom Field', { aspect: 'relationshiplabel' })), { kind: 'relationshipLabel', object: 'Demo_Gadget__c', field: 'Demo_Owner__c' });
   assert.equal(workbenchTarget(wb('tab:Bad Name', 'Web Tab')), null, 'not an API name');
+});
+
+// Issue #103: global and standard value set values.
+test('a global value set value saves through its set; a standard picklist value through its standard value set', () => {
+  const regions = { ...org, valueSets: { 'Demo_Gadget__c.Demo_Region__c': { name: 'Demo_Regions', label: 'Regions', namespace: null } } };
+  const g2 = { ...gadget, fields: [...gadget.fields, { name: 'Demo_Region__c', label: 'Region', custom: true, type: 'picklist', picklistValues: [{ label: 'North Zone', value: 'North', active: true }] }] };
+  const r = locate({ text: 'North Zone', org: regions, describes: [g2], hints: { selectionNames: [] } }).results[0];
+  assert.equal(r.goto.componentLabel, 'Global Value Set');
+  assert.deepEqual(workbenchTarget(r), { kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'North Zone' }, 'the master label, as the Workbench lists it');
+  const account = { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false, fields: [{ name: 'Industry', label: 'Industry', custom: false, type: 'picklist', picklistValues: [{ label: 'Banking', value: 'Banking', active: true }] }] };
+  const std = locate({ text: 'Banking', org: { ...org, objects: [...org.objects, { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false }] }, describes: [account], hints: { selectionNames: [] } }).results[0];
+  assert.deepEqual(workbenchTarget(std), { kind: 'standardValueSetValue', object: 'Account', field: 'Industry', value: 'Banking' });
+  assert.equal(workbenchTarget(top('Banking')), null, 'a custom object has no standard value set');
 });
 
 const COT = (lang, basics) =>
@@ -114,4 +127,34 @@ test('a save writes one layout and returns the editor read again', async () => {
   const ups = calls.filter((c) => /upsertMetadata/.test(c.body));
   assert.equal(ups.length, 1);
   assert.match(ups[0].body, /<s:layouts><s:layout>Gadget Layout<\/s:layout><s:sections><s:label>Bases<\/s:label><s:section>Gadget Basics<\/s:section><\/s:sections><\/s:layouts>/);
+});
+
+test('a standard picklist value: the editor finds the standard value set, then reads StandardValueSetTranslation', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const u = decodeURIComponent(String(url));
+    calls.push({ url: u, body: init?.body || '' });
+    if (/FROM Organization/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ LanguageLocaleKey: 'en_US' }] }) };
+    if (/FROM Translation/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ Language: 'fr', IsActive: true }] }) };
+    if (/FROM StandardValueSet/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ MasterLabel: 'LeadSource' }] }) };
+    return { ok: true, status: 200, text: async () => soapReply('<records xsi:type="StandardValueSetTranslation"><fullName>LeadSource-fr</fullName><valueTranslation><masterLabel>Web</masterLabel><translation>Site web</translation></valueTranslation></records>') };
+  };
+  const ed = await loadWorkbenchEditor({ host: 'demo.my.salesforce.com', sid: 's' }, { kind: 'standardValueSetValue', object: 'Contact', field: 'LeadSource', value: 'Web' });
+  assert.match(calls.find((c) => /FROM StandardValueSet/.test(c.url)).url, /MasterLabel IN \('ContactLeadSource','LeadSource'\)/);
+  assert.deepEqual(ed.items[0].target, { kind: 'standardValueSetValue', object: 'Contact', field: 'LeadSource', value: 'Web', valueSet: 'LeadSource' }, 'the save target names the set');
+  assert.deepEqual(ed.items[0].values, { fr: 'Site web' });
+  assert.equal(ed.items[0].max, 255);
+  assert.match(calls.at(-1).body, /<s:type>StandardValueSetTranslation<\/s:type><s:fullNames>LeadSource-fr<\/s:fullNames>/);
+});
+
+test('a standard picklist with no standard value set says so in plain words', async () => {
+  globalThis.fetch = async (url) => {
+    const u = decodeURIComponent(String(url));
+    if (/FROM Organization/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ LanguageLocaleKey: 'en_US' }] }) };
+    if (/FROM Translation/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ Language: 'fr', IsActive: true }] }) };
+    return { ok: true, status: 200, json: async () => ({ done: true, records: [] }) };
+  };
+  await assert.rejects(loadWorkbenchEditor({ host: 'demo.my.salesforce.com', sid: 's' }, { kind: 'standardValueSetValue', object: 'Opportunity', field: 'ForecastCategoryName', value: 'Pipeline' }), {
+    message: 'Opportunity.ForecastCategoryName has no standard value set, so the panel cannot save its values. Use Go to translation.',
+  });
 });
