@@ -777,6 +777,7 @@ function picklistResult(org, d, f, pv, confidence) {
       subtitle: `"${pv.label}" (API value: ${pv.value}), used by ${d.name}.${f.name}`,
       ...workbench(org, { component: 'Global Value Set', row: `${pvMaster} (value set: ${vsLabel})`, rows: valueRows, pkg: vs.namespace || null, parent: vsLabel }),
       copy: pv.value,
+      valueSet: vs.name, // the panel saves through GlobalValueSetTranslation (workbenchEdit.js workbenchTarget)
       notes: [
         'One translation for every field that uses this value set.',
         'Setup Component "Picklist Value" does not list values of a global value set.',

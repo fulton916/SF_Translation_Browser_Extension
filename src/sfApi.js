@@ -562,7 +562,19 @@ function valueList(raw) {
 }
 
 // Standard picklists whose StandardValueSet name is not "<Object><Field>" or "<Field>".
-const STANDARD_VALUE_SET_NAMES = { 'Opportunity.StageName': 'OpportunityStage', 'Lead.Rating': 'AccountRating' };
+// Account Source shares Lead Source's values (dev org: no StandardValueSet "AccountSource").
+const STANDARD_VALUE_SET_NAMES = { 'Opportunity.StageName': 'OpportunityStage', 'Lead.Rating': 'AccountRating', 'Account.AccountSource': 'LeadSource' };
+
+/**
+ * The StandardValueSet name of a standard picklist (Lead.LeadSource → "LeadSource", Opportunity.StageName →
+ * "OpportunityStage"), or null when it has none. Names tried in order: known name, "<Object><Field>", the field name.
+ */
+export async function standardValueSetName(session, objectName, fieldName) {
+  if (!/^[A-Za-z0-9]+$/.test(objectName || '') || !/^[A-Za-z0-9]+$/.test(fieldName || '')) return null;
+  const names = [...new Set([STANDARD_VALUE_SET_NAMES[`${objectName}.${fieldName}`], objectName + fieldName, fieldName].filter(Boolean))];
+  const rows = await queryAll(session, `SELECT MasterLabel FROM StandardValueSet WHERE MasterLabel IN ('${names.join("','")}')`, { tooling: true });
+  return names.find((n) => rows.some((r) => r.MasterLabel === n)) || null;
+}
 
 /**
  * A standard picklist's values from its StandardValueSet (checked live: MasterLabel 'LeadSource',
@@ -571,9 +583,7 @@ const STANDARD_VALUE_SET_NAMES = { 'Opportunity.StageName': 'OpportunityStage', 
  * Returns { name: null, values } or null.
  */
 async function loadStandardValueSet(session, objectName, fieldName) {
-  const names = [...new Set([STANDARD_VALUE_SET_NAMES[`${objectName}.${fieldName}`], objectName + fieldName, fieldName].filter(Boolean))];
-  const rows = await queryAll(session, `SELECT MasterLabel FROM StandardValueSet WHERE MasterLabel IN ('${names.join("','")}')`, { tooling: true });
-  const name = names.find((n) => rows.some((r) => r.MasterLabel === n));
+  const name = await standardValueSetName(session, objectName, fieldName);
   if (!name) return null;
   // Read Metadata by MasterLabel, not by Id: Salesforce (checked live, v62.0) returns the placeholder Id
   // '000000000000000AAA' for every StandardValueSet, and `WHERE Id = ...` fails with MALFORMED_QUERY
@@ -852,6 +862,9 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
 // so only the entry sent changes (dev org, Dec 2026: the whole record read before and after differs only there,
 // even the same field's help text stays). Synchronous, no zip, no deploy to poll.
 // An empty value does not clear a translation, so there is no remove here.
+// Global and standard value set values (issue #103) save the same way through GlobalValueSetTranslation and
+// StandardValueSetTranslation "<value set>-<language>": one <valueTranslation> sent, the set's other values keep
+// their translations (dev org, Dec 2026). A master label not in the set is refused (FIELD_INTEGRITY_EXCEPTION).
 // Permission (dev org test user): Manage Translation alone is refused. Saving needs "Modify Metadata Through
 // Metadata API Functions" or Modify All Data; field items also need read access to the field.
 
@@ -871,7 +884,8 @@ export const WORKBENCH_MESSAGES = {
  * Where one translation lives. `kind` and its names:
  * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
  * recordType / quickAction / validationRule / webLink { object, name }, layoutSection { object, layout, section },
- * globalQuickAction / customTab / customApplication { name } (these live in the Translations record).
+ * globalQuickAction / customTab / customApplication { name } (these live in the Translations record),
+ * globalValueSetValue / standardValueSetValue { valueSet (API name), value (master label) }.
  * Returns { type, fullName, xml (the upsert entry), read (record XML → current value or null) }.
  * Throws an Error with plain words when the target is not one this can save.
  */
@@ -894,6 +908,15 @@ export function workbenchEntry(target, language, value = '') {
   // Entries follow the Metadata API schema order (the value tag before <name>, except relationshipLabel).
   const field = (tag) => cot(`<s:fields>${tag === 'relationshipLabel' ? name(t.field) + val(tag) : val(tag) + name(t.field)}</s:fields>`, (x) => own(named(xmlBlocks(x, 'fields'), t.field, ['picklistValues']), tag, ['picklistValues']));
   const item = (block, tag) => cot(`<s:${block}>${val(tag)}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), tag));
+  const valueSetValue = (type) => {
+    need('valueSet', 'value');
+    return {
+      type,
+      fullName: `${t.valueSet}-${language}`,
+      xml: `<s:valueTranslation><s:masterLabel>${escapeXml(t.value)}</s:masterLabel>${val('translation')}</s:valueTranslation>`,
+      read: (x) => own(xmlBlocks(x, 'valueTranslation').find((v) => xmlValue(v, 'masterLabel') === t.value), 'translation'),
+    };
+  };
   const global = (block) => tr(`<s:${block}>${val('label')}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), 'label'));
   switch (t.kind) {
     case 'fieldLabel': return need('object', 'field'), field('label');
@@ -924,6 +947,8 @@ export function workbenchEntry(target, language, value = '') {
     case 'globalQuickAction': return need('name'), global('quickActions');
     case 'customTab': return need('name'), global('customTabs');
     case 'customApplication': return need('name'), global('customApplications');
+    case 'globalValueSetValue': return valueSetValue('GlobalValueSetTranslation');
+    case 'standardValueSetValue': return valueSetValue('StandardValueSetTranslation');
     case 'flowText': return flowTextEntry(t, val, tr);
     default: throw new Error('This kind of translation cannot be saved from the panel.');
   }
@@ -1014,6 +1039,9 @@ export function plainWorkbenchError(e) {
   // A field the user cannot read, or one that is gone: "In field: fullName - no CustomField named Obj.Field__c found" (dev org).
   if (code === 'INVALID_CROSS_REFERENCE_KEY' && /CustomField/.test(e?.message || '')) return WORKBENCH_MESSAGES.noField;
   if (code === 'INVALID_CROSS_REFERENCE_KEY') return WORKBENCH_MESSAGES.notFound;
+  // "Invalid picklist value: X in picklist value set translations: Set-fr", "The value set Set-fr doesn't exist
+  // and can't be translated." (dev org, value set translations).
+  if (code === 'FIELD_INTEGRITY_EXCEPTION' && /value set/i.test(e?.message || '')) return WORKBENCH_MESSAGES.notFound;
   return e?.message || String(e);
 }
 

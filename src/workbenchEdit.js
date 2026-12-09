@@ -6,7 +6,7 @@
 // Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
 // read access to the field (dev org test user, Dec 2026).
 
-import { SfError, queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches } from './sfApi.js';
+import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches } from './sfApi.js';
 import { SOURCE, buildGotoUrl } from './locator.js';
 import { forgetSectionTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
@@ -17,7 +17,7 @@ const CUSTOM_FIELD = /__c$/;
 
 /**
  * The save target of one locator result, or null when the panel cannot save it (Override page, package
- * items, standard fields and picklists, global value sets, standard apps). Pure, unit tested.
+ * items, standard fields, standard apps). Pure, unit tested.
  * Result keys: field:Obj.Field, help:Obj.Field, picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id,
  * tab:Name, app:Name, section:Obj.Name, area:layoutSection.
  */
@@ -36,11 +36,16 @@ export function workbenchTarget(r) {
     case 'help':
       return g.componentLabel === 'Custom Field' && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
     case 'picklist': {
-      // The value is the field's own; the Workbench row (rows[0]) is its master label.
+      // The Workbench row (rows[0]) is the value's master label.
+      const value = g.rows?.[0];
+      if (!value) return null;
+      // A global value set's value (issue #103): `valueSet` is the set's API name; a package's set has a prefix.
+      if (g.componentLabel === 'Global Value Set') return typeof r.valueSet === 'string' && !r.valueSet.includes('__') ? ok({ kind: 'globalValueSetValue', valueSet: r.valueSet, value }) : null;
       if (g.componentLabel !== 'Picklist Value') return null;
       const field = after.slice(0, after.indexOf('.') > 0 ? after.indexOf('.') : undefined);
-      const value = g.rows?.[0];
-      return CUSTOM_FIELD.test(field) && value ? ok({ kind: 'picklistValue', object, field, value }) : null;
+      if (CUSTOM_FIELD.test(field)) return ok({ kind: 'picklistValue', object, field, value });
+      // A standard picklist's value lives in its standard value set: loadWorkbenchEditor finds the set's name.
+      return field && !field.includes('__') && !object?.includes('__') ? ok({ kind: 'standardValueSetValue', object, field, value }) : null;
     }
     case 'rt':
       return g.componentLabel === 'Record Type' ? ok({ kind: 'recordType', object, name: after }) : null;
@@ -91,6 +96,13 @@ export async function loadWorkbenchEditor(session, target) {
   const languages = activeLanguages(rows, org?.LanguageLocaleKey);
   if (!languages.length) return { languages, items: [] };
   let targets = [target];
+  if (target.kind === 'standardValueSetValue' && !target.valueSet) {
+    const valueSet = await standardValueSetName(session, target.object, target.field).catch((e) => {
+      throw asPlain(e);
+    });
+    if (!valueSet) throw new SfError(404, `${target.object}.${target.field} has no standard value set, so the panel cannot save its values. Use Go to translation.`);
+    targets = [{ ...target, valueSet }];
+  }
   if (target.kind === 'layoutSection' && !target.layout) {
     if (!API.test(target.object || '')) throw new Error('Unexpected object for a Workbench translation.');
     const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${escapeXml(`${target.object}-${languages[0].code}`)}</s:fullNames></s:readMetadata>`).catch((e) => {

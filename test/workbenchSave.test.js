@@ -198,3 +198,47 @@ test('forgetSectionTranslations drops one org and language from the org-wide mem
   assert.equal(calls.length, 2, 'read again after a save');
   clearOrgIndexMemory();
 });
+
+// Issue #103: global and standard value set values, one <valueTranslation> in "<set>-<language>".
+const GVS_FR = '<records xsi:type="GlobalValueSetTranslation"><fullName>Demo_Regions-fr</fullName>' +
+  '<valueTranslation><masterLabel>North Zone</masterLabel><translation>Zone Nord</translation></valueTranslation>' +
+  '<valueTranslation><masterLabel>South &amp; East</masterLabel><translation><!-- South &amp; East --></translation></valueTranslation></records>';
+
+test('value set entries: type, record name, the one value sent, and its read-back', () => {
+  for (const [kind, type] of [['globalValueSetValue', 'GlobalValueSetTranslation'], ['standardValueSetValue', 'StandardValueSetTranslation']]) {
+    const e = workbenchEntry({ kind, valueSet: 'Demo_Regions', value: 'South & East' }, 'pt_BR', 'Sul <e> Leste');
+    assert.equal(e.type, type);
+    assert.equal(e.fullName, 'Demo_Regions-pt_BR');
+    assert.equal(e.xml, '<s:valueTranslation><s:masterLabel>South &amp; East</s:masterLabel><s:translation>Sul &lt;e&gt; Leste</s:translation></s:valueTranslation>', 'masterLabel before translation');
+    const read = (value) => workbenchEntry({ kind, valueSet: 'Demo_Regions', value }, 'fr').read(GVS_FR);
+    assert.equal(read('North Zone'), 'Zone Nord');
+    assert.equal(read('South & East'), null, 'a comment is no translation');
+    assert.equal(read('West'), undefined, 'not in the set');
+  }
+  assert.throws(() => workbenchEntry({ kind: 'globalValueSetValue', valueSet: 'Bad Name', value: 'X' }, 'fr'), /Unexpected valueSet/);
+  assert.throws(() => workbenchEntry({ kind: 'standardValueSetValue', value: 'X' }, 'fr'), /Unexpected valueSet/);
+  assert.throws(() => workbenchEntry({ kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: '' }, 'fr'), /Unexpected value/);
+});
+
+test('a value set save sends one value, then reads the set back', async () => {
+  const back = GVS_FR.replace('<translation><!-- South &amp; East --></translation>', '<translation>Sud et Est</translation>');
+  const calls = mockFetch([upsertOk, readReply(back)]);
+  const res = await saveWorkbenchTranslation(session, { kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'South & East' }, 'fr', 'Sud et Est');
+  assert.deepEqual(res, { language: 'fr', saved: 'Sud et Est', readBack: true });
+  assert.match(calls[0].body, /<s:upsertMetadata><s:metadata xsi:type="s:GlobalValueSetTranslation"><s:fullName>Demo_Regions-fr<\/s:fullName><s:valueTranslation>/);
+  assert.equal((calls[0].body.match(/<s:valueTranslation>/g) || []).length, 1, 'only the one value is sent');
+  assert.match(calls[1].body, /<s:readMetadata><s:type>GlobalValueSetTranslation<\/s:type><s:fullNames>Demo_Regions-fr<\/s:fullNames>/);
+});
+
+test('value set refusals in plain words; no permission is the same message as other Workbench saves', async () => {
+  const refused = (msg) => `<upsertMetadataResponse><result><errors><message>${msg}</message><statusCode>FIELD_INTEGRITY_EXCEPTION</statusCode></errors><success>false</success></result></upsertMetadataResponse>`;
+  const t = { kind: 'standardValueSetValue', valueSet: 'LeadSource', value: 'Fax' };
+  mockFetch([refused('Invalid picklist value: Fax in picklist value set translations: LeadSource-fr')]);
+  await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'Télécopie'), { message: WORKBENCH_MESSAGES.notFound });
+  mockFetch([refused('The value set Gone-fr doesn&apos;t exist and can&apos;t be translated.')]);
+  await assert.rejects(saveWorkbenchTranslation(session, { ...t, kind: 'globalValueSetValue', valueSet: 'Gone' }, 'fr', 'X'), { message: WORKBENCH_MESSAGES.notFound });
+  mockFetch([[500, '<soapenv:Fault><faultcode>sf:INSUFFICIENT_ACCESS</faultcode><faultstring>INSUFFICIENT_ACCESS: use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions</faultstring></soapenv:Fault>']]);
+  await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'Web'), { message: WORKBENCH_MESSAGES.noPermission });
+  await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'x'.repeat(256)), { message: 'Picklist value translations hold at most 255 characters.' });
+  await assert.rejects(saveWorkbenchTranslation(session, { kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'North Zone' }, 'fr', 'x'.repeat(41)), { message: 'Global value set value translations hold at most 40 characters.' });
+});

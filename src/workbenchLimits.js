@@ -18,6 +18,10 @@ const KINDS = {
   relationshipLabel: [80, 'Related list label'],
   fieldHelp: [510, 'Help text'],
   picklistValue: [255, 'Picklist value'],
+  // The Translate page's Global Value Set box takes 40 (its "Value Label" column, dev org Dec 2026); a standard
+  // value set's values are under Picklist Value, 255. GlobalValueSetTranslation itself stores 256 as is.
+  globalValueSetValue: [40, 'Global value set value'],
+  standardValueSetValue: [255, 'Picklist value'],
   recordType: [80, 'Record type'],
   layoutSection: [80, 'Layout section'],
   quickAction: [80, 'Action label'],

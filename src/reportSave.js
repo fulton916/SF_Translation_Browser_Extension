@@ -20,8 +20,9 @@ const CUSTOM_FIELD = /__c$/;
 /**
  * The Workbench save target (sfApi.js workbenchEntry) of one report row, or null. The report names a row
  * "<Object>.<API name>" (picklist values "<Object>.<Field>: <value>", layout sections "<Object>.<layout>: <section>").
- * Standard fields and their values are Salesforce's text; global value sets, related list labels, custom object
- * tabs (Rename Tabs and Labels) and renamed standard objects and fields keep Go to translation only.
+ * A global value set's value is named "<value set>: <value>" (no object). Standard fields and their values are
+ * Salesforce's text; related list labels, custom object tabs (Rename Tabs and Labels) and renamed standard objects
+ * and fields keep Go to translation only.
  */
 export function workbenchSaveTarget(item) {
   const g = item.goto;
@@ -29,14 +30,19 @@ export function workbenchSaveTarget(item) {
   const object = item.object;
   const after = object && String(item.name).startsWith(`${object}.`) ? String(item.name).slice(object.length + 1) : null;
   // Package items are not in the report (report.js isOwnItem); one here still keeps Go to translation only.
-  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name'].includes(k) || isOwnItem(v)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
+  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name', 'valueSet'].includes(k) || isOwnItem(v)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
   switch (item.type) {
     case ITEM_TYPE.FIELD_LABEL:
       return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldLabel', object, field: after }) : null;
     case ITEM_TYPE.HELP_TEXT:
       return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
     case ITEM_TYPE.PICKLIST_VALUE: {
-      if (!after) return null; // a global value set's value: Go to translation only
+      if (!object && g.componentLabel === 'Global Value Set') {
+        // report.js valueSetItems: "<value set>: <master label>".
+        const valueSet = String(item.name).slice(0, Math.max(0, String(item.name).indexOf(': ')));
+        return valueSet && item.name === `${valueSet}: ${item.master}` ? ok({ kind: 'globalValueSetValue', valueSet, value: item.master }) : null;
+      }
+      if (!after) return null;
       const colon = after.indexOf(': ');
       const field = colon > 0 ? after.slice(0, colon) : '';
       return CUSTOM_FIELD.test(field) ? ok({ kind: 'picklistValue', object, field, value: item.master }) : null;
