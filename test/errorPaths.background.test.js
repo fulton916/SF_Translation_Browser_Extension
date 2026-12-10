@@ -16,7 +16,7 @@ const ME = '005000000000001AAA';
 const listeners = [];
 const local = {};
 const area = (data) => ({
-  get: async (k) => Object.fromEntries((Array.isArray(k) ? k : [k]).filter((x) => x in data).map((x) => [x, data[x]])),
+  get: async (k) => Object.fromEntries((k == null ? Object.keys(data) : Array.isArray(k) ? k : [k]).filter((x) => x in data).map((x) => [x, data[x]])),
   set: async (o) => void Object.assign(data, o),
   remove: async (k) => void (Array.isArray(k) ? k : [k]).forEach((x) => delete data[x]),
 });
@@ -33,7 +33,7 @@ before(async () => {
     },
     alarms: { onAlarm: event(), get: async () => null, create: () => {}, clear: async () => {} },
     contextMenus: { onClicked: event(), removeAll: () => {}, create: () => {} },
-    tabs: { onRemoved: event(), create: async () => ({}), query: async () => [], sendMessage: async () => null },
+    tabs: { onRemoved: event(), get: async (id) => ({ id, title: 'Demo page' }), create: async () => ({}), query: async () => [], sendMessage: async () => null },
     scripting: { executeScript: async () => {} },
   };
   globalThis.fetch = async () => {
@@ -174,6 +174,38 @@ test('Check this page from the toolbar popup (no sender tab) runs in the tab it 
     assert.match(sent[1].message, /^No Salesforce session found in this tab\./);
   } finally {
     [tabs.sendMessage, scripting.executeScript] = before;
+  }
+});
+
+test('Check this page in a new tab: the list is kept, opened by its id, and Go to translation uses the page it lists', async () => {
+  const { tabs, scripting } = globalThis.chrome;
+  const before = [tabs.sendMessage, scripting.executeScript, tabs.create];
+  const sent = [];
+  const opened = [];
+  tabs.sendMessage = async (tabId, msg) => void sent.push(msg.payload);
+  tabs.create = async (o) => (opened.push(o), { id: 99 });
+  scripting.executeScript = async () => [{ frameId: 0, result: { url: PAGE, texts: [] } }];
+  org((u) => (/userinfo$/.test(u) ? json(200, { user_id: ME, language: 'en_US' }) : null));
+  try {
+    await send({ type: 'sftl:checkPage' }).response;
+    for (let i = 0; i < 50 && !sent.some((p) => p.phase === 'done' || p.phase === 'error'); i++) await new Promise((r) => setTimeout(r, 10));
+    const done = sent.find((p) => p.phase === 'done');
+    const kept = (await chrome.storage.session.get(`check:${done.checkId}`))[`check:${done.checkId}`];
+    assert.deepEqual([kept.page.url, kept.page.title, kept.rows], [PAGE, 'Demo page', []]);
+    assert.deepEqual(await send({ type: 'sftl:openCheck', id: done.checkId }).response, { ok: true });
+    assert.equal(opened[0].url, `chrome-extension://test/src/check.html?id=${done.checkId}`);
+
+    // From the tab: an extension page that names the Salesforce page. A web page cannot name another one.
+    const goto = { page: 'label', labelId: '101000000000001AAA' };
+    const ask = (sender, page) => new Promise((resolve) => listeners.forEach((fn) => fn({ type: 'sftl:goto', goto, lang: 'fr', page }, sender, resolve)));
+    const ext = { url: opened[0].url, tab: { id: 8, index: 3, url: opened[0].url } };
+    assert.equal((await ask(ext, PAGE)).ok, true);
+    assert.equal(new URL(opened[1].url).origin, 'https://demo.my.salesforce.com');
+    assert.deepEqual([opened[1].index, opened[1].openerTabId], [4, 8]);
+    await ask({ url: PAGE, tab: { id: 7, index: 0, url: PAGE } }, 'https://other.my.salesforce.com/');
+    assert.equal(new URL(opened[2].url).origin, 'https://demo.my.salesforce.com');
+  } finally {
+    [tabs.sendMessage, scripting.executeScript, tabs.create] = before;
   }
 });
 

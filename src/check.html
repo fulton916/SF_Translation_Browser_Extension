@@ -1,0 +1,87 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Texts on This Page</title>
+  <link rel="stylesheet" href="theme.css">
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+    main { max-width: 1400px; margin: 0 auto; padding: 20px 16px 40px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 12px; overflow-wrap: anywhere; }
+    button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+    button { cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    .bar label { display: inline-flex; gap: 6px; align-items: center; }
+    input[type=search] { flex: 1 1 240px; min-width: 0; }
+    .muted { color: var(--muted); }
+    .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; color: var(--warn); background: var(--warn-bg); }
+    .notice.error { color: var(--risk); background: var(--risk-bg); }
+    #counts b { font-weight: 600; margin-left: 4px; }
+    #counts button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+    .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+    table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+    th { position: sticky; top: 0; z-index: 1; background: var(--panel); font-weight: 600; white-space: nowrap; }
+    th:first-child { border-top-left-radius: 8px; }
+    th:last-child { border-top-right-radius: 8px; }
+    th button.sort { all: unset; cursor: pointer; font-weight: 600; }
+    th button.sort:hover, th button.sort:focus-visible { color: var(--link); }
+    th button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+    th button.sort::after { content: attr(data-arrow); margin-left: 4px; font-size: 10px; }
+    td.text { font-weight: 600; width: 28%; }
+    td.kind, td.state { white-space: nowrap; }
+    td.go { width: 1%; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    td.go .actions { flex-wrap: nowrap; justify-content: flex-end; white-space: nowrap; }
+    .actions button, .actions a { padding: 3px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; }
+    .status { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--raised); color: var(--muted); }
+    .s-admin, .s-missing { background: var(--warn-bg); color: var(--warn); }
+    .s-ok { background: var(--good-bg); color: var(--good); }
+    tr.more td { background: var(--raised); }
+    tr.more ol, tr.more ul { margin: 6px 0; padding-left: 20px; }
+    .msg { font-size: 12px; margin-top: 4px; color: var(--muted); }
+    .msg.error { color: var(--risk); }
+    .empty { padding: 24px; color: var(--muted); }
+    @media (max-width: 800px) { .table-wrap { overflow-x: auto; } th { position: static; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Texts on this page</h1>
+    <p class="sub" id="page"></p>
+    <div id="notices"></div>
+    <div id="view" hidden>
+      <div class="bar" id="counts" role="group" aria-label="Status"></div>
+      <div class="bar">
+        <input type="search" id="search" placeholder="Filter by text, status, item or API name" aria-label="Filter">
+        <label>Translate into <select id="lang"></select></label>
+        <button id="csv" title="Saves the rows that match the filter as a CSV file">Export CSV</button>
+        <button id="back" title="Shows the Salesforce tab this list was made from">Back to Salesforce</button>
+        <span class="muted" id="shown" role="status"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th><button class="sort" data-key="text">Text</button></th>
+            <th><button class="sort" data-key="kind">Kind</button></th>
+            <th><button class="sort" data-key="status">Status</button></th>
+            <th><button class="sort" data-key="place">Where it is translated</button></th>
+            <th></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden>Nothing matches the filter.</div>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="checkTab.js"></script>
+</body>
+</html>

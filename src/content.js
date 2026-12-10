@@ -28,6 +28,7 @@
   });
 
   const HINT_ATTRS = ['data-target-selection-name', 'field-name', 'data-field-api-name', 'data-api-name', 'object-api-name', 'data-id'];
+  const { KIND_TEXT, NO_ENTRY, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText; // src/panelText.js
   let lastTarget = null;
   let lastRequest = null;
 
@@ -487,9 +488,6 @@
     return row;
   }
 
-  const STATUS_TEXT = { admin: 'Admin work required', nomatch: 'No match found', error: 'Not checked', salesforce: 'Owned by Salesforce', ok: 'Found' };
-  const KIND_TEXT = { button: 'Button', tab: 'Tab', 'picklist value': 'Picklist value', section: 'Section', header: 'Header', label: 'Label' };
-
   function buildCheck(p) {
     const panel = el('div', 'panel');
     const head = el('div', 'head');
@@ -543,6 +541,16 @@
     if (gaps.length) panel.append(el('div', 'summary', `${gaps.join(' · ')}. These come first.`));
     else if (rows.length) panel.append(el('div', 'ok', 'Every text was found.'));
     if (viewing && !other) panel.append(el('div', 'muted', `You view the org default language (${langName(viewing)}). Switch to the language you test to see which texts have no translation in it.`));
+    if (p.checkId && rows.length) {
+      const actions = el('div', 'actions');
+      actions.append(
+        button('Open in new tab', 'btn', 'Show this list in a full-width tab, with filters, sorting and CSV export', (ev) => {
+          const b = ev.currentTarget;
+          ask({ type: 'sftl:openCheck', id: p.checkId }, 3000).catch((e) => showCardError(b, e.message));
+        })
+      );
+      panel.append(actions);
+    }
     panel.append(myLanguage(), languagePicker(p.language, true));
 
     const list = el('div', 'list');
@@ -554,13 +562,12 @@
 
   /** "Show": all rows or those of one status. Rows are hidden, not drawn again, so open details and typed text stay. */
   function checkFilter(rows, list, viewing) {
-    const count = (status) => rows.filter((r) => r.status === status).length;
-    const statuses = ['admin', 'missing', 'nomatch', 'error', 'ok', 'salesforce'].filter(count);
+    const statuses = statusChoices(rows, viewing);
     if (statuses.length < 2) return ''; // nothing to choose between
     const wrap = el('label', 'lang', 'Show ');
     const sel = el('select', 'lang-select');
     sel.append(new Option(`All (${rows.length})`, ''));
-    for (const s of statuses) sel.append(new Option(`${s === 'missing' ? `Not translated into ${langName(viewing)}` : STATUS_TEXT[s]} (${count(s)})`, s));
+    for (const s of statuses) sel.append(new Option(`${s.name} (${s.count})`, s.status));
     sel.addEventListener('change', () => {
       rows.forEach((r, i) => (list.children[i].hidden = !!sel.value && r.status !== sel.value));
     });
@@ -571,7 +578,7 @@
   function checkRow(r) {
     const row = el('div', `row row-${r.status}`);
     const top = el('div', 'row-top');
-    top.append(el('span', 'row-text', r.text), el('span', `status s-${r.status}`, r.status === 'missing' ? r.note : STATUS_TEXT[r.status] || r.status));
+    top.append(el('span', 'row-text', r.text), el('span', `status s-${r.status}`, statusText(r)));
     row.append(top);
     const kind = KIND_TEXT[r.kind];
     if (r.card) {
@@ -595,7 +602,7 @@
       );
       row.append(actions);
     } else {
-      row.append(el('div', 'muted', r.status === 'error' ? r.note : `${kind ? `${kind}. ` : ''}No custom label, Rename Tabs, Workbench or Data Translation entry has this text.`));
+      row.append(el('div', 'muted', r.status === 'error' ? r.note : `${kind ? `${kind}. ` : ''}${NO_ENTRY}`));
     }
     return row;
   }
@@ -1056,12 +1063,6 @@
 
   // ---------- target language ----------
 
-  // Salesforce language codes (end-user + common platform languages).
-  const LANGUAGES = [
-    'ar', 'bg', 'zh_CN', 'zh_TW', 'hr', 'cs', 'da', 'nl_NL', 'en_US', 'en_GB', 'en_AU', 'en_CA', 'et', 'fi', 'fr', 'fr_BE', 'fr_CA',
-    'de', 'de_AT', 'de_CH', 'el', 'he', 'hi', 'hu', 'in', 'ga', 'it', 'ja', 'kk', 'ko', 'lv', 'lt', 'ms', 'no', 'pl', 'pt_BR',
-    'pt_PT', 'ro', 'ru', 'sr', 'sk', 'sl', 'es', 'es_MX', 'sv', 'th', 'tr', 'uk', 'vi',
-  ];
   let targetLang = '';
   let lastLanguage = null;
 
@@ -1072,13 +1073,7 @@
     const orgDefault = language?.orgDefault || '';
     const wrap = el('label', 'lang', 'Translate into ');
     const sel = el('select', 'lang-select');
-    const codes = [...new Set([orgDefault, viewingFirst ? language?.user : null, ...LANGUAGES].filter(Boolean))];
-    const sorted = codes
-      .filter((c) => c !== orgDefault)
-      .sort((a, b) => langName(a).localeCompare(langName(b)));
-    if (orgDefault) sel.append(new Option(`${langName(orgDefault)} (org default)`, orgDefault));
-    sorted.forEach((code) => sel.append(new Option(`${langName(code)} (${code})`, code)));
-    sel.append(new Option('(choose on the page)', ''));
+    for (const [text, code] of languageOptions(orgDefault, viewingFirst ? language?.user : null)) sel.append(new Option(text, code));
     targetLang = (viewingFirst && language?.user) || orgDefault;
     sel.value = targetLang;
     sel.addEventListener('change', () => {
@@ -1106,15 +1101,6 @@
   function confidenceText(c) {
     // "Same text" (not "Exact match"): equal words do not prove this is where the text comes from.
     return { confirmed: 'Confirmed Location', 'confirmed-none': 'Not Translatable', exact: 'Same text', partial: 'Similar text', context: 'From page area' }[c] || c;
-  }
-
-  function langName(code) {
-    try {
-      // "standard" shows "English (United States)" instead of "American English".
-      return new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' }).of(code.replace('_', '-'));
-    } catch {
-      return code;
-    }
   }
 
   function el(tag, cls, text) {
