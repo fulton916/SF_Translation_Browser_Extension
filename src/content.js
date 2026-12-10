@@ -1406,7 +1406,7 @@
         inputs.find((i) => /record name/i.test(rowLabel(i))) ||
         (p.recordNameLabel ? inputs.find((i) => norm(i.value) === norm(p.recordNameLabel)) : null);
       if (input) {
-        mark(input.closest('tr') || input, false);
+        pointAt(input);
         focusInput(input);
       }
       toast(input ? 'Change the Record Name (marked), then Save.' : 'Change the Record Name field on this page, then Save.', !input);
@@ -1420,7 +1420,7 @@
       const byId = (i) => document.getElementById(`val___${i}`) || document.getElementById(`val___${i}-n`);
       const input = p.plural ? byId(1) || byLabel(/plural/i) : byId(0) || byLabel(/singular/i);
       if (input) {
-        mark(input.closest('tr') || input, false);
+        pointAt(input);
         focusInput(input);
       }
       toast(`Change the ${p.plural ? 'Plural' : 'Singular'} name${input ? ' (marked)' : ''}, then Save.`);
@@ -1444,7 +1444,7 @@
       toast(`Could not find the "${p.fieldLabel}" field on Step 2. Look for it in the list.`, true);
       return finish();
     }
-    mark(input.closest('tr') || input, false);
+    pointAt(input);
     focusInput(input);
     toast(`Found "${rowName(input) || p.fieldLabel}" (marked). Change it, then Save.`);
     finish();
@@ -1899,6 +1899,32 @@
         resolve();
       }
     });
+  }
+
+  /**
+   * Rename Tabs and Labels (issue #126): a thin border on the one field to change, and an arrow with "Update this"
+   * right after it. In the page's flow, so it pushes "Example: …" aside and covers nothing. No innerHTML (Trusted Types).
+   */
+  function pointAt(input) {
+    document.getElementById('sftl-pointer')?.remove(); // auto-fill can run a second time
+    const svgEl = (tag, attrs) => {
+      const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      return e;
+    };
+    const arrow = svgEl('svg', { width: 34, height: 20, viewBox: '0 0 34 20', 'aria-hidden': 'true' });
+    arrow.append(svgEl('path', { d: 'M2 10 L13 2 V7 H32 V13 H13 V18 Z', fill: '#ff9a3c' }));
+    const note = document.createElement('span');
+    note.textContent = 'Update this';
+    note.style.cssText = 'margin-left:4px;padding:3px 8px;border-radius:4px;background:#ff9a3c;color:#3a1d00;font:bold 12px/1.3 Arial,sans-serif';
+    const pointer = document.createElement('span');
+    pointer.id = 'sftl-pointer';
+    pointer.style.cssText = 'display:inline-flex;align-items:center;margin:0 8px;vertical-align:middle;white-space:nowrap';
+    pointer.append(arrow, note);
+    input.after(pointer);
+    input.style.outline = '2px solid #ff9a3c';
+    input.style.outlineOffset = '1px';
+    input.scrollIntoView({ block: 'center' });
   }
 
   // inside: Workbench rows fill a table that hides its overflow, so a box drawn outside the row loses an edge.
