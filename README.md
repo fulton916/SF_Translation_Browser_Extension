@@ -181,7 +181,7 @@ every frame it runs in (Lightning pages, Classic Setup pages in their frame, flo
 2. Rows that need work come first: **Admin work required**, and, when you view a language other than the org default,
    texts with no translation in it (**No French translation** on a custom label, **Shows the American English text** on a custom
    field, custom object, record type, custom picklist value or flow text whose text is its master text). Then **No match found**,
-   **Found** and **Owned by Salesforce**, each in page order.
+   **Found** and **Owned by Salesforce**, each in page order. **Show** lists only one of these kinds, with its count.
 3. Each row names its top card (where the text is translated) and has the same **Go to translation** or **Open …**
    button as that card. **Translate into** starts on the language you view. **Details** shows the whole card.
    A **No match found** row names the closest text in the org instead; its buttons are in **Details**.

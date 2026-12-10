@@ -548,8 +548,24 @@
     const list = el('div', 'list');
     for (const r of rows) list.append(checkRow(r));
     if (!rows.length) list.append(el('div', 'muted', 'No texts to check on this page.'));
-    panel.append(list, checkPageRow(true), checkFoot());
+    panel.append(checkFilter(rows, list, viewing), list, checkPageRow(true), checkFoot());
     return panel;
+  }
+
+  /** "Show": all rows or those of one status. Rows are hidden, not drawn again, so open details and typed text stay. */
+  function checkFilter(rows, list, viewing) {
+    const count = (status) => rows.filter((r) => r.status === status).length;
+    const statuses = ['admin', 'missing', 'nomatch', 'error', 'ok', 'salesforce'].filter(count);
+    if (statuses.length < 2) return ''; // nothing to choose between
+    const wrap = el('label', 'lang', 'Show ');
+    const sel = el('select', 'lang-select');
+    sel.append(new Option(`All (${rows.length})`, ''));
+    for (const s of statuses) sel.append(new Option(`${s === 'missing' ? `Not translated into ${langName(viewing)}` : STATUS_TEXT[s]} (${count(s)})`, s));
+    sel.addEventListener('change', () => {
+      rows.forEach((r, i) => (list.children[i].hidden = !!sel.value && r.status !== sel.value));
+    });
+    wrap.append(sel);
+    return wrap;
   }
 
   function checkRow(r) {
