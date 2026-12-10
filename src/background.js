@@ -463,7 +463,8 @@ async function checkPage(tab) {
         log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
         return null;
       });
-      await show({ phase: 'done', ...result, checkId });
+      // Again: a new check can start while this one is kept.
+      if (!run.replaced) await show({ phase: 'done', ...result, checkId });
     }
   } catch (e) {
     log('error', 'check-page', e.message || String(e), { page: pathOf(tab.url), stack: e.stack });
