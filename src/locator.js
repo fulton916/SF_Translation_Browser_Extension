@@ -1644,6 +1644,16 @@ function builderTextResult(org, pc) {
 }
 
 /**
+ * The child object whose lookup field names a related list: { name, label }. The describe of the parent names a
+ * custom lookup on Activity "LookedUpFromActivity"; the field, its translations and the Workbench rows are on
+ * Activity (dev org, Dec 2026: a save to LookedUpFromActivity cannot be read back).
+ */
+function relatedListObject(org, c) {
+  if (c.childSObject === 'LookedUpFromActivity') return { name: 'Activity', label: 'Activity' };
+  return { name: c.childSObject, label: c.objectLabel || (org.objects || []).find((o) => o.name === c.childSObject)?.label || c.childSObject };
+}
+
+/**
  * A related list whose label was typed (e.g. a Dynamic Related List "Demo Parts"
  * on an Opportunity page): with the label cleared, the list shows its standard title, which is translated.
  */
@@ -1652,12 +1662,12 @@ function relatedListFallbackStep(org, pc) {
   const api = String(pc.props?.relatedListApiName || '');
   const c = pc.child;
   if (c?.childSObject && c.field) {
-    const objectLabel = c.objectLabel || (org.objects || []).find((o) => o.name === c.childSObject)?.label || c.childSObject;
+    const { name: object, label: objectLabel } = relatedListObject(org, c);
     // A managed package's lookup field (acme__…) is translated in Workbench → Override.
     const pkg = namespaceOf(c.field);
     const tool = pkg ? `Translation Workbench → Override (package ${pkg})` : 'Translation Workbench';
     return [
-      `Or clear the ${pcKind(pc).field} → Save: the list then shows the Related List Label of the lookup field ${c.fieldLabel || c.field} on ${objectLabel} (${c.childSObject}.${c.field}), which is translated in ${tool} → Custom Field → ${objectLabel} → Related List Label.`,
+      `Or clear the ${pcKind(pc).field} → Save: the list then shows the Related List Label of the lookup field ${c.fieldLabel || c.field} on ${objectLabel} (${object}.${c.field}), which is translated in ${tool} → Custom Field → ${objectLabel} → Related List Label.`,
     ];
   }
   if (api && !/__r$/.test(api)) {
@@ -1739,21 +1749,21 @@ function standardRelatedList(org, results, add, pc) {
 function customRelatedList(org, results, add, pc) {
   const c = pc.child;
   if (!c?.childSObject || !c.field) return false;
-  const objectLabel = c.objectLabel || (org.objects || []).find((o) => o.name === c.childSObject)?.label || c.childSObject;
+  const { name: object, label: objectLabel } = relatedListObject(org, c);
   const fieldLabel = c.fieldLabel || c.field;
   // Another language: the Workbench row is the field's master label (master describe of the child object).
   const masterLabel = isDefaultLanguage(org) ? null : masterField(org, c.childSObject, c.field)?.label || null;
   const row = isDefaultLanguage(org) ? fieldLabel : labelAndApi(masterLabel || fieldLabel, c.field);
   add({
-    key: `rellist:${c.childSObject}.${c.field}`,
+    key: `rellist:${object}.${c.field}`,
     confidence: 'confirmed',
-    title: `Related list label of ${c.childSObject}.${c.field}`,
+    title: `Related list label of ${object}.${c.field}`,
     subtitle: `${pc.props.relatedListApiName}${onPage(pc)}`,
-    ...workbench(org, { component: 'Custom Field', object: c.childSObject, objectLabel, aspect: 'Related List Label', row, rows: [masterLabel, fieldLabel, c.field], pkg: namespaceOf(c.field) }),
-    copy: `${c.childSObject}.${c.field}`,
+    ...workbench(org, { component: 'Custom Field', object, objectLabel, aspect: 'Related List Label', row, rows: [masterLabel, fieldLabel, c.field], pkg: namespaceOf(c.field) }),
+    copy: `${object}.${c.field}`,
     notes: [
       `The title comes from the lookup field ${fieldLabel} on ${objectLabel}: its Related List Label.`,
-      objectManagerNote(org, 'Master text', { name: c.childSObject, label: objectLabel }, { name: c.field, label: fieldLabel }, 'Edit → Related List Label'),
+      objectManagerNote(org, 'Master text', { name: object, label: objectLabel }, { name: c.field, label: fieldLabel }, 'Edit → Related List Label'),
     ],
   });
   demoteSameTextLabels(results, 'this related list title comes from a lookup field, not from a custom label.');

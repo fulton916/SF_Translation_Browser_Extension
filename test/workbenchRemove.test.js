@@ -30,6 +30,7 @@ const CARDS = [
   [top('Coat Color'), 'fieldLabel', { component: 'CustomFieldDefinition', componentLabel: 'Custom Field', object: 'Demo_Gadget__c', aspect: 'master', rows: ['Coat Color'] }],
   [top('Pick the coat color.'), 'fieldHelp', { component: 'CustomFieldDefinition', componentLabel: 'Custom Field', object: 'Demo_Gadget__c', aspect: 'help', rows: ['Coat Color'] }],
   [wb('field:Demo_Gadget__c.Demo_Owner__c', 'Custom Field', { component: 'CustomFieldDefinition', object: 'Demo_Gadget__c', aspect: 'relationshiplabel', rows: ['Owner'] }), 'relationshipLabel', { componentLabel: 'Custom Field', object: 'Demo_Gadget__c', aspect: 'relationshiplabel', rows: ['Owner'] }],
+  [wb('rellist:Demo_Gadget__c.Demo_Account__c', 'Custom Field', { component: 'CustomFieldDefinition', object: 'Demo_Gadget__c', aspect: 'relationshiplabel', rows: ['Gadget Account', 'Demo_Account__c'] }), 'relationshipLabel', { componentLabel: 'Custom Field', object: 'Demo_Gadget__c', aspect: 'relationshiplabel', rows: ['Gadget Account', 'Demo_Account__c'] }],
   [top('Matte Look'), 'picklistValue', { component: 'PicklistMaster', componentLabel: 'Picklist Value', object: 'Demo_Gadget__c', parent: 'Finish', rows: ['Matte Look', 'Matte'] }],
   [top('Deluxe Gadget'), 'recordType', { component: 'RecordType', componentLabel: 'Record Type', object: 'Demo_Gadget__c', aspect: 'master', rows: ['Deluxe Gadget'] }],
   [top('Shipped gadgets need a coat color.'), 'validationRule', { component: 'ValidationFormula', componentLabel: 'Validation Error Message', object: 'Demo_Gadget__c', rows: ['Demo_Color_Required', 'Shipped gadgets need a coat color.'] }],
@@ -41,7 +42,7 @@ const CARDS = [
 ];
 
 test('Remove opens the Translate page at the one value, for each kind', () => {
-  assert.deepEqual([...new Set(CARDS.map(([r]) => workbenchTarget(r)?.kind))], CARDS.map(([, kind]) => kind), 'each card is the kind it stands for');
+  assert.deepEqual(CARDS.map(([r]) => workbenchTarget(r)?.kind), CARDS.map(([, kind]) => kind), 'each card is the kind it stands for');
   for (const [r, kind, want] of CARDS) {
     const link = workbenchRemoveLink(r.goto, 'fr');
     assert.ok(link, kind);

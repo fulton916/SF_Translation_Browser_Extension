@@ -139,14 +139,14 @@ The report lists missing translations by default. **Show** switches to translate
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
-the org's own: custom field labels and help texts, picklist values of custom fields and global value sets, record types, validation messages, layout
+the org's own: custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, layout
 sections, quick actions, buttons and links, web tabs, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
 saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
 editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
-**Go to translation**. Related list labels, custom object tabs, standard fields and renamed standard objects
+**Go to translation**. Custom object tabs, standard fields and renamed standard objects
 and fields have **Go to translation** only. Running the report itself changes nothing in the org.
 
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
@@ -204,13 +204,14 @@ To test a language, switch to it first (**Switch my language**), then check the 
 
 ### Edit a Translation Workbench translation in the panel
 
-1. On a Translation Workbench card (custom field label or help text, picklist value, record type, action,
-   validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
+1. On a Translation Workbench card (custom field label or help text, related list title, picklist value, record type,
+   action, validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
    Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
    Opportunity Stage: a global value set value is saved once for every field that uses the set, and a standard
-   picklist value in its standard value set.
+   picklist value in its standard value set. A related list title is the **Related List Label** of the lookup
+   field on the child object.
 2. Type the translation and click **Save**. The count under the box shows the characters typed and the limit
    for that kind of text (see the table below). Save is off while the box is empty, unchanged or over the limit,
    and the message under the box names the limit. Only that one translation is saved: the other translations of the object
@@ -223,8 +224,7 @@ To test a language, switch to it first (**Switch my language**), then check the 
    double-click the translation cell, delete all the text, click **Save**. Back on the panel's tab, the editor
    reads the value again: **No translation yet** and "Removed" once it is gone. **Check again** reads it on demand.
 5. Not offered for package items that are translated on the Override page, standard fields (Rename Tabs and Labels),
-   package global value sets, standard apps, buttons and links, and related list
-   titles (**Related List Label**): use **Go to translation** for those.
+   package global value sets, standard apps, and buttons and links: use **Go to translation** for those.
 
 Length limits of Workbench translations. The panel and the report's **Save** use the same table. Each limit is
 the one on Salesforce's own Translate page; for flow texts it is the one the Metadata API enforces. The Metadata
