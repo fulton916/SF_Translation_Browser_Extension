@@ -105,6 +105,49 @@ test('#109: last resort is the longest row name that starts the label at a word 
   assert.equal(find([], ['Phone'], 'Phone'), -1);
 });
 
+// Issue #122: labels another object's Step 2 row holds (dev org: the row was renamed and these labels changed).
+test('#122: Account Name on a Contact opens Account\'s page and finds its row', () => {
+  const objects = [{ name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false }];
+  for (const o of ['Contact', 'Opportunity', 'Case', 'Contract', 'Order']) {
+    const d = describe(o, o, [field('AccountId', 'Account ID', 'reference')]);
+    const r = marked(d, 'AccountId', 'Account Name', ACCOUNT, { orgData: { ...org, objects } });
+    assert.equal(r.id, 'faccount_name0', o);
+    assert.match(decodeURIComponent(buildGotoUrl(r.card.goto, 'fr', 'en_US').path), /RenameTabStageManager\?id=Account&l=fr/, o);
+    assert.ok(r.card.steps.some((s) => s.includes('find the "Accounts" row')), o);
+    assert.equal(r.card.steps.at(-1), 'Step 2 page: find "Account Name", change it, then Save', o);
+    assert.ok(r.card.notes.some((n) => n.startsWith('This label belongs to the Account object.')), o);
+  }
+});
+
+test('#122: the other borrowed labels open the object that holds them', () => {
+  const cases = [
+    ['Case', 'ContactId', 'Contact ID', 'Contact Name', 'Contact'],
+    ['Case', 'ContactPhone', 'Contact Phone', 'Contact Phone', 'Contact'],
+    ['Case', 'ContactEmail', 'Contact Email', 'Contact Email', 'Contact'],
+    ['Case', 'ContactMobile', 'Contact Mobile', 'Contact Mobile', 'Contact'],
+    ['Contact', 'LeadSource', 'Lead Source', 'Lead Source', 'Lead'],
+    ['Opportunity', 'LeadSource', 'Lead Source', 'Lead Source', 'Lead'],
+    ['Order', 'ContractId', 'Contract ID', 'Contract Number', 'Contract'],
+  ];
+  const list = rows([['fphone_contact', 'Phone'], ['femail_contact', 'Email'], ['fname_contact', 'Name'], ['x', 'Contact Account'], ...[...new Set(cases.map((c) => c[3]))].map((l) => [l, l])]);
+  for (const [o, name, api, shown, owner] of cases) {
+    const r = marked(describe(o, o, [field(name, api)]), name, shown, list);
+    assert.equal(r.id, shown, `${o}.${name}`);
+    assert.equal(r.card.goto.object, owner, `${o}.${name}`);
+  }
+});
+
+test('#122: a renamed borrowed label still names the row by the original name', () => {
+  const r = marked(describe('Order', 'Order', [field('ContractId', 'SAP Contract Number')]), 'ContractId', 'SAP Contract Number', rows([['fcontract_number', 'Contract Number', 'SAP Contract Number']]));
+  assert.equal(r.id, 'fcontract_number');
+  assert.equal(r.card.steps.at(-1), 'Step 2 page: find "Contract Number", change it, then Save');
+});
+
+test('#122: where it is not proven (Asset, Lead itself) the card keeps its own object', () => {
+  assert.equal(marked(describe('Asset', 'Asset', [field('AccountId', 'Account ID', 'reference')]), 'AccountId', 'Account', []).card.goto.object, 'Asset');
+  assert.equal(marked(describe('Lead', 'Lead', [field('LeadSource', 'Lead Source')]), 'LeadSource', 'Lead Source', []).card.goto.object, 'Lead');
+});
+
 test('#109: renameRow.js is loaded before content.js, in the manifest and for Check this page', () => {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
   const js = JSON.parse(read('manifest.json')).content_scripts[0].js;

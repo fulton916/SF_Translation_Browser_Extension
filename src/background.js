@@ -318,8 +318,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+/**
+ * A custom label's target with the translations it has now: a card or a Check this page row can be older than a
+ * translation added since, and would open New for it. The org does not answer: the target as it is.
+ */
+async function currentGoto(goto, url) {
+  if (goto?.page !== 'label') return goto;
+  try {
+    const rows = await loadLabelTranslations(await getSession(url), '', [goto.labelId]);
+    return { ...goto, existing: Object.fromEntries(rows.map((r) => [r.Language, r.Id])) };
+  } catch {
+    return goto;
+  }
+}
+
 async function openTranslation({ goto, lang, orgDefault }, fromTab) {
-  const built = buildGotoUrl(goto, lang, orgDefault);
+  const built = buildGotoUrl(await currentGoto(goto, fromTab.url), lang, orgDefault);
   if (!built) throw new Error('No direct page for this result.');
   return openBuilt(built, fromTab, { goto, lang: lang || null });
 }

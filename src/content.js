@@ -1370,8 +1370,8 @@
       return;
     }
     const want = norm(p.tabLabel);
-    const link = [...document.querySelectorAll('a')]
-      .filter((a) => /^edit$/i.test(a.textContent.trim()))
+    // The Edit link by its address: its text is in the language viewed ("Modifier" in French, dev org, Dec 2026).
+    const link = [...document.querySelectorAll('a[href*="RenameEntityUi/e"], a[href*="RenameEntityUi%2Fe"], a[href*="RenameTabStageManager"]')]
       .find((a) => [...(a.closest('tr')?.cells || [])].some((c) => norm(c.innerText) === want));
     const href = decodeURIComponent(link?.getAttribute('href') || '');
     // A custom object's row (dev org, Nov 2026): Edit opens /_ui/core/i18n/entity/RenameEntityUi/e?id=01I…&Language=…

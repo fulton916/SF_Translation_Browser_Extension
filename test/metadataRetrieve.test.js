@@ -200,7 +200,9 @@ test('Cancel stops the report, also while it waits for the retrieve, and keeps n
 });
 
 test('a read with no answer is given up after the time limit: the report names the part and goes on', async () => {
-  const { out } = await report({ hang: (u) => /FROM RecordType/.test(u), session: { limitMs: 60 } });
+  // Node's AbortSignal.timeout does not keep the process alive, as an open request in a browser does.
+  const alive = setInterval(() => {}, 1000);
+  const { out } = await report({ hang: (u) => /FROM RecordType/.test(u), session: { limitMs: 60 } }).finally(() => clearInterval(alive));
   assert.deepEqual(out.warnings, ['Record types on standard objects not checked: Salesforce did not answer within 0.06 seconds']);
   assert.ok(out.items.length > 0);
 });
