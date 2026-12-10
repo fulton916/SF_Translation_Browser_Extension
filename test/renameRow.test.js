@@ -77,6 +77,16 @@ test('#109: a page label no rule knows ("Lead Status", API label "Status") finds
   assert.equal(marked(d, 'Name', 'Name', LEAD).id, 'fname_lead');
 });
 
+test('#109: the clicked label wins over a shorter label the rules guess; a highlighted part of it does not', () => {
+  const d = describe('Account', 'Account', [field('Rating', 'Account Rating'), field('Phone', 'Account Phone')]);
+  const both = rows([['frating_account', 'Rating'], ['faccount_rating', 'Account Rating'], ['fphone_account', 'Phone']]);
+  assert.equal(marked(d, 'Rating', 'Account Rating', both).id, 'faccount_rating');
+  assert.equal(marked(d, 'Rating', 'Rating', both).id, 'frating_account');
+  const part = marked(d, 'Phone', 'hone', both);
+  assert.equal(part.id, 'fphone_account');
+  assert.ok(!part.card.steps.at(-1).includes('"hone"'));
+});
+
 test('#109: a field with no row on the page marks nothing', () => {
   const d = describe('Lead', 'Lead', [field('IsPriorityRecord', 'Important', 'boolean')]);
   assert.equal(marked(d, 'IsPriorityRecord', 'Important', LEAD).id, null);

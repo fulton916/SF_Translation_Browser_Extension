@@ -2727,11 +2727,13 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   for (const cf of pageLabel ? confirmedFields : []) {
     // Every card of the field: a similar-text one can be listed beside the confirmed one.
     for (const r of results.filter((x) => x.key === `field:${cf}` && x.goto?.shownLabels)) {
-      r.goto = { ...r.goto, shownLabels: [...new Set([...r.goto.shownLabels, pageLabel])] };
+      const { fieldLabel, shownLabels } = r.goto;
+      // A whole label goes first. Highlighted text can be a part of it ("hone"): that is only a last try.
+      const whole = normalize(pageLabel).includes(normalize(fieldLabel)) || shownLabels.some((l) => normalize(l) === normalize(pageLabel));
+      r.goto = { ...r.goto, shownLabels: [...new Set(whole ? [pageLabel, ...shownLabels] : [...shownLabels, pageLabel])] };
       // The card names the same row: "Phone", not "Account Phone". In another language the row names are not the page's.
-      const api = `find "${r.goto.fieldLabel}", change it`;
-      if (isDefaultLanguage(org) && normalize(pageLabel) !== normalize(r.goto.fieldLabel)) {
-        r.steps = r.steps.map((s) => s.replace(api, () => `find "${pageLabel}" (API label "${r.goto.fieldLabel}"), change it`));
+      if (whole && isDefaultLanguage(org) && normalize(pageLabel) !== normalize(fieldLabel)) {
+        r.steps = r.steps.map((s) => s.replace(`find "${fieldLabel}", change it`, () => `find "${pageLabel}" (API label "${fieldLabel}"), change it`));
       }
     }
   }
