@@ -12,7 +12,8 @@ import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
-import { CHANGE, RUNS_PREFIX, changeKey, compareRun, keepSnapshot, notCheckedParts, optionsKey, runsKey } from './reportCompare.js';
+import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
+import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, saveWorkbenchTranslation } from './sfApi.js';
 import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, tooLongMessage, typedLength, withSaved } from './reportSave.js';
@@ -36,8 +37,8 @@ let busy = false; // a run or an access read is going on
 let stop = null; // AbortController of the read that is going on (issue #120)
 let cancelled = false; // Cancel was clicked during it
 let runId = 0; // a new run drops what an older run's access read returns
-// What changed since the last run (issue #76). `kept`: { at, entries, saved } with the runs kept in chrome.storage.local
-// before this run (entries: code -> entry) and what this run added (saved); null: nothing to compare or keep.
+// What changed since the last run (issue #76). `kept`: { at, runs }: this run's time and the runs kept in
+// chrome.storage.local before it (reportRuns.js readRuns); null: nothing to compare or keep.
 let kept = null;
 let compared = new Map(); // optionsKey -> compareRun result of this run
 let forgotten = false; // "Forget earlier runs" was clicked after this run
@@ -113,7 +114,7 @@ async function loadChoices() {
     if (!languages.length) notice('warn', NO_LANGUAGES);
     else showChoices(languages, languages.length === 1 ? [languages[0].code] : []);
     // Runs kept earlier can be forgotten without running the report first.
-    $('forget').disabled = !(orgId && (await keptRunKeys(orgId).catch(() => [])).length);
+    $('forget').disabled = !(orgId && (await keptRunKeys(chrome.storage.local, orgId).catch(() => [])).length);
   } catch (e) {
     notice('error', e.message || String(e));
     log('error', e.message || String(e));
@@ -307,9 +308,7 @@ async function loadScope() {
 async function readKept(forReport, at) {
   if (!forReport.orgId || !forReport.languages.length) return;
   try {
-    const keys = forReport.languages.map((l) => runsKey(forReport.orgId, l.code));
-    const got = await chrome.storage.local.get(keys);
-    kept = { at, entries: Object.fromEntries(forReport.languages.map((l) => [l.code, got[runsKey(forReport.orgId, l.code)]]).filter(([, e]) => e)), saved: {} };
+    kept = { at, runs: await readRuns(chrome.storage.local, forReport.orgId, forReport.languages.map((l) => l.code)) };
   } catch (e) {
     notice('warn', `Earlier runs not read, so this run shows no changes: ${e.message || e}`);
     log('warn', `Report compare: earlier runs not read: ${e.message || e}`);
@@ -331,19 +330,16 @@ async function compareAndKeep(forReport, forScope) {
         return [l.code, !a || (a.users && (!a.access || a.unchecked.length)) ? [SCOPE_PART] : []];
       }))
     : {};
-  const out = compareRun({ entries: kept.entries, items: rows, languages: forReport.languages, options, notChecked: notCheckedParts(forReport.warnings), notCheckedByLanguage, at: kept.at });
+  const out = compareRun({ entries: kept.runs.entries, items: rows, languages: forReport.languages, options, notChecked: notCheckedParts(forReport.warnings), notCheckedByLanguage, at: kept.at });
   compared.set(key, out);
   fillTypes();
-  const save = {};
-  for (const [code, snapshot] of Object.entries(out.snapshots)) {
-    kept.saved[code] = keepSnapshot(kept.saved[code] || kept.entries[code], snapshot);
-    save[runsKey(forReport.orgId, code)] = kept.saved[code];
-  }
+  const store = chrome.storage.local;
   try {
-    await chrome.storage.local.set(save);
+    const written = await writeRuns(store, kept.runs, out.snapshots);
     // "Forget earlier runs" was clicked while this run was being kept: forget it too.
-    if (forgotten) return void (await chrome.storage.local.remove(Object.keys(save)));
+    if (forgotten) return void (await store.remove(written));
     $('forget').disabled = false;
+    await dropUnusedLists(store, forReport.orgId).catch((e) => log('warn', `Report compare: unused lists not removed: ${e.message || e}`));
   } catch (e) {
     notice('warn', `This run is not kept, so the next run cannot show what changed: ${e.message || e}`);
     log('warn', `Report compare: run not kept: ${e.message || e}`);
@@ -355,25 +351,18 @@ async function compareAndKeep(forReport, forScope) {
   else showChanges();
 }
 
-/** The storage keys of an org's kept runs, every language. */
-async function keptRunKeys(org) {
-  const store = chrome.storage.local;
-  const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
-  return names.filter((k) => k.startsWith(`${RUNS_PREFIX}${org}:`));
-}
-
 /** "Forget earlier runs": removes this org's kept runs from this computer. */
 async function forgetRuns() {
   if (!orgId) return;
   $('forget').disabled = true;
   try {
-    const keys = await keptRunKeys(orgId);
+    const keys = await keptRunKeys(chrome.storage.local, orgId);
     await chrome.storage.local.remove(keys);
     kept = null;
     compared = new Map();
     forgotten = true;
     if ($('f-show').value === 'changed') $('f-show').value = 'missing';
-    log('info', `Report compare: forgot ${keys.length} kept ${keys.length === 1 ? 'language' : 'languages'} of this org`);
+    log('info', `Report compare: forgot the kept runs of this org (${keys.length} storage ${keys.length === 1 ? 'key' : 'keys'})`);
     if (report?.items.length) renderRows();
     else showChanges();
   } catch (e) {
