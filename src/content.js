@@ -1296,7 +1296,7 @@
 
   // A standard object's rename page, and a custom object's (one page, no Step 2).
   const RENAME_EDIT_PAGES = /^\/(_ui\/common\/i18n\/RenameTabStageManager|_ui\/core\/i18n\/entity\/RenameEntityUi\/e)/;
-  const AUTOFILL_PAGES = /^\/(i18n\/(TranslationWorkbench|LabelWorkbenchOverride)\.apexp|_ui\/common\/i18n\/RenameTabStageManager|_ui\/core\/i18n\/entity\/RenameEntityUi\/e|ui\/setup\/RenameTabPage|01j\/e|lightning\/r\/)/;
+  const AUTOFILL_PAGES = /^\/(i18n\/(TranslationWorkbench|LabelWorkbenchOverride)\.apexp|_ui\/common\/i18n\/RenameTabStageManager|_ui\/core\/i18n\/entity\/RenameEntityUi\/e|ui\/setup\/RenameTabPage|01j\w*\/e|lightning\/r\/)/;
   if (AUTOFILL_PAGES.test(location.pathname)) {
     chrome.runtime.sendMessage({ type: 'sftl:pending' }, (p) => {
       if (chrome.runtime.lastError || !p) return;
@@ -1343,18 +1343,35 @@
     if (p.page === 'workbench' && /^\/i18n\/(TranslationWorkbench|LabelWorkbenchOverride)/.test(path)) return fillWorkbench(p);
     if (p.page === 'dataTranslation' && path.startsWith('/lightning/r/') && window.top === window) return fillDataTranslation(p);
     if (p.page === 'labelNew' && path.startsWith('/01j/e')) return fillLabelNew(p);
+    if (p.page === 'labelEdit' && /^\/01j\w+\/e/.test(path)) return fillLabelEdit();
     if (p.page === 'renameHome' && path.startsWith('/ui/setup/RenameTabPage')) return fillRenameHome(p);
     if (RENAME_EDIT_PAGES.test(path)) return fillRenameStage(p);
   }
 
   async function fillLabelNew(p) {
     const sel = await waitFor(() => document.getElementById('Language'), 8000);
-    const ok = setSelect(sel, [p.lang]);
+    const ok = !!p.lang && setSelect(sel, [p.lang]);
     if (ok) sel.dispatchEvent(new Event('change', { bubbles: true }));
-    const value = document.getElementById('Value');
-    if (value) mark(value, true);
-    toast(ok ? `Language set to ${p.lang}. Type the translation, then Save.` : `${p.lang} is not an active language here. Pick one, then Save.`, !ok);
+    pointAtLabelText();
+    if (!p.lang) toast('Pick the Language, type the translation, then Save.');
+    else toast(ok ? `Language set to ${p.lang}. Type the translation, then Save.` : `${p.lang} is not an active language here. Pick one, then Save.`, !ok);
     finish();
+  }
+
+  /** An existing translation: its language is fixed, only the text can change. */
+  async function fillLabelEdit() {
+    const value = await waitFor(() => document.getElementById('Value'), 8000).catch(() => null);
+    pointAtLabelText();
+    // No box: Salesforce does not let this user edit this translation.
+    toast(value ? 'Change the translation, then Save.' : 'This page has no Translation Text box, so the translation cannot be changed here.', !value);
+    finish();
+  }
+
+  function pointAtLabelText() {
+    const value = document.getElementById('Value');
+    if (!value) return;
+    pointAt(value);
+    focusInput(value);
   }
 
   async function fillRenameHome(p) {
@@ -1902,8 +1919,8 @@
   }
 
   /**
-   * Rename Tabs and Labels (issue #126): a thin border on the one field to change, and an arrow with "Update this"
-   * right after it. In the page's flow, so it pushes "Example: …" aside and covers nothing. No innerHTML (Trusted Types).
+   * Rename Tabs and Labels (issue #126) and custom label translations (issue #131): a thin border on the one
+   * field to change, and an arrow with "Update this" right after it. In the page's flow, so it pushes "Example: …" aside and covers nothing. No innerHTML (Trusted Types).
    */
   function pointAt(input) {
     document.getElementById('sftl-pointer')?.remove(); // auto-fill can run a second time
@@ -1925,6 +1942,7 @@
     input.after(pointer);
     input.style.outline = '2px solid #ff9a3c';
     input.style.outlineOffset = '1px';
+    if (input.tagName === 'TEXTAREA') input.style.verticalAlign = 'middle'; // else the arrow sits at its bottom edge
     input.scrollIntoView({ block: 'center' });
   }
 

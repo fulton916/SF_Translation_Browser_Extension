@@ -227,7 +227,7 @@ test('custom labels: untranslated per language; package labels and labels writte
   assert.deepEqual(fr.map((i) => [i.name, i.translated]), [['Demo_Hello', true], ['Demo_Bye', false]]);
   assert.deepEqual(fr.map((i) => i.translation), ['Bonjour', null]);
   // A translated label opens its translation to edit; an untranslated one the New screen.
-  assert.equal(buildGotoUrl(fr[0].goto, 'fr').autofill, null);
+  assert.deepEqual(buildGotoUrl(fr[0].goto, 'fr').autofill, { page: 'labelEdit', lang: 'fr' });
   assert.match(buildGotoUrl(fr[0].goto, 'fr').path, /0Ap000000000001AAA/);
   const bye = fr[1];
   assert.equal(bye.master, 'Bye');
