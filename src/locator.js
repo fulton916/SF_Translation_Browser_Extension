@@ -82,8 +82,8 @@ export function buildGotoUrl(goto, lang, orgDefault) {
     // Value, not a translation. Open the label so it can be edited. Package labels keep the override path.
     if (lang && lang === goto.masterLanguage && !goto.namespace) return { path: SETUP.customLabel(goto.labelId), autofill: null, masterEdit: true };
     const existingId = lang && goto.existing?.[lang];
-    if (existingId) return { path: DEEP.labelEditTranslation(existingId), autofill: null };
-    return { path: DEEP.labelNewTranslation(goto.labelId), autofill: lang && lang !== goto.masterLanguage ? { page: 'labelNew', lang } : null };
+    if (existingId) return { path: DEEP.labelEditTranslation(existingId), autofill: { page: 'labelEdit', lang } };
+    return { path: DEEP.labelNewTranslation(goto.labelId), autofill: { page: 'labelNew', lang: lang && lang !== goto.masterLanguage ? lang : null } };
   }
   if (goto.page === 'rename') {
     const l = lang || orgDefault || 'en_US';

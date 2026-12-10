@@ -298,6 +298,10 @@ test('buildGotoUrl: custom label → New translation, or Edit when one exists', 
   assert.equal(decodeURIComponent(buildGotoUrl(g, 'fr').path), '/lightning/setup/ExternalStrings/page?address=/01j/e?Parent=101000000000001');
   assert.deepEqual(buildGotoUrl(g, 'fr').autofill, { page: 'labelNew', lang: 'fr' });
   assert.equal(decodeURIComponent(buildGotoUrl(g, 'es').path), '/lightning/setup/ExternalStrings/page?address=/01j000000000001/e');
+  // Issue #131: both pages get the arrow; with no language to pick, the New page still does.
+  assert.deepEqual(buildGotoUrl(g, 'es').autofill, { page: 'labelEdit', lang: 'es' });
+  assert.deepEqual(buildGotoUrl({ ...g, masterLanguage: 'en_US', namespace: 'acme' }, 'en_US').autofill, { page: 'labelNew', lang: null });
+  assert.equal(buildGotoUrl({ ...g, masterLanguage: 'en_US', namespace: null }, 'en_US').autofill, null, "the label's own page has no text box");
 });
 
 test('buildGotoUrl: workbench carries filters for auto-fill', () => {
