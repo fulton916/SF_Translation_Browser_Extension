@@ -209,6 +209,27 @@ test('Check this page in a new tab: the list is kept, opened by its id, and Go t
   }
 });
 
+test('Go to translation of a custom label opens the translation it has now, not the one it had when its card was made', async () => {
+  const { tabs } = globalThis.chrome;
+  const create = tabs.create;
+  const opened = [];
+  tabs.create = async (o) => (opened.push(decodeURIComponent(o.url)), { id: 98 });
+  const LABEL = '101000000000001AAA';
+  const saved = (rows) => org((u) => (u.includes('ExternalStringLocalization') && u.includes(LABEL) ? json(200, { done: true, records: rows }) : null));
+  const go = (existing) => send({ type: 'sftl:goto', goto: { page: 'label', labelId: LABEL, masterLanguage: 'en_US', existing }, lang: 'de', orgDefault: 'en_US' }).response;
+  try {
+    saved([{ Id: '9QS000000000001AAA', ExternalStringId: LABEL, Language: 'de', Value: 'Hallo' }]);
+    await go({}); // added since
+    saved([]);
+    await go({ de: '9QS000000000001AAA' }); // removed since
+    org(() => json(500, null));
+    await go({ de: '9QS000000000001AAA' }); // the org does not answer
+    assert.deepEqual(opened.map((u) => u.includes('9QS000000000001AAA')), [true, false, true]);
+  } finally {
+    tabs.create = create;
+  }
+});
+
 test('the panel gets its two font weights byte for byte; an unreadable font is an empty list', async () => {
   const file = (url) => new URL(`../${url.replace('chrome-extension://test/', '')}`, import.meta.url);
   const before = globalThis.fetch;
