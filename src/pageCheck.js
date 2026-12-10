@@ -5,8 +5,8 @@
 // time with the same lookup as a right-click (background.js), one row per text. Pure, so it is unit tested.
 import { normalize, languageName, SOURCE, htmlLines, htmlToText } from './locator.js';
 
-/** Most texts one check looks up: a busy record page shows about 100. */
-export const CHECK_LIMIT = 150;
+/** Most texts one check looks up: a busy record page shows about 100, the busiest several hundred. */
+export const CHECK_LIMIT = 500;
 /** Lookups at the same time. Each is a few API calls, most of them cached after the first text. */
 export const CHECK_CONCURRENCY = 6;
 /** How long a text's result is reused by the next check of a page in the same place ("Check again" reads anew). */
