@@ -31,6 +31,7 @@ let session = null;
 let access = null; // "Only what … users can see": Map code → loadLanguageAccess entry, read when first turned on
 let scoped = null; // scopeItems(report.items, access)
 let choices = null; // the active languages to choose from (issue #119): [{ code, name }], null until read
+let orgId = null; // the org's Id, read with the languages
 let busy = false; // a run or an access read is going on
 let runId = 0; // a new run drops what an older run's access read returns
 // What changed since the last run (issue #76). `kept`: { at, entries, saved } with the runs kept in chrome.storage.local
@@ -45,6 +46,8 @@ const drafts = new Map(); // rowKey → text typed and not saved yet
 const rowStates = new Map(); // rowKey → { state: 'waiting' | 'saving' | 'error', text }
 
 const ORG_NOTE = 'Running the report changes nothing in the org. Save on a row writes that one translation.';
+
+const NO_LANGUAGES = 'No active languages besides the org default. Setup → Translation Language Settings adds and activates them.';
 
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
@@ -67,23 +70,12 @@ async function loadChoices() {
   try {
     session = await getSession(origin + '/');
     $('org').textContent = `${session.host} · ${ORG_NOTE}`;
-    const { languages } = await loadActiveLanguages(session);
-    if (!languages.length) notice('warn', 'No active languages besides the org default. Setup → Translation Language Settings adds and activates them.');
-    else {
-      choices = languages;
-      $('pick-list').replaceChildren(
-        ...languages.map((l) => {
-          const label = el('label');
-          const box = el('input');
-          box.type = 'checkbox';
-          box.value = l.code;
-          box.checked = languages.length === 1;
-          label.append(box, el('span', null, `${l.name} (${l.code})`));
-          return label;
-        })
-      );
-      $('pick').hidden = false;
-    }
+    const { orgId: id, languages } = await loadActiveLanguages(session);
+    orgId = id;
+    if (!languages.length) notice('warn', NO_LANGUAGES);
+    else showChoices(languages, languages.length === 1 ? [languages[0].code] : []);
+    // Runs kept earlier can be forgotten without running the report first.
+    $('forget').disabled = !(orgId && (await keptRunKeys(orgId).catch(() => [])).length);
   } catch (e) {
     notice('error', e.message || String(e));
     log('error', e.message || String(e));
@@ -92,6 +84,23 @@ async function loadChoices() {
     $('run').textContent = choices ? 'Run report' : 'Try again';
     setBusy(false);
   }
+}
+
+/** Lists the languages as checkboxes, with `ticked` (codes) on. */
+function showChoices(languages, ticked) {
+  choices = languages;
+  $('pick-list').replaceChildren(
+    ...languages.map((l) => {
+      const label = el('label');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.value = l.code;
+      box.checked = ticked.includes(l.code);
+      label.append(box, el('span', null, `${l.name} (${l.code})`));
+      return label;
+    })
+  );
+  $('pick').hidden = false;
 }
 
 const pickBoxes = () => [...$('pick-list').querySelectorAll('input')];
@@ -126,6 +135,7 @@ async function run() {
       seconds: secs,
       warnings: report.warnings,
     });
+    showChoices(report.active, only); // a language activated or deactivated since the page opened
     render();
     await readKept(report, started);
     await compareAndKeep(report, false);
@@ -160,7 +170,7 @@ function showRun() {
 function render() {
   for (const w of report.warnings) notice('warn', w);
   if (!report.languages.length) {
-    notice('warn', 'The chosen languages are no longer active. Reload this page to see the active ones.');
+    if (!report.active.length) notice('warn', NO_LANGUAGES);
     return;
   }
   renderCards();
@@ -299,22 +309,26 @@ async function compareAndKeep(forReport, forScope) {
   else showChanges();
 }
 
+/** The storage keys of an org's kept runs, every language. */
+async function keptRunKeys(org) {
+  const store = chrome.storage.local;
+  const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
+  return names.filter((k) => k.startsWith(`${RUNS_PREFIX}${org}:`));
+}
+
 /** "Forget earlier runs": removes this org's kept runs from this computer. */
 async function forgetRuns() {
-  const orgId = report?.orgId;
   if (!orgId) return;
   $('forget').disabled = true;
   try {
-    const store = chrome.storage.local;
-    const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
-    const keys = names.filter((k) => k.startsWith(`${RUNS_PREFIX}${orgId}:`));
+    const keys = await keptRunKeys(orgId);
     await chrome.storage.local.remove(keys);
     kept = null;
     compared = new Map();
     forgotten = true;
     if ($('f-show').value === 'changed') $('f-show').value = 'missing';
     log('info', `Report compare: forgot ${keys.length} kept ${keys.length === 1 ? 'language' : 'languages'} of this org`);
-    if (report.items.length) renderRows();
+    if (report?.items.length) renderRows();
     else showChanges();
   } catch (e) {
     $('forget').disabled = false;

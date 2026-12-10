@@ -140,17 +140,18 @@ export function editedLayoutObjects(layouts) {
  * Every checked item of the active languages, and the summary (report.js summarize).
  * `only`: the language codes to check (issue #119); null checks every active language.
  * `onProgress(text)`: a short status line while it reads. Read-only.
- * Returns { orgId, orgDefault, languages, items, missing, warnings }.
+ * Returns { orgId, orgDefault, active, languages, items, missing, warnings }; `active`: every active language, chosen or not.
  */
 export async function loadMissingTranslations(session, { only = null, onProgress } = {}) {
   const say = (t) => onProgress?.(t);
   say('Reading the active languages…');
   const { orgId, orgDefault, languages: active } = await loadActiveLanguages(session);
   const languages = only ? active.filter((l) => only.includes(l.code)) : active;
-  if (!languages.length) return { orgId, orgDefault, ...summarize([], []), warnings: [] };
+  const inactive = (only || []).filter((c) => !active.some((l) => l.code === c));
+  const warnings = inactive.length ? [`Languages no longer active, left out: ${inactive.join(', ')}.`] : [];
+  if (!languages.length) return { orgId, orgDefault, active, ...summarize([], []), warnings };
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
-  const warnings = [];
   const soft = (what) => (e) => {
     if (e?.status === 401) throw e;
     warnings.push(`${what} not checked: ${e?.message || e}`);
@@ -276,7 +277,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     }
   }
   if (tabXml && activeFlows.length) items.push(...(await flowTextItems(session, { codes, translations: tabXml, definitions: activeFlows, say, soft, warnings })));
-  return { orgId, orgDefault, ...summarize(languages, items), warnings };
+  return { orgId, orgDefault, active, ...summarize(languages, items), warnings };
 }
 
 /**

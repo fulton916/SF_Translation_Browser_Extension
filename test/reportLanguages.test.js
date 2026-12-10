@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadMissingTranslations } from '../src/reportApi.js';
+import { notCheckedParts } from '../src/reportCompare.js';
 
 let n = 0;
 /** A fake org in en_US with French, German and Spanish active, one custom label, one custom object and a web tab. */
@@ -40,6 +41,13 @@ test('only the chosen languages are read and reported', async () => {
   assert.match(labels, /Language IN \('(fr','es|es','fr)'\)$/);
 });
 
+test('a chosen language that is no longer active is named when others are still read', async () => {
+  const { out } = await run({ only: ['fr', 'it'] });
+  assert.deepEqual(out.languages.map((l) => l.code), ['fr']);
+  assert.deepEqual(notCheckedParts(out.warnings), [], 'French is still compared with its earlier run');
+  assert.deepEqual(out.warnings, ['Languages no longer active, left out: it.']);
+});
+
 test('no choice checks every active language', async () => {
   const { out, files } = await run();
   assert.deepEqual(out.languages.map((l) => l.code).sort(), ['de', 'es', 'fr']);
@@ -49,6 +57,8 @@ test('no choice checks every active language', async () => {
 test('a chosen language that is no longer active is left out; with none left nothing more is read', async () => {
   const { out, files, labels } = await run({ only: ['it'] });
   assert.deepEqual([out.languages, out.items, files, labels], [[], [], [], undefined]);
+  assert.deepEqual(out.warnings, ['Languages no longer active, left out: it.']);
+  assert.deepEqual(out.active.map((l) => l.code).sort(), ['de', 'es', 'fr'], 'the page lists the languages active now');
 });
 
 test("custom label translations: the org's own labels only, not a package's", async () => {
