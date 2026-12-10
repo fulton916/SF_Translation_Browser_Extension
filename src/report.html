@@ -49,7 +49,15 @@
     #scope-info { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
     #scope-info div { margin-bottom: 2px; }
     .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; }
-    .foot { color: var(--muted); font-size: 12px; margin-top: 12px; }
+    .help { max-width: 760px; margin-top: 24px; }
+    .help h2 { font-size: 15px; margin: 0 0 4px; }
+    .help details { border-bottom: 1px solid var(--line); }
+    .help summary { cursor: pointer; padding: 8px 0; }
+    .help summary:hover { color: var(--link); }
+    .help p, .help ul { color: var(--muted); margin: 0 0 10px; }
+    .help ul { padding-left: 20px; }
+    .help li { margin-bottom: 4px; }
+    .help b { color: var(--text); font-weight: 600; }
     .lang .since { margin-top: 6px; font-size: 13px; }
     td.chg-translated { color: var(--good); white-space: nowrap; }
     td.chg-missing { color: var(--warn); white-space: nowrap; }
@@ -108,12 +116,52 @@
       </table>
       <div id="more-wrap"></div>
     </div>
-    <p class="foot">Checked: custom labels, custom field labels and help texts, picklist values (custom fields and global value sets), related list labels, record types, messages of active validation rules, page layout sections, object quick actions, buttons and links, custom object tabs and web tabs, flow text, and standard objects and fields renamed in Rename Tabs and Labels.
-      Not checked: global quick actions, help texts of standard fields, and page layout sections named "Custom Links". Salesforce's own section names and action labels are not listed: Salesforce translates them.
-      "Only what … users can see" reads the profiles, permission sets and permission set groups (muting applied) of the active users with that language. It hides object tabs, field labels, help texts, picklist values and related list labels nobody of them can read, validation messages of objects nobody of them can create or edit, record types and renamed standard objects of objects nobody of them can read, renamed standard fields nobody of them can read, and layout sections, buttons, links and quick actions of such objects or on no page layout their profiles assign (for any record type). Custom labels, global value set values, list buttons, and buttons and quick actions a Lightning record page lists (Dynamic Actions) stay, marked "not scoped".
-      After each run, the report keeps on this computer which items each language had and which of them were translated (item names only, not the translations), one run per org, language and option, and shows on the next run what changed since then. Nothing is sent anywhere. "Forget earlier runs" removes them.
-      Managed package items are not listed: their translations come with the package, and Translation Workbench → Override changes them.
-      Save on a missing row writes that one translation with the panel's own save, reads it back, and shows it in the Translation column: custom labels (needs the Manage Translation permission), and custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, layout sections, quick actions, buttons and links, web tabs and flow text (need "Modify Metadata Through Metadata API Functions" or Modify All Data). Saves run one at a time; a save that fails shows why on its own row. Custom object tabs, standard fields and renamed standard objects and fields have Go to translation only.</p>
+    <section class="help" aria-labelledby="help-title">
+      <h2 id="help-title">About this report</h2>
+      <details>
+        <summary>What does it check?</summary>
+        <ul>
+          <li>Custom labels</li>
+          <li>Custom fields: labels, help texts and picklist values, including global value sets</li>
+          <li>Record types and related list labels</li>
+          <li>Page layout sections, buttons, links and object quick actions</li>
+          <li>Error messages of active validation rules</li>
+          <li>Custom object tabs and web tabs</li>
+          <li>Text in active flows</li>
+          <li>Standard objects and fields your org renamed in Rename Tabs and Labels</li>
+        </ul>
+      </details>
+      <details>
+        <summary>What does it leave out?</summary>
+        <ul>
+          <li><b>Not checked:</b> global quick actions, help texts of standard fields, and page layout sections named "Custom Links".</li>
+          <li><b>Salesforce's own section names and action labels:</b> Salesforce translates these.</li>
+          <li><b>Managed package items:</b> their translations come with the package. To change one, use Translation Workbench → Override.</li>
+        </ul>
+      </details>
+      <details>
+        <summary>How do I add a missing translation?</summary>
+        <ul>
+          <li><b>The row has a text box:</b> type the translation and click Save. Only that one translation is written to the org. If the save fails, the row says why.</li>
+          <li><b>The row has no text box:</b> click Go to translation and add it in Salesforce. This is the way for custom object tabs, standard fields, and renamed standard objects and fields.</li>
+        </ul>
+        <p>To save custom labels you need the Manage Translation permission. To save anything else you need "Modify Metadata Through Metadata API Functions" or Modify All Data.</p>
+      </details>
+      <details>
+        <summary>What does "Only what … users can see" do?</summary>
+        <p>It hides rows that no active user with that language can see. It looks at their profiles, permission sets and page layouts, and hides:</p>
+        <ul>
+          <li>Objects, tabs, record types, fields, picklist values and related list labels they have no access to</li>
+          <li>Validation messages of objects they cannot create or edit</li>
+          <li>Layout sections, buttons, links and quick actions that are not on a page layout they use</li>
+        </ul>
+        <p>Rows marked "not scoped" always stay, for example custom labels, global value sets and flow text. Point at the mark to see why.</p>
+      </details>
+      <details>
+        <summary>What is kept on my computer?</summary>
+        <p>The names of the items in your latest run, and whether each one was translated. The next run uses this to show what changed. The translations are not kept, and nothing is sent anywhere. Click Forget earlier runs to remove it.</p>
+      </details>
+    </section>
   </main>
   <script type="module" src="reportPage.js"></script>
 </body>
