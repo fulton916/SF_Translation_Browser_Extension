@@ -342,14 +342,16 @@ const pageChecks = new Map(); // tabId → the running check: { cancelled }
 const checkResults = textCache();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!sender.tab?.id) return;
+  // The toolbar popup is in no tab: it names the one to check.
+  const tab = sender.tab || msg?.tab;
+  if (!tab?.id) return;
   if (msg?.type === 'sftl:checkPage') {
     // "Check again": read every text anew.
     if (msg.fresh) checkResults.clear();
-    checkPage(sender.tab);
+    checkPage(tab);
     sendResponse({ ok: true });
   } else if (msg?.type === 'sftl:checkPageCancel') {
-    const run = pageChecks.get(sender.tab.id);
+    const run = pageChecks.get(tab.id);
     if (run) run.cancelled = true;
     sendResponse({ ok: !!run });
   }
