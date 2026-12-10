@@ -26,7 +26,7 @@ test('objectFromTitle: a dialog title names its object, the longest label wins',
 });
 
 test('objectFromTitle: a record type after the colon never names the object (issue #93)', () => {
-  // DV2, Lead record type "Account Lead": a Data Cloud object is labeled "Account" in every language.
+  // Lead record type "Account Lead": a Data Cloud object is labeled "Account" in every language.
   const en = [
     { name: 'Lead', label: 'Lead', labelPlural: 'Leads' },
     { name: 'Account', label: 'Account', labelPlural: 'Accounts' },

@@ -209,11 +209,11 @@ export function contextObjects(urls, hints = {}) {
  * A picklist inside a dialog opens its options in a popup outside the dialog (Add Opportunity Team
  * Members: a[role=option] < div[data-aura-class=uiPopupTarget], nothing names the object), so the title does.
  * A New form for a record type ends with the record type after a colon ("New Lead: Account Lead"; French
- * "Créer : Piste : Account Lead", DV2 checked live): a label found only in that last part is skipped first,
+ * "Créer : Piste : Account Lead", checked live): a label found only in that last part is skipped first,
  * so a record type name never names the object (issue #93: "Account" there picked an object labeled Account).
  * Chinese and Japanese titles have no spaces between words, so their labels match anywhere in the title.
- * On a tie the standard or custom object wins over a Data Cloud object with the same label (DV2: AC0_Account__dlm
- * is labeled "Account").
+ * On a tie the standard or custom object wins over a Data Cloud object with the same label (one can be
+ * labeled "Account").
  */
 const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const DATA_CLOUD = /__(dlm|dll|dmo)$/;
