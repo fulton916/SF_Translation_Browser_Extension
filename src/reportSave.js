@@ -21,8 +21,8 @@ const CUSTOM_FIELD = /__c$/;
  * The Workbench save target (sfApi.js workbenchEntry) of one report row, or null. The report names a row
  * "<Object>.<API name>" (picklist values "<Object>.<Field>: <value>", layout sections "<Object>.<layout>: <section>").
  * A global value set's value is named "<value set>: <value>" (no object). Standard fields and their values are
- * Salesforce's text; related list labels, custom object tabs (Rename Tabs and Labels) and renamed standard objects
- * and fields keep Go to translation only.
+ * Salesforce's text; custom object tabs (Rename Tabs and Labels) and renamed standard objects and fields keep
+ * Go to translation only.
  */
 export function workbenchSaveTarget(item) {
   const g = item.goto;
@@ -36,6 +36,8 @@ export function workbenchSaveTarget(item) {
       return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldLabel', object, field: after }) : null;
     case ITEM_TYPE.HELP_TEXT:
       return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
+    case ITEM_TYPE.RELATED_LIST_LABEL:
+      return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'relationshipLabel', object, field: after }) : null;
     case ITEM_TYPE.PICKLIST_VALUE: {
       if (!object && g.componentLabel === 'Global Value Set') {
         // report.js valueSetItems: "<value set>: <master label>".

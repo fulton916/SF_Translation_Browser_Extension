@@ -63,6 +63,44 @@ test('sections, tabs, apps and global actions', () => {
   assert.equal(workbenchTarget(wb('tab:Bad Name', 'Web Tab')), null, 'not an API name');
 });
 
+// Issue #90: a related list title is the Related List Label of the child object's lookup field.
+const account = { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false, fields: [], recordTypeInfos: [], quickActions: [] };
+const relatedList = (child, o = org) =>
+  locate({
+    text: 'Account Gadgets (1)', org: o, describes: [account],
+    hints: { tags: ['span', 'a', 'h2', 'lst-related-list-single-container', 'flexipage-component2'], listHeader: true, componentIds: ['force_relatedListContainer'], relatedListApi: 'Demo_Gadgets__r' },
+    pageComponent: {
+      page: null, id: null, component: 'force:relatedListSingleContainer', label: null, props: { relatedListApiName: 'Demo_Gadgets__r' },
+      child: { childSObject: 'Demo_Gadget__c', field: 'Demo_Account__c', relationshipName: 'Demo_Gadgets__r', fieldLabel: 'Gadget Account', objectLabel: 'Gadget', ...child },
+    },
+  }).results[0];
+
+test('a related list title card saves the Related List Label of its lookup field', () => {
+  const r = relatedList({});
+  assert.equal(r.key, 'rellist:Demo_Gadget__c.Demo_Account__c');
+  assert.deepEqual(workbenchTarget(r), { kind: 'relationshipLabel', object: 'Demo_Gadget__c', field: 'Demo_Account__c' });
+  assert.deepEqual(workbenchTarget(relatedList({ childSObject: 'Contact', objectLabel: 'Contact' })), { kind: 'relationshipLabel', object: 'Contact', field: 'Demo_Account__c' }, 'a custom lookup on a standard object');
+  assert.deepEqual(workbenchTarget(relatedList({}, { ...org, userLanguage: 'fr' })), workbenchTarget(r), 'the same target in another language');
+});
+
+test('no edit box on a related list title of a package field or a standard field', () => {
+  const pkg = relatedList({ field: 'acme__Account__c' });
+  assert.equal(pkg.key, 'rellist:Demo_Gadget__c.acme__Account__c');
+  assert.equal(pkg.goto.page, 'override');
+  assert.equal(workbenchTarget(pkg), null);
+  const std = relatedList({ field: 'ParentId' });
+  assert.equal(std.key, 'rellist:Demo_Gadget__c.ParentId');
+  assert.equal(workbenchTarget(std), null);
+});
+
+test('the list of a custom lookup on Activity is translated on Activity, not on LookedUpFromActivity', () => {
+  const r = relatedList({ childSObject: 'LookedUpFromActivity', objectLabel: 'Lookups from Activity' });
+  assert.deepEqual(workbenchTarget(r), { kind: 'relationshipLabel', object: 'Activity', field: 'Demo_Account__c' });
+  assert.equal(r.goto.object, 'Activity');
+  assert.ok(r.steps.includes('Object: Activity'));
+  assert.ok(!JSON.stringify(r).includes('LookedUp') && !JSON.stringify(r).includes('Lookups from'));
+});
+
 // Issue #103: global and standard value set values.
 test('a global value set value saves through its set; a standard picklist value through its standard value set', () => {
   const regions = { ...org, valueSets: { 'Demo_Gadget__c.Demo_Region__c': { name: 'Demo_Regions', label: 'Regions', namespace: null } } };
@@ -70,8 +108,8 @@ test('a global value set value saves through its set; a standard picklist value 
   const r = locate({ text: 'North Zone', org: regions, describes: [g2], hints: { selectionNames: [] } }).results[0];
   assert.equal(r.goto.componentLabel, 'Global Value Set');
   assert.deepEqual(workbenchTarget(r), { kind: 'globalValueSetValue', valueSet: 'Demo_Regions', value: 'North Zone' }, 'the master label, as the Workbench lists it');
-  const account = { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false, fields: [{ name: 'Industry', label: 'Industry', custom: false, type: 'picklist', picklistValues: [{ label: 'Banking', value: 'Banking', active: true }] }] };
-  const std = locate({ text: 'Banking', org: { ...org, objects: [...org.objects, { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false }] }, describes: [account], hints: { selectionNames: [] } }).results[0];
+  const withIndustry = { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false, fields: [{ name: 'Industry', label: 'Industry', custom: false, type: 'picklist', picklistValues: [{ label: 'Banking', value: 'Banking', active: true }] }] };
+  const std = locate({ text: 'Banking', org: { ...org, objects: [...org.objects, { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false }] }, describes: [withIndustry], hints: { selectionNames: [] } }).results[0];
   assert.deepEqual(workbenchTarget(std), { kind: 'standardValueSetValue', object: 'Account', field: 'Industry', value: 'Banking' });
   assert.equal(workbenchTarget(top('Banking')), null, 'a custom object has no standard value set');
 });
@@ -127,6 +165,35 @@ test('a save writes one layout and returns the editor read again', async () => {
   const ups = calls.filter((c) => /upsertMetadata/.test(c.body));
   assert.equal(ups.length, 1);
   assert.match(ups[0].body, /<s:layouts><s:layout>Gadget Layout<\/s:layout><s:sections><s:label>Bases<\/s:label><s:section>Gadget Basics<\/s:section><\/s:sections><\/s:layouts>/);
+});
+
+test('a related list title: one upsert with the lookup field and its label, then read back', async () => {
+  const calls = [];
+  let label = '<!-- Account Gadgets -->';
+  globalThis.fetch = async (url, init) => {
+    const u = decodeURIComponent(String(url));
+    const body = init?.body || '';
+    calls.push(body);
+    if (/FROM Organization/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ LanguageLocaleKey: 'en_US' }] }) };
+    if (/FROM Translation/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ Language: 'fr', IsActive: true }] }) };
+    if (/upsertMetadata/.test(body)) {
+      label = /<s:relationshipLabel>([^<]*)</.exec(body)[1];
+      return { ok: true, status: 200, text: async () => '<upsertMetadataResponse><result><success>true</success></result></upsertMetadataResponse>' };
+    }
+    return { ok: true, status: 200, text: async () => soapReply(`<records xsi:type="CustomObjectTranslation"><fullName>Demo_Gadget__c-fr</fullName><fields><label>Compte</label><name>Demo_Account__c</name><relationshipLabel>${label}</relationshipLabel></fields></records>`) };
+  };
+  const session = { host: 'demo.my.salesforce.com', sid: 's' };
+  const target = workbenchTarget(relatedList({}));
+  const ed = await loadWorkbenchEditor(session, target);
+  assert.deepEqual(ed.items[0].values, { fr: null });
+  assert.equal(ed.items[0].max, 80);
+  const res = await saveWorkbenchEdit(session, target, 'fr', 'Gadgets du compte');
+  assert.equal(res.saved, 'Gadgets du compte');
+  assert.equal(res.readBack, true);
+  assert.deepEqual(res.editor.items[0].values, { fr: 'Gadgets du compte' });
+  const ups = calls.filter((b) => /upsertMetadata/.test(b));
+  assert.equal(ups.length, 1);
+  assert.match(ups[0], /<s:fullName>Demo_Gadget__c-fr<\/s:fullName><s:fields><s:name>Demo_Account__c<\/s:name><s:relationshipLabel>Gadgets du compte<\/s:relationshipLabel><\/s:fields>/);
 });
 
 test('a standard picklist value: the editor finds the standard value set, then reads StandardValueSetTranslation', async () => {

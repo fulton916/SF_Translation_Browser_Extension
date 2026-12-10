@@ -66,7 +66,7 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
   const targets = gadgetItems().map((i) => [i.type, i.name, saveTarget(i)?.target ?? null]);
   assert.deepEqual(targets, [
     [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Demo_Owner__c', { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Owner__c' }],
-    [ITEM_TYPE.RELATED_LIST_LABEL, 'Demo_Gadget__c.Demo_Owner__c', null],
+    [ITEM_TYPE.RELATED_LIST_LABEL, 'Demo_Gadget__c.Demo_Owner__c', { kind: 'relationshipLabel', object: 'Demo_Gadget__c', field: 'Demo_Owner__c' }],
     [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Demo_Color__c', { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Color__c' }],
     [ITEM_TYPE.HELP_TEXT, 'Demo_Gadget__c.Demo_Color__c', { kind: 'fieldHelp', object: 'Demo_Gadget__c', field: 'Demo_Color__c' }],
     [ITEM_TYPE.FIELD_LABEL, 'Demo_Gadget__c.Demo_Stage__c', { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Stage__c' }],
@@ -86,7 +86,7 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
     assert.equal(t.kind, SAVE_KIND.WORKBENCH);
     assert.equal(t.language, 'fr');
     // Each kind's own limit (issue #101), the same as the panel's.
-    const max = { fieldLabel: 40, fieldHelp: 510, picklistValue: 255, recordType: 80, validationRule: 765, layoutSection: 80, quickAction: 80, webLink: 240 }[t.target.kind];
+    const max = { fieldLabel: 40, relationshipLabel: 80, fieldHelp: 510, picklistValue: 255, recordType: 80, validationRule: 765, layoutSection: 80, quickAction: 80, webLink: 240 }[t.target.kind];
     assert.equal(t.max, max, t.target.kind);
     assert.match(t.tooLong, new RegExp(`hold at most ${max} characters\.$`));
     // The Workbench save takes every target the report builds.
@@ -126,6 +126,9 @@ test('package items and standard fields keep Go to translation only', () => {
   assert.equal(saveTarget({ ...field, name: 'Demo_Gadget__c.acme__Owner__c' }), null);
   assert.equal(saveTarget({ ...field, name: 'Demo_Gadget__c.Owner' }), null);
   assert.equal(saveTarget({ ...field, goto: { ...field.goto, page: 'override' } }), null);
+  const list = gadgetItems().find((i) => i.type === ITEM_TYPE.RELATED_LIST_LABEL);
+  assert.equal(saveTarget({ ...list, name: 'Demo_Gadget__c.acme__Owner__c' }), null);
+  assert.equal(saveTarget({ ...list, name: 'Demo_Gadget__c.Owner' }), null);
   const section = gadgetItems().find((i) => i.type === ITEM_TYPE.LAYOUT_SECTION);
   assert.equal(saveTarget({ ...section, layout: 'Other Layout' }), null, 'the name and the layout must agree');
 });

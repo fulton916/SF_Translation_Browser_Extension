@@ -18,8 +18,8 @@ const CUSTOM_FIELD = /__c$/;
 /**
  * The save target of one locator result, or null when the panel cannot save it (Override page, package
  * items, standard fields, standard apps). Pure, unit tested.
- * Result keys: field:Obj.Field, help:Obj.Field, picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id,
- * tab:Name, app:Name, section:Obj.Name, area:layoutSection.
+ * Result keys: field:Obj.Field, help:Obj.Field, rellist:Obj.Field (a related list title, issue #90),
+ * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection.
  */
 export function workbenchTarget(r) {
   const g = r?.goto;
@@ -35,6 +35,9 @@ export function workbenchTarget(r) {
       return ok({ kind: g.aspect === 'relationshiplabel' ? 'relationshipLabel' : 'fieldLabel', object, field: after });
     case 'help':
       return g.componentLabel === 'Custom Field' && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
+    case 'rellist':
+      // The lookup field on the child object holds the title of the list on the parent.
+      return g.componentLabel === 'Custom Field' && CUSTOM_FIELD.test(after) ? ok({ kind: 'relationshipLabel', object, field: after }) : null;
     case 'picklist': {
       // The Workbench row (rows[0]) is the value's master label.
       const value = g.rows?.[0];
