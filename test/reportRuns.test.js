@@ -120,6 +120,13 @@ test('a kept run whose list is gone or damaged counts as never kept, and the rep
   assert.deepEqual((await readRuns(store, ORG, ['fr'])).entries, {});
 });
 
+test('a read that fails is an error, not a first run', async () => {
+  const store = fakeStore();
+  await run(store, items('fr', { A: true }));
+  store.get = async () => { throw new Error('storage failed'); };
+  await assert.rejects(readRuns(store, ORG, ['fr']), /storage failed/);
+});
+
 test('forget finds the languages and lists of one org only, with and without getKeys', async () => {
   for (const getKeys of [true, false]) {
     const store = fakeStore({ [runsKey('00D000000000002AAA', 'fr')]: {}, 'sftl:log': [] }, { getKeys });

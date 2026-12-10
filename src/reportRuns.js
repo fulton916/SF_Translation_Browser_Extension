@@ -46,7 +46,7 @@ export async function keptRunKeys(store, orgId) {
   return names.filter((k) => k.startsWith(orgPrefix(orgId)));
 }
 
-/** A kept run in the form compareRun uses ({ at, options, notChecked, t, m }), or null when its list is gone or unreadable. */
+/** A kept run in the form compareRun uses ({ at, options, notChecked, t, m }), or null when it or its list is gone or damaged. */
 async function toPlain(snapshot, keysOf) {
   if (isPlain(snapshot)) return snapshot;
   try {
@@ -65,15 +65,14 @@ async function toPlain(snapshot, keysOf) {
  */
 export async function readRuns(store, orgId, codes) {
   const prefix = orgPrefix(orgId);
-  const names = (await keptRunKeys(store, orgId)).filter((k) => !isList(k, orgId));
+  // Languages and lists in one read, so another report tab cannot remove a list in between. A read that fails throws:
+  // the page says so and keeps nothing, instead of taking the earlier runs for none.
+  const names = await keptRunKeys(store, orgId);
   const got = names.length ? await store.get(names) : {};
-  const stored = Object.fromEntries(Object.entries(got).map(([k, entry]) => [k.slice(prefix.length), entry]));
+  const stored = Object.fromEntries(Object.entries(got).filter(([k]) => !isList(k, orgId)).map(([k, entry]) => [k.slice(prefix.length), entry]));
   const lists = new Map(); // id → promise of its keys: the languages of a run share one
   const keysOf = (id) => {
-    if (!lists.has(id)) {
-      const key = listKey(orgId, id);
-      lists.set(id, store.get([key]).then(async (g) => JSON.parse(await unpack(g[key]))));
-    }
+    if (!lists.has(id)) lists.set(id, unpack(got[listKey(orgId, id)]).then(JSON.parse));
     return lists.get(id);
   };
   const entries = {};
