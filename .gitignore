@@ -11,3 +11,6 @@ sf-translation-log-*.json
 missing-translations-*.csv
 test-data/
 dev.json
+
+# Local secrets: never commit
+.env
