@@ -9,7 +9,7 @@
 import { getSession } from './sfApi.js';
 import { orgOrigin } from './hosts.js';
 import { buildGotoUrl, languageName } from './locator.js';
-import { loadMissingTranslations, loadReportScope } from './reportApi.js';
+import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, RUNS_PREFIX, changeKey, compareRun, keepSnapshot, notCheckedParts, optionsKey, runsKey } from './reportCompare.js';
@@ -30,6 +30,9 @@ let sort = { key: null, dir: 'asc' }; // column header clicks: A to Z, Z to A, t
 let session = null;
 let access = null; // "Only what … users can see": Map code → loadLanguageAccess entry, read when first turned on
 let scoped = null; // scopeItems(report.items, access)
+let choices = null; // the active languages to choose from (issue #119): [{ code, name }], null until read
+let orgId = null; // the org's Id, read with the languages
+let busy = false; // a run or an access read is going on
 let runId = 0; // a new run drops what an older run's access read returns
 // What changed since the last run (issue #76). `kept`: { at, entries, saved } with the runs kept in chrome.storage.local
 // before this run (entries: code -> entry) and what this run added (saved); null: nothing to compare or keep.
@@ -44,6 +47,8 @@ const rowStates = new Map(); // rowKey → { state: 'waiting' | 'saving' | 'erro
 
 const ORG_NOTE = 'Running the report changes nothing in the org. Save on a row writes that one translation.';
 
+const NO_LANGUAGES = 'No active languages besides the org default. Setup → Translation Language Settings adds and activates them.';
+
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
 function el(tag, cls, text) {
@@ -57,8 +62,55 @@ function notice(level, text) {
   $('notices').append(el('div', `notice ${level}`, text));
 }
 
+/** Reads the active languages and shows them to choose from; the report runs on "Run report" only (issue #119). */
+async function loadChoices() {
+  setBusy(true);
+  $('notices').replaceChildren();
+  $('status').textContent = 'Reading the active languages…';
+  try {
+    session = await getSession(origin + '/');
+    $('org').textContent = `${session.host} · ${ORG_NOTE}`;
+    const { orgId: id, languages } = await loadActiveLanguages(session);
+    orgId = id;
+    if (!languages.length) notice('warn', NO_LANGUAGES);
+    else showChoices(languages, languages.length === 1 ? [languages[0].code] : []);
+    // Runs kept earlier can be forgotten without running the report first.
+    $('forget').disabled = !(orgId && (await keptRunKeys(orgId).catch(() => [])).length);
+  } catch (e) {
+    notice('error', e.message || String(e));
+    log('error', e.message || String(e));
+  } finally {
+    $('status').textContent = '';
+    $('run').textContent = choices ? 'Run report' : 'Try again';
+    setBusy(false);
+  }
+}
+
+/** Lists the languages as checkboxes, with `ticked` (codes) on. */
+function showChoices(languages, ticked) {
+  choices = languages;
+  $('pick-list').replaceChildren(
+    ...languages.map((l) => {
+      const label = el('label');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.value = l.code;
+      box.checked = ticked.includes(l.code);
+      label.append(box, el('span', null, `${l.name} (${l.code})`));
+      return label;
+    })
+  );
+  $('pick').hidden = false;
+}
+
+const pickBoxes = () => [...$('pick-list').querySelectorAll('input')];
+const chosen = () => pickBoxes().filter((b) => b.checked).map((b) => b.value);
+
 async function run() {
-  $('run').disabled = true;
+  if (!choices) return loadChoices();
+  const only = chosen();
+  if (!only.length) return;
+  setBusy(true);
   $('notices').replaceChildren();
   $('langs').replaceChildren();
   $('filters').hidden = true;
@@ -76,14 +128,14 @@ async function run() {
   const started = Date.now();
   try {
     session = await getSession(origin + '/');
-    $('org').textContent = `${session.host} · ${ORG_NOTE}`;
-    report = await loadMissingTranslations(session, { onProgress: (t) => ($('status').textContent = t) });
+    report = await loadMissingTranslations(session, { only, onProgress: (t) => ($('status').textContent = t) });
     const secs = Math.round((Date.now() - started) / 1000);
     $('status').textContent = `Read in ${secs} s, ${new Date().toLocaleTimeString()}.`;
     log(report.warnings.length ? 'warn' : 'info', `Report: ${report.languages.map((l) => `${l.code} ${l.missing} of ${l.checked} missing`).join(', ') || 'no active languages'}`, {
       seconds: secs,
       warnings: report.warnings,
     });
+    showChoices(report.active, only); // a language activated or deactivated since the page opened
     render();
     await readKept(report, started);
     await compareAndKeep(report, false);
@@ -93,20 +145,32 @@ async function run() {
     notice('error', e.message || String(e));
     log('error', e.message || String(e));
   } finally {
-    runIdle();
+    $('run').textContent = 'Run again';
+    setBusy(false);
   }
 }
 
-/** Run again is on unless a save is queued: a new run while a save runs could read the org before the save writes. */
-function runIdle() {
-  $('run').disabled = saves.size > 0;
-  $('run').title = saves.size ? 'Waits for the saves to finish' : '';
+function setBusy(on) {
+  busy = on;
+  showRun();
+}
+
+/**
+ * Run is on when a language is ticked, unless a read is going on or a save is queued: a new run while a save runs
+ * could read the org before the save writes. The languages cannot change while a read is going on.
+ */
+function showRun() {
+  const n = chosen().length;
+  $('pick').disabled = busy;
+  $('pick-count').textContent = choices ? `${n} of ${choices.length} selected` : '';
+  $('run').disabled = busy || saves.size > 0 || (!!choices && !n);
+  $('run').title = saves.size ? 'Waits for the saves to finish' : choices && !n ? 'Choose a language first' : '';
 }
 
 function render() {
   for (const w of report.warnings) notice('warn', w);
   if (!report.languages.length) {
-    notice('warn', 'No active languages besides the org default. Setup → Translation Language Settings adds and activates them.');
+    if (!report.active.length) notice('warn', NO_LANGUAGES);
     return;
   }
   renderCards();
@@ -161,7 +225,7 @@ async function loadScope() {
   if (!report?.items.length || access) return;
   const box = $('f-scope');
   box.disabled = true;
-  $('run').disabled = true;
+  setBusy(true);
   const before = $('status').textContent;
   const mine = ++runId;
   const forReport = report;
@@ -184,7 +248,7 @@ async function loadScope() {
   } finally {
     if (mine === runId) {
       box.disabled = masterChosen();
-      runIdle();
+      setBusy(false);
       shownCount = PAGE_SIZE;
       renderRows();
     }
@@ -245,22 +309,26 @@ async function compareAndKeep(forReport, forScope) {
   else showChanges();
 }
 
+/** The storage keys of an org's kept runs, every language. */
+async function keptRunKeys(org) {
+  const store = chrome.storage.local;
+  const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
+  return names.filter((k) => k.startsWith(`${RUNS_PREFIX}${org}:`));
+}
+
 /** "Forget earlier runs": removes this org's kept runs from this computer. */
 async function forgetRuns() {
-  const orgId = report?.orgId;
   if (!orgId) return;
   $('forget').disabled = true;
   try {
-    const store = chrome.storage.local;
-    const names = store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)); // getKeys: Chrome 130+
-    const keys = names.filter((k) => k.startsWith(`${RUNS_PREFIX}${orgId}:`));
+    const keys = await keptRunKeys(orgId);
     await chrome.storage.local.remove(keys);
     kept = null;
     compared = new Map();
     forgotten = true;
     if ($('f-show').value === 'changed') $('f-show').value = 'missing';
     log('info', `Report compare: forgot ${keys.length} kept ${keys.length === 1 ? 'language' : 'languages'} of this org`);
-    if (report.items.length) renderRows();
+    if (report?.items.length) renderRows();
     else showChanges();
   } catch (e) {
     $('forget').disabled = false;
@@ -562,7 +630,7 @@ function saveRow(item, target, value) {
     })
     .finally(() => {
       redrawRow(key);
-      runIdle();
+      showRun();
     });
 }
 
@@ -647,6 +715,13 @@ function exportCsv() {
 }
 
 $('run').addEventListener('click', run);
+$('pick-list').addEventListener('change', showRun);
+for (const [id, on] of [['pick-all', true], ['pick-none', false]]) {
+  $(id).addEventListener('click', () => {
+    for (const b of pickBoxes()) b.checked = on;
+    showRun();
+  });
+}
 $('csv').addEventListener('click', exportCsv);
 $('forget').addEventListener('click', () => {
   if (confirm('Forget the runs of this org kept on this computer? The next run then has nothing to compare with.')) forgetRuns();
@@ -671,5 +746,5 @@ for (const b of document.querySelectorAll('th button.sort')) {
 showSort();
 $('f-text').addEventListener('input', () => ((shownCount = PAGE_SIZE), renderRows()));
 
-if (origin) run();
+if (origin) loadChoices();
 else notice('error', 'Open this report from the extension button on a Salesforce tab.');

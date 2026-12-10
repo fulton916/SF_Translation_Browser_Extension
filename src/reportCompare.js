@@ -49,7 +49,7 @@ export function parseItemKey(key) {
 
 /** The parts of the org a run could not read (report warnings "<part> not checked: <reason>"), sorted. */
 export function notCheckedParts(warnings) {
-  return [...new Set((warnings || []).map((w) => String(w).split(' not checked')[0]))].sort();
+  return [...new Set((warnings || []).map(String).filter((w) => w.includes(' not checked')).map((w) => w.split(' not checked')[0]))].sort();
 }
 
 /** One language's snapshot: the keys of its translated (`t`) and missing (`m`) rows, sorted. */
