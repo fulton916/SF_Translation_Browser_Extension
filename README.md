@@ -30,7 +30,7 @@ pages with fades, and the scroll to the row is added: the extension goes straigh
 4. Click **Load unpacked** and pick the `SF-Translation-Locator` folder (the one that holds `manifest.json`).
    "Manifest file is missing" means you picked the folder above it.
 5. Pin the extension: puzzle-piece menu → **SF Translation Locator** (a grey letter icon). Clicking it
-   opens a menu: **Missing translations report** and **Test log**.
+   opens a menu: **Check this page**, **Missing translations report** and **Test log**.
 6. Reload any open Salesforce tabs.
 7. In Salesforce, highlight a word, right-click, and choose **Find Salesforce translation for "..."**.
    With nothing highlighted, right-click the text and choose **Find Salesforce translation for this text**,
@@ -173,9 +173,9 @@ When only one part cannot be read (for example field permissions), the rows that
 
 ### Check this page
 
-Click **Check this page** in the panel (open the panel with a right-click or Alt+Shift+T on any text first). The
-extension looks up every text the page shows, in every frame it runs in (Lightning pages, Classic Setup pages in
-their frame, flow screens), and lists one row per text:
+Click the extension's icon in the toolbar and choose **Check this page**, or click **Check this page** in the panel
+(a right-click lookup or Alt+Shift+T on any text opens it). The extension looks up every text the page shows, in
+every frame it runs in (Lightning pages, Classic Setup pages in their frame, flow screens), and lists one row per text:
 
 1. A progress line shows while it runs. **Cancel** stops it and lists the texts checked so far.
 2. Rows that need work come first: **Admin work required**, and, when you view a language other than the org default,
@@ -516,7 +516,8 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/workbenchLimits.js` | The length limit of each kind of Workbench translation, for the panel, the report and the save (unit tested) |
 | `src/workbenchEdit.js` | Translation Workbench editor: which cards can be saved, the languages and values to show, save and read back (unit tested) |
 | `src/myLanguage.js` | Switch my language: reads and saves the signed-in user's own language, remembers the one before the first switch (unit tested) |
-| `src/popup.html`, `src/popup.js` | Toolbar menu: opens the missing translations report or the test log |
+| `src/popup.html`, `src/popup.js` | Toolbar menu: checks this page, or opens the missing translations report or the test log |
+| `src/theme.css` | The colors of the popup, the report and the log, light and dark: the same as Salesforce Capability Pack |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries and readMetadata) |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
