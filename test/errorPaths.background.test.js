@@ -5,6 +5,7 @@
 // fake chrome, and each message is sent to its listeners as Chrome would.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { WORKBENCH_MESSAGES } from '../src/sfApi.js';
 import { MESSAGES } from '../src/myLanguage.js';
 import { addEntry, getEntries } from '../src/logStore.js';
@@ -173,5 +174,23 @@ test('Check this page from the toolbar popup (no sender tab) runs in the tab it 
     assert.match(sent[1].message, /^No Salesforce session found in this tab\./);
   } finally {
     [tabs.sendMessage, scripting.executeScript] = before;
+  }
+});
+
+test('the panel gets its two font weights byte for byte; an unreadable font is an empty list', async () => {
+  const file = (url) => new URL(`../${url.replace('chrome-extension://test/', '')}`, import.meta.url);
+  const before = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => ({ arrayBuffer: async () => new Uint8Array(await readFile(file(url))).buffer });
+    const { fonts } = await send({ type: 'sftl:fonts' }).response;
+    assert.deepEqual(fonts.map((f) => f.weight), ['400', '600']);
+    for (const { weight, data } of fonts) {
+      const bytes = await readFile(file(`src/fonts/ibm-plex-sans-latin-${weight}-normal.woff2`));
+      assert.ok(Buffer.from(data, 'base64').equals(bytes));
+    }
+    globalThis.fetch = async () => { throw new Error('no file'); };
+    assert.deepEqual(await send({ type: 'sftl:fonts' }).response, { fonts: [] });
+  } finally {
+    globalThis.fetch = before;
   }
 });

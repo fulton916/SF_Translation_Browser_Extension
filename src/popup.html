@@ -8,30 +8,34 @@
   <link rel="stylesheet" href="theme.css">
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; width: 280px; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
-    h1 { font-size: 14px; margin: 0; padding: 10px 12px; border-bottom: 2px solid var(--rule); }
-    button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--panel); border: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; cursor: pointer; }
+    body { margin: 0; width: 320px; padding: 16px; background: var(--bg); color: var(--text); font: 14px/20px var(--sans); }
+    h1 { font-size: 17px; line-height: 24px; font-weight: 600; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 2px solid var(--rule); }
+    #menu { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--panel); border: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; cursor: pointer; }
+    button:last-child { border-bottom: 0; }
     button:hover:not(:disabled) { background: var(--raised); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     button:disabled { cursor: default; color: var(--muted); }
-    button strong { display: block; color: var(--text); font-weight: 600; }
-    button:disabled strong { color: var(--muted); }
-    small { color: var(--muted); }
+    button strong { display: block; font-weight: 600; }
+    small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
   </style>
 </head>
 <body>
   <h1>SF Translation Locator</h1>
-  <button id="check">
-    <strong>Check this page</strong>
-    <small id="check-note">Every text on this page: where each one is translated.</small>
-  </button>
-  <button id="report">
-    <strong>Missing translations report</strong>
-    <small id="report-note">Every active language: what has no translation yet.</small>
-  </button>
-  <button id="log">
-    <strong>Test log</strong>
-    <small>Lookups, Go to translation and auto-fill steps.</small>
-  </button>
+  <div id="menu">
+    <button id="check">
+      <strong>Check this page</strong>
+      <small id="check-note">Every text on this page: where each one is translated.</small>
+    </button>
+    <button id="report">
+      <strong>Missing translations report</strong>
+      <small id="report-note">Every active language: what has no translation yet.</small>
+    </button>
+    <button id="log">
+      <strong>Test log</strong>
+      <small>Lookups, Go to translation and auto-fill steps.</small>
+    </button>
+  </div>
   <script type="module" src="popup.js"></script>
 </body>
 </html>
