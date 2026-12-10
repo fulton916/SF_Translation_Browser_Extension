@@ -6,43 +6,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Missing Translations</title>
+  <link rel="stylesheet" href="theme.css">
   <style>
-    :root { --bg: #f3f3f3; --card: #fff; --text: #181818; --muted: #5c5c5c; --line: #e5e5e5;
-      --error: #ba0517; --error-bg: #fef1f1; --warn: #8c4b02; --warn-bg: #fef1e6; --ok: #2e844a; --ok-bg: #ebf7e6; --accent: #0176d3; }
-    @media (prefers-color-scheme: dark) {
-      :root { --bg: #16181c; --card: #1f2227; --text: #e8e8e8; --muted: #a0a4ab; --line: #343840;
-        --error: #ff8a8a; --error-bg: #3a1d1f; --warn: #ffc27a; --warn-bg: #3a2c1a; --ok: #8ad79a; --ok-bg: #1d3424; --accent: #5aa9ff; }
-    }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
     main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 40px; }
     h1 { font-size: 20px; margin: 0 0 4px; }
     .sub { color: var(--muted); margin: 0 0 16px; }
     .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-    button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+    button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
     button { cursor: pointer; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
     button:disabled { opacity: .6; cursor: default; }
     input[type=search] { flex: 1 1 200px; min-width: 0; }
     .status { color: var(--muted); }
     .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
-    .notice.error { color: var(--error); background: var(--error-bg); }
+    .notice.error { color: var(--risk); background: var(--risk-bg); }
     .notice.warn { color: var(--warn); background: var(--warn-bg); }
     .langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-bottom: 16px; }
-    .lang { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+    .lang { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
     .lang h2 { font-size: 15px; margin: 0 0 2px; }
     .lang .big { font-size: 22px; font-weight: 700; }
-    .lang .big.done { color: var(--ok); }
+    .lang .big.done { color: var(--good); }
     .lang ul { margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
-    .table-wrap { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+    .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; font-size: 13px; }
     th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-    th { position: sticky; top: 0; background: var(--card); font-weight: 600; white-space: nowrap; }
+    th { position: sticky; top: 0; background: var(--panel); font-weight: 600; white-space: nowrap; }
     td.api { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
     td.master { overflow-wrap: anywhere; }
     td.go { white-space: nowrap; }
     th button.sort { all: unset; cursor: pointer; font-weight: 600; }
-    th button.sort:hover, th button.sort:focus-visible { color: var(--accent); }
+    th button.sort:hover, th button.sort:focus-visible { color: var(--link); }
     th button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
     th button.sort::after { content: attr(data-arrow); margin-left: 4px; font-size: 10px; }
     td.missing { color: var(--warn); font-style: italic; }
@@ -56,19 +51,19 @@
     .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; }
     .foot { color: var(--muted); font-size: 12px; margin-top: 12px; }
     .lang .since { margin-top: 6px; font-size: 13px; }
-    td.chg-translated { color: var(--ok); white-space: nowrap; }
+    td.chg-translated { color: var(--good); white-space: nowrap; }
     td.chg-missing { color: var(--warn); white-space: nowrap; }
     td.chg-gone { color: var(--muted); white-space: nowrap; }
     td.edit { min-width: 220px; }
     td.edit .edit-line { display: flex; gap: 6px; align-items: flex-start; }
-    td.edit textarea { flex: 1 1 auto; min-width: 0; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); resize: vertical; }
+    td.edit textarea { flex: 1 1 auto; min-width: 0; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); resize: vertical; }
     td.edit button { padding: 3px 8px; font-size: 12px; }
     .row-count { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
-    .row-count.over { color: var(--error); font-weight: 600; }
+    .row-count.over { color: var(--risk); font-weight: 600; }
     .row-msg { color: var(--muted); font-size: 12px; margin-top: 2px; }
     .row-msg:empty { display: none; }
-    .row-msg.error { color: var(--error); }
-    .badge.ok { color: var(--ok); border-color: var(--ok); }
+    .row-msg.error { color: var(--risk); }
+    .badge.ok { color: var(--good); border-color: var(--good); }
   </style>
 </head>
 <body>

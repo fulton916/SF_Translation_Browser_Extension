@@ -1,0 +1,47 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+
+/* Colors of the popup, the report and the log: the same names and values as Salesforce Capability Pack
+   (shared/pack.css there). The panel in content.js sits in a Salesforce page and keeps its own copy of the light ones. */
+:root {
+  --bg: #f6f3ec;
+  --panel: #fffdf8;
+  --raised: #efeadf;
+  --text: #1f1b16;
+  --muted: #5f574b;
+  --line: rgba(31, 27, 22, .14);
+  --rule: #1f1b16;
+  --accent: #1f1b16;
+  --accent-text: #fffdf8;
+  --link: #2f4a74;
+  --risk: #9b2c2c;
+  --risk-bg: #f7e8e4;
+  --good: #3f6b3a;
+  --good-bg: #e9efe1;
+  --warn: #a4461a;
+  --warn-bg: #fbece0;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171512;
+    --panel: #1f1c18;
+    --raised: #2a2620;
+    --text: #efe9de;
+    --muted: #b0a698;
+    --line: rgba(239, 233, 222, .14);
+    --rule: #efe9de;
+    --accent: #efe9de;
+    --accent-text: #171512;
+    --link: #a9c1e8;
+    --risk: #e8827a;
+    --risk-bg: #35201d;
+    --good: #8fc287;
+    --good-bg: #212a1d;
+    --warn: #e59a6a;
+    --warn-bg: #36231a;
+    color-scheme: dark;
+  }
+}
+input[type="checkbox"] { accent-color: var(--accent); }
+::placeholder { color: var(--muted); opacity: 1; }

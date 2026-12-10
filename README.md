@@ -517,6 +517,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/workbenchEdit.js` | Translation Workbench editor: which cards can be saved, the languages and values to show, save and read back (unit tested) |
 | `src/myLanguage.js` | Switch my language: reads and saves the signed-in user's own language, remembers the one before the first switch (unit tested) |
 | `src/popup.html`, `src/popup.js` | Toolbar menu: checks this page, or opens the missing translations report or the test log |
+| `src/theme.css` | The colors of the popup, the report and the log, light and dark: the same as Salesforce Capability Pack |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries and readMetadata) |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
