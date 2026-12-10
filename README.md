@@ -156,7 +156,7 @@ and fields have **Go to translation** only. Running the report itself changes no
 
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
 language had and which of them were translated: item names only, not the translations, and nothing is sent anywhere. It keeps the latest
-run per org, language and options. The next run shows on each language card what changed since then (newly translated, newly missing,
+run per org, language and options, compressed, so the runs of many languages in a large org fit in the extension's storage. The next run shows on each language card what changed since then (newly translated, newly missing,
 gone), and **Show → Changed since the last run** lists those rows with a **Change** column, which the CSV export also has. A run is
 compared only with one that used the same options (**Only what … users can see**, org default language), and only when both runs
 read the same parts of the org; otherwise the card says why it is not compared. **Forget earlier runs** removes this org's kept runs.
@@ -534,6 +534,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/metadataRetrieve.js` | Report: one Metadata API retrieve for the flow text and web tabs of every language, and reading its zip file (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries, readMetadata, listMetadata and retrieve) |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
+| `src/reportRuns.js` | Report: keeps the runs to compare with, compressed (unit tested) |
 | `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
 | `src/reportSave.js` | Report: which rows Save can write and what it writes, one save at a time (pure logic, unit tested) |
