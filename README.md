@@ -305,7 +305,7 @@ This is the core rule set, coded in [src/locator.js](src/locator.js).
 | Custom label value (Apex, LWC, Aura, VF, Flow `{!$Label}`) | **Custom Labels** → label → Local Translations / Overrides | Yes (value and existing translations) |
 | Standard object name (Account, Opportunity) | **Rename Tabs and Labels** → Standard Tabs | Yes |
 | Custom object name | **Rename Tabs and Labels** → Custom Tabs (master label: Object Manager) | Yes |
-| Standard field label | **Rename Tabs and Labels** → object → Edit → Next (step 2). A custom object's standard fields (Owner ID, Record Type ID, Deleted) are Salesforce text | Yes (current object) |
+| Standard field label | **Rename Tabs and Labels** → object → Edit → Next (step 2). A custom object's standard fields (Owner ID, Record Type ID, Deleted) are Salesforce text. Some labels belong to another object, and its page opens: Account Name on a Contact, Opportunity, Case, Contract or Order (Account); a Case's Contact Name, Phone, Email and Mobile (Contact); Lead Source on a Contact or Opportunity (Lead); Contract Number on an Order (Contract) | Yes (current object) |
 | Custom object's Name field label ("Widget Name") | **Rename Tabs and Labels** → Custom Tabs → object → Edit → **Record Name** on that page (no step 2) | Yes (current object) |
 | Standard tab (Chatter and others TabDefinition lists) | **Rename Tabs and Labels** | Yes |
 | Nav bar standard tab with no object/tab name match (Home, Calendar) | Owned by Salesforce, unless TabDefinition lists it with that name (then **Rename Tabs and Labels**) | From page metadata (`sfdc:TabDefinition.standard-<X>`, nav item `data-id="home"`) |
