@@ -1912,13 +1912,14 @@
       for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
       return e;
     };
-    const arrow = svgEl('svg', { width: 34, height: 20, viewBox: '0 0 34 20', 'aria-hidden': 'true' });
+    const arrow = svgEl('svg', { width: 34, height: 20, viewBox: '0 0 34 20' });
     arrow.append(svgEl('path', { d: 'M2 10 L13 2 V7 H32 V13 H13 V18 Z', fill: '#ff9a3c' }));
     const note = document.createElement('span');
     note.textContent = 'Update this';
     note.style.cssText = 'margin-left:4px;padding:3px 8px;border-radius:4px;background:#ff9a3c;color:#3a1d00;font:bold 12px/1.3 Arial,sans-serif';
     const pointer = document.createElement('span');
     pointer.id = 'sftl-pointer';
+    pointer.setAttribute('aria-hidden', 'true'); // Check this page skips it; the toast says the same
     pointer.style.cssText = 'display:inline-flex;align-items:center;margin:0 8px;vertical-align:middle;white-space:nowrap';
     pointer.append(arrow, note);
     input.after(pointer);
