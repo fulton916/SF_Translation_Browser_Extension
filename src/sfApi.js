@@ -874,7 +874,11 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
         .filter((c) => c.relationshipName && /__c$/.test(c.childSObject) && /translat/i.test(c.childSObject))
         .map((c) => ({ object: c.childSObject, relationship: c.relationshipName, label: null })),
     };
-  })().catch(() => null);
+  })().catch((e) => {
+    // Cancelled or given up (issue #120): the object can be read, so the next read asks again.
+    if (session.signal?.aborted || e?.status === 408) describeCache.delete(key);
+    return null;
+  });
   describeCache.set(key, { at: Date.now(), promise });
   return promise;
 }

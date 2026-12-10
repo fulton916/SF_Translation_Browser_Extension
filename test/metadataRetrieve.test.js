@@ -8,7 +8,7 @@ import { deflateRawSync } from 'node:zlib';
 import { retrieveFiles, unzipText } from '../src/metadataRetrieve.js';
 import { loadMissingTranslations } from '../src/reportApi.js';
 import { ITEM_TYPE } from '../src/report.js';
-import { loadOrgData } from '../src/sfApi.js';
+import { loadDescribe, loadOrgData } from '../src/sfApi.js';
 
 /** A zip file of { path: text }; `stored`: paths kept uncompressed. */
 function zip(files, { stored = [], comment = '' } = {}) {
@@ -81,6 +81,21 @@ test('retrieve: a failure says why; one that never ends stops at its longest wai
   await assert.rejects(go(), /translations\/fr\.translation could not be read/);
   done = '<done>false</done><status>Pending</status>';
   await assert.rejects(go({ maxWaitMs: 5 }), (e) => e.status === 408);
+});
+
+test('retrieve: a status check that fails is tried again, three in a row end it', async () => {
+  let checks = 0;
+  let failures = 2;
+  globalThis.fetch = async (u, init) => {
+    if (/<s:retrieve>/.test(init.body)) return soap(`<result><id>${ID}</id></result>`);
+    if (checks++ < failures) throw new TypeError('Failed to fetch');
+    return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${zip({ 'translations/fr.translation': '<T>x</T>' }).toString('base64')}</zipFile></result>`);
+  };
+  const go = () => retrieveFiles({ host: 'r.my.salesforce.com', sid: 's' }, { Translations: ['fr'] }, { pollMs: 1 });
+  assert.equal((await go()).get('translations/fr.translation'), 'x');
+  [checks, failures] = [0, 3];
+  await assert.rejects(go(), /Failed to fetch/);
+  assert.equal(checks, 3);
 });
 
 // ---------- the report ----------
@@ -178,6 +193,10 @@ test('Cancel stops the report, also while it waits for the retrieve, and keeps n
   await assert.rejects(loadOrgData({ host, sid: 's', signal: stop.signal }));
   globalThis.fetch = async (u) => ({ ok: true, json: async () => (/sobjects$/.test(u) ? { sobjects: [] } : { records: [], done: true }) });
   assert.deepEqual((await loadOrgData({ host, sid: 's' })).warnings, []);
+  // Nor is an object's description.
+  globalThis.fetch = async (u, init) => (init.signal?.throwIfAborted(), { ok: true, json: async () => (/describe$/.test(u) ? { name: 'Account', fields: [{ name: 'Name' }] } : []) });
+  assert.equal(await loadDescribe({ host, sid: 's', signal: stop.signal }, 'Account'), null);
+  assert.equal((await loadDescribe({ host, sid: 's' }, 'Account')).fields[0].name, 'Name');
 });
 
 test('a read with no answer is given up after the time limit: the report names the part and goes on', async () => {

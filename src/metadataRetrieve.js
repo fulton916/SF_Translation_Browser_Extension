@@ -10,6 +10,7 @@ import { API_VERSION, SfError, decodeXml, soapCall, xmlBlocks, xmlValue } from '
 
 const POLL_MS = 2000;
 const MAX_WAIT_MS = 10 * 60 * 1000;
+const FAILED_CHECKS = 3; // in a row: a short network failure does not end a retrieve that Salesforce is still making
 
 /** The files of a zip: Map path → text. Stored and deflated entries, no zip64: what Salesforce sends. */
 export async function unzipText(bytes) {
@@ -77,9 +78,15 @@ export async function retrieveFiles(session, types, { pollMs = POLL_MS, maxWaitM
     'id'
   );
   if (!/^[A-Za-z0-9]{15,18}$/.test(id || '')) throw new SfError(500, 'Salesforce did not start the retrieve.');
+  let failed = 0;
   for (;;) {
     await wait(pollMs, session.signal);
-    const xml = await soapCall(session, 'metadata', '', `<s:checkRetrieveStatus><s:asyncProcessId>${id}</s:asyncProcessId><s:includeZip>true</s:includeZip></s:checkRetrieveStatus>`);
+    const xml = await soapCall(session, 'metadata', '', `<s:checkRetrieveStatus><s:asyncProcessId>${id}</s:asyncProcessId><s:includeZip>true</s:includeZip></s:checkRetrieveStatus>`).catch((e) => {
+      if (e?.status === 401 || session.signal?.aborted || ++failed >= FAILED_CHECKS) throw e;
+      return null;
+    });
+    if (xml == null) continue;
+    failed = 0;
     // The zip is by far the largest part: cut it out before looking for the other tags.
     const zip = /<(?:[\w-]+:)?zipFile>([^<]*)</.exec(xml)?.[1] || '';
     const rest = zip ? xml.replace(zip, () => '') : xml;
