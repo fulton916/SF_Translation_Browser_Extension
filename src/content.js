@@ -1225,9 +1225,9 @@
     const s = document.createElement('style');
     s.textContent = `
       :host { all: initial; }
-      /* Salesforce Capability Pack's light colors (theme.css): the panel stays light, as Salesforce pages are. */
+      /* Salesforce Capability Pack's light colors and our olive --accent (theme.css): the panel stays light, as Salesforce pages are. */
       .panel { --bg: #f6f3ec; --panel: #fffdf8; --raised: #efeadf; --text: #1f1b16; --muted: #5f574b; --line: rgba(31,27,22,.14); --edge: rgba(31,27,22,.35);
-        --accent: #1f1b16; --accent-text: #fffdf8; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
+        --accent: #5b6130; --accent-text: #fffdf8; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
       .panel { width: 400px; max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
         border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
         font: 13px/1.4 "SFTL Plex Sans", system-ui, "Segoe UI", Arial, sans-serif; padding: 12px; box-sizing: border-box; }
