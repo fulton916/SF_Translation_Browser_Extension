@@ -1225,9 +1225,9 @@
     const s = document.createElement('style');
     s.textContent = `
       :host { all: initial; }
-      /* Salesforce Capability Pack's light colors and our grey-green --accent (theme.css): the panel stays light, as Salesforce pages are. */
+      /* Salesforce Capability Pack's light colors and our orange --accent (theme.css), the orange of the "Update this" arrow: the panel stays light, as Salesforce pages are. */
       .panel { --bg: #f6f3ec; --panel: #fffdf8; --raised: #efeadf; --text: #1f1b16; --muted: #5f574b; --line: rgba(31,27,22,.14); --edge: rgba(31,27,22,.35);
-        --accent: #4f5f5a; --accent-text: #fffdf8; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
+        --accent: #ff9a3c; --accent-text: #3a1d00; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
       .panel { width: 400px; max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
         border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
         font: 13px/1.4 "SFTL Plex Sans", system-ui, "Segoe UI", Arial, sans-serif; padding: 12px; box-sizing: border-box; }
@@ -1241,15 +1241,15 @@
       .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
       .card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
       .card-title { font-weight: 600; margin-top: 4px; word-break: break-word; }
-      .badge { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 10px; color: var(--accent-text); }
+      .badge { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 10px; color: var(--panel); }
       .b-label { background: #3b5b8c; } .b-rename { background: var(--good); } .b-workbench { background: #6a4a80; }
       .b-none { background: #6f6659; } .b-override { background: #8c3f6a; } .b-data { background: #2c686b; } .b-context { background: #8f5a00; }
       .conf { font-size: 11px; color: var(--muted); } .conf.exact { color: var(--good); font-weight: 600; }
       .card-confirmed { border: 2px solid var(--good); background: var(--good-bg); box-shadow: 0 0 0 3px rgba(63,107,58,.15); }
-      .conf.confirmed { font-size: 12px; font-weight: 700; color: var(--accent-text); background: var(--good); padding: 2px 8px; border-radius: 10px; }
+      .conf.confirmed { font-size: 12px; font-weight: 700; color: var(--panel); background: var(--good); padding: 2px 8px; border-radius: 10px; }
       .conf.confirmed::before { content: '\\2713  '; }
       .card-confirmed-none { border: 2px solid var(--warn); background: var(--warn-bg); box-shadow: 0 0 0 3px rgba(164,70,26,.15); }
-      .conf.confirmed-none { font-size: 12px; font-weight: 700; color: var(--accent-text); background: #6f6659; padding: 2px 8px; border-radius: 10px; }
+      .conf.confirmed-none { font-size: 12px; font-weight: 700; color: var(--panel); background: #6f6659; padding: 2px 8px; border-radius: 10px; }
       .steps { margin: 6px 0 4px 18px; padding: 0; } .steps li { margin: 1px 0; }
       .notes { margin: 4px 0 0 16px; padding: 0; color: var(--muted); font-size: 12px; }
       .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
