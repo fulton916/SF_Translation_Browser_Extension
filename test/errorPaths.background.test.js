@@ -158,3 +158,20 @@ test('language switch: a save on the session\'s own user is answered and logged;
   ]);
   assert.deepEqual(entries[0].details, { op: 'switch', changed: true });
 });
+
+test('Check this page from the toolbar popup (no sender tab) runs in the tab it names, in that page\'s panel', async () => {
+  const sent = [];
+  const { tabs, scripting } = globalThis.chrome;
+  const before = [tabs.sendMessage, scripting.executeScript];
+  tabs.sendMessage = async (tabId, msg) => void sent.push({ tabId, ...msg.payload });
+  scripting.executeScript = async () => [{ frameId: 0, result: { url: NO_SESSION_PAGE, texts: [] } }];
+  try {
+    const { response } = send({ type: 'sftl:checkPage', tab: { id: 42, url: NO_SESSION_PAGE } }, null);
+    assert.deepEqual(await response, { ok: true });
+    for (let i = 0; i < 50 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(sent.map((p) => [p.tabId, p.state, p.phase]), [[42, 'pageCheck', 'collect'], [42, 'pageCheck', 'error']]);
+    assert.match(sent[1].message, /^No Salesforce session found in this tab\./);
+  } finally {
+    [tabs.sendMessage, scripting.executeScript] = before;
+  }
+});

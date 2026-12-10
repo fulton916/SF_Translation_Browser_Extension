@@ -301,6 +301,8 @@
   let checkClosed = false;
 
   function renderPanel(p) {
+    // A new check (this panel's button or the toolbar popup) opens the panel again.
+    if (p.state === 'pageCheck' && p.phase === 'collect') checkClosed = false;
     if (p.state === 'pageCheck' && checkClosed) return;
     if (p.state !== 'pageCheck') checkClosed = false;
     if (!host) {
@@ -475,7 +477,6 @@
       button(fresh ? 'Check again' : 'Check this page', 'btn secondary', 'Look up every text on this page and list where each one is translated', (ev) => {
         const b = ev.currentTarget;
         b.disabled = true;
-        checkClosed = false;
         ask({ type: 'sftl:checkPage', fresh }).catch((e) => {
           b.disabled = false;
           b.after(el('div', 'error', e.message));
