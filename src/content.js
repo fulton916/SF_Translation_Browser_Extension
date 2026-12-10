@@ -1360,9 +1360,10 @@
 
   /** An existing translation: its language is fixed, only the text can change. */
   async function fillLabelEdit() {
-    await waitFor(() => document.getElementById('Value'), 8000);
+    const value = await waitFor(() => document.getElementById('Value'), 8000).catch(() => null);
     pointAtLabelText();
-    toast('Change the translation, then Save.');
+    // No box: Salesforce does not let this user edit this translation.
+    toast(value ? 'Change the translation, then Save.' : 'This page has no Translation Text box, so the translation cannot be changed here.', !value);
     finish();
   }
 
