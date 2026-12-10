@@ -109,6 +109,10 @@ cards for [the items the panel can save](#edit-a-translation-workbench-translati
 metadata after a change), **Test log**, **Missing translations** (the org's missing-translations report, the same page
 as the toolbar popup's report button), and **Report a problem**.
 
+Opening the report starts nothing: it lists the active languages. Tick the ones to check (**Select all** and **Clear** set them all) and click
+**Run report**. Only those languages are read. Each one adds to the time, up to about a minute in a large org with many flows. To check other languages
+later, change the ticks and click **Run again**.
+
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
 messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, flow text, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.

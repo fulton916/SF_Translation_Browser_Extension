@@ -50,6 +50,14 @@
     #scope-info { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
     #scope-info div { margin-bottom: 2px; }
     .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .pick { min-width: 0; margin: 0 0 12px; padding: 10px 12px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+    .pick legend { font-weight: 600; padding: 0 4px; }
+    .pick .bar { margin-bottom: 8px; }
+    .pick .bar button { padding: 3px 8px; font-size: 12px; }
+    .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; }
+    .pick-list label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+    .pick-list input { margin: 0; padding: 0; }
+    .pick:disabled label { cursor: default; opacity: .6; }
     .help { max-width: 760px; margin-top: 24px; }
     .help h2 { font-size: 15px; margin: 0 0 4px; }
     .help details { border-bottom: 1px solid var(--line); }
@@ -79,8 +87,17 @@
   <main>
     <h1>Missing translations</h1>
     <p class="sub" id="org">Running the report changes nothing in the org. Save on a row writes that one translation.</p>
+    <fieldset class="pick" id="pick" hidden>
+      <legend>Languages to check</legend>
+      <div class="bar">
+        <button type="button" id="pick-all">Select all</button>
+        <button type="button" id="pick-none">Clear</button>
+        <span class="status" id="pick-count"></span>
+      </div>
+      <div class="pick-list" id="pick-list"></div>
+    </fieldset>
     <div class="bar">
-      <button id="run" class="primary">Run again</button>
+      <button id="run" class="primary" disabled>Run report</button>
       <button id="forget" disabled title="Removes the runs of this org kept on this computer to show what changed">Forget earlier runs</button>
       <span class="status" id="status"></span>
     </div>
@@ -131,6 +148,10 @@
           <li>Text in active flows</li>
           <li>Standard objects and fields your org renamed in Rename Tabs and Labels</li>
         </ul>
+      </details>
+      <details>
+        <summary>How long does it take?</summary>
+        <p>Each language adds to the time. In a large org with many flows, one language can add a minute, so check only the languages you need. You can choose others and run again when it finishes.</p>
       </details>
       <details>
         <summary>What does it leave out?</summary>

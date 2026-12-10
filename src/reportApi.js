@@ -138,17 +138,20 @@ export function editedLayoutObjects(layouts) {
 
 /**
  * Every checked item of the active languages, and the summary (report.js summarize).
+ * `only`: the language codes to check (issue #119); null checks every active language.
  * `onProgress(text)`: a short status line while it reads. Read-only.
- * Returns { orgId, orgDefault, languages, items, missing, warnings }.
+ * Returns { orgId, orgDefault, active, languages, items, missing, warnings }; `active`: every active language, chosen or not.
  */
-export async function loadMissingTranslations(session, { onProgress } = {}) {
+export async function loadMissingTranslations(session, { only = null, onProgress } = {}) {
   const say = (t) => onProgress?.(t);
   say('Reading the active languages…');
-  const { orgId, orgDefault, languages } = await loadActiveLanguages(session);
-  if (!languages.length) return { orgId, orgDefault, ...summarize([], []), warnings: [] };
+  const { orgId, orgDefault, languages: active } = await loadActiveLanguages(session);
+  const languages = only ? active.filter((l) => only.includes(l.code)) : active;
+  const inactive = (only || []).filter((c) => !active.some((l) => l.code === c));
+  const warnings = inactive.length ? [`Languages no longer active, left out: ${inactive.join(', ')}.`] : [];
+  if (!languages.length) return { orgId, orgDefault, active, ...summarize([], []), warnings };
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
-  const warnings = [];
   const soft = (what) => (e) => {
     if (e?.status === 401) throw e;
     warnings.push(`${what} not checked: ${e?.message || e}`);
@@ -158,7 +161,8 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
   say('Reading custom labels, objects and tabs…');
   const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles] = await Promise.all([
     loadOrgData(session),
-    queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
+    // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
+    queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ExternalString.NamespacePrefix = null AND Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
     queryAll(session, 'SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE NamespacePrefix = null', { tooling: true })
       .then((r) => r.map((f) => f.EntityDefinition?.QualifiedApiName || f.TableEnumOrId))
       .catch(soft('Field labels on standard objects')),
@@ -273,7 +277,7 @@ export async function loadMissingTranslations(session, { onProgress } = {}) {
     }
   }
   if (tabXml && activeFlows.length) items.push(...(await flowTextItems(session, { codes, translations: tabXml, definitions: activeFlows, say, soft, warnings })));
-  return { orgId, orgDefault, ...summarize(languages, items), warnings };
+  return { orgId, orgDefault, active, ...summarize(languages, items), warnings };
 }
 
 /**
