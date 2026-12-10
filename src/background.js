@@ -140,6 +140,16 @@ async function findTranslation(tab, frameId, selectionText, frameUrl) {
   }
 }
 
+// ---------- the panel's font ----------
+
+/** The panel's two weights as base64: a Salesforce page cannot read the extension's files itself. */
+const panelFonts = () =>
+  Promise.all(['400', '600'].map(async (weight) => {
+    const res = await fetch(chrome.runtime.getURL(`src/fonts/ibm-plex-sans-latin-${weight}-normal.woff2`));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { weight, data: btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')) };
+  }));
+
 // ---------- "Go to translation": open the exact page, then content.js auto-fills it ----------
 
 // Long enough to click "Go to translation", switch to another tab, and come back later.
@@ -176,6 +186,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === 'sftl:getLog') {
     getEntries().then((all) => sendResponse({ text: formatEntries(all.slice(-(msg.limit || 15)), chrome.runtime.getManifest().version) }));
+    return true;
+  }
+  if (msg?.type === 'sftl:fonts') {
+    panelFonts().then((fonts) => sendResponse({ fonts }), () => sendResponse({ fonts: [] }));
     return true;
   }
   if (msg?.type === 'sftl:openLog') {

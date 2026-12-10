@@ -314,6 +314,7 @@
       root = host.attachShadow({ mode: 'open' });
       document.documentElement.appendChild(host);
     }
+    loadFonts();
     root.replaceChildren(style(), p.state === 'pageCheck' ? buildCheck(p) : build(p));
     if (p.state === 'results') lastRequest = { text: p.text, hints: p.hints };
     if (p.state !== 'loading' && p.state !== 'pageCheck') lastPayload = p;
@@ -1202,6 +1203,22 @@
     return b;
   }
 
+  // The panel's font, once per page. Chrome ignores @font-face inside a shadow root, so the page's font list gets it,
+  // under a name of our own. Until it is there, and if it fails, the computer's font shows.
+  let fontsAsked = false;
+  function loadFonts() {
+    if (fontsAsked) return;
+    fontsAsked = true;
+    ask({ type: 'sftl:fonts' })
+      .then(({ fonts = [] }) => {
+        for (const { weight, data } of fonts) {
+          const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+          document.fonts.add(new FontFace('SFTL Plex Sans', bytes, { weight }));
+        }
+      })
+      .catch(() => {});
+  }
+
   function style() {
     const s = document.createElement('style');
     s.textContent = `
@@ -1211,7 +1228,7 @@
         --accent: #1f1b16; --accent-text: #fffdf8; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
       .panel { width: 400px; max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
         border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
-        font: 13px/1.4 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; padding: 12px; box-sizing: border-box; }
+        font: 13px/1.4 "SFTL Plex Sans", system-ui, "Segoe UI", Arial, sans-serif; padding: 12px; box-sizing: border-box; }
       .head { display: flex; justify-content: space-between; align-items: center; }
       .title { font-weight: 700; font-size: 15px; }
       .query { margin: 6px 0; font-style: italic; word-break: break-word; }
@@ -1912,8 +1929,9 @@
     const t = document.createElement('div');
     t.textContent = `SF Translation Locator: ${message}`;
     t.style.cssText = `position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:560px;
-      padding:8px 12px;border-radius:6px;font:13px/1.4 Arial,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.2);
+      padding:8px 12px;border-radius:6px;font:13px/1.4 "SFTL Plex Sans",system-ui,"Segoe UI",Arial,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.2);
       background:${warn ? '#fbece0' : '#e9efe1'};color:${warn ? '#a4461a' : '#3f6b3a'};border:1px solid ${warn ? '#a4461a' : '#3f6b3a'}`;
+    loadFonts();
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 9000);
   }
