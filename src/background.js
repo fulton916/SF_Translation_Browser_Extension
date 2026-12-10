@@ -337,7 +337,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------- "Check this page" (issue #82): every text of the page, looked up a few at a time ----------
 
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/pageTexts.js', 'src/content.js'];
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/content.js'];
 const pageChecks = new Map(); // tabId → the running check: { cancelled }
 const checkResults = textCache();
 

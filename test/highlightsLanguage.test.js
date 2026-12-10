@@ -86,7 +86,9 @@ test('#89: French highlights panel labels give the field card, as in English', (
     assert.equal(top.confidence, 'confirmed', text);
     assert.equal(top.source, SOURCE.RENAME_TABS, text);
     // Rename Tabs and Labels Step 2 lists the field by its master (English) label.
-    assert.match(top.steps.at(-1), new RegExp(`find "${accountEn.fields.find((f) => f.name === field).label}"`), text);
+    // Owner's row is "Account Owner"; no row is named by its API label, "Owner ID" (issue #109).
+    const rowName = field === 'OwnerId' ? 'Account Owner' : accountEn.fields.find((f) => f.name === field).label;
+    assert.match(top.steps.at(-1), new RegExp(`find "${rowName}"`), text);
   }
   // Without the compact layout labels, "Propriétaire du compte" matches no field (the bug).
   const before = locate({ text: 'Propriétaire du compte', org: orgFr, describes: [accountFr], hints: hlHints('Propriétaire du compte'), record });
