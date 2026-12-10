@@ -79,7 +79,7 @@ globalThis.sftlPageTexts = (() => {
    * Returns [{ text, kind, field, el }]: kind is button, tab, picklist value, section, header, label, text or
    * value; field is 'Object.Field' for a record field's label or value.
    */
-  function collect(doc, { isVisible = defaultVisible, max = 400, maxNodes = 30000, skipId = 'sftl-panel-host' } = {}) {
+  function collect(doc, { isVisible = defaultVisible, max = 1000, maxNodes = 30000, skipId = 'sftl-panel-host' } = {}) {
     const out = [];
     const seen = new Set();
     const start = doc?.body || doc?.documentElement || doc;

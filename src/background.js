@@ -9,8 +9,9 @@ import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
-import { ORG_PAGES as SF_PAGES } from './hosts.js';
+import { ORG_PAGES as SF_PAGES, orgOrigin } from './hosts.js';
 import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
+import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
 
 // ---------- test log (viewer: Test log in the toolbar popup, or the panel link) ----------
 const pathOf = (url) => {
@@ -158,8 +159,10 @@ const pendingKey = (tabId) => `pending:${tabId}`;
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'sftl:goto' && sender.tab) {
-    openTranslation(msg, sender.tab).then(sendResponse, (e) => {
-      log('error', 'go-to-translation', e.message, { page: pathOf(sender.tab.url), details: { goto: msg.goto, lang: msg.lang }, stack: e.stack });
+    // The results tab of "Check this page" (issue #116) is no Salesforce page: it names the one it lists.
+    const fromTab = sender.url?.startsWith(chrome.runtime.getURL('')) && orgOrigin(msg.page) ? { ...sender.tab, url: msg.page } : sender.tab;
+    openTranslation(msg, fromTab).then(sendResponse, (e) => {
+      log('error', 'go-to-translation', e.message, { page: pathOf(fromTab.url), details: { goto: msg.goto, lang: msg.lang }, stack: e.stack });
       sendResponse({ error: e.message });
     });
     return true;
@@ -194,6 +197,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === 'sftl:openLog') {
     openPage('src/log.html', sender.tab);
+    return;
+  }
+  // "Check this page" results in their own tab (issue #116).
+  if (msg?.type === 'sftl:openCheck') {
+    openPage(checkPath(msg.id), sender.tab);
+    sendResponse({ ok: true });
     return;
   }
   if (msg?.type === 'sftl:openReport') {
@@ -351,7 +360,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------- "Check this page" (issue #82): every text of the page, looked up a few at a time ----------
 
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/content.js'];
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
 const pageChecks = new Map(); // tabId → the running check: { cancelled }
 const checkResults = textCache();
 
@@ -395,6 +404,8 @@ async function checkPage(tab) {
   const show = (p) => showPanel(tabId, { state: 'pageCheck', ...p });
   try {
     await show({ phase: 'collect' });
+    // Read now: another page can be open in this tab when the check ends.
+    const title = (await chrome.tabs.get(tabId).catch(() => null))?.title || null;
     const frames = await collectFrames(tabId);
     const session = await getSession(tab.url);
     const language = await loadUserLanguage(session);
@@ -446,7 +457,13 @@ async function checkPage(tab) {
       details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates, values: page.values, frames: frames.length },
     });
     if (!run.replaced) {
-      await show({ phase: 'done', rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault } : null });
+      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault } : null };
+      // Kept for "Open in new tab" (issue #116). When that fails, the panel shows the list without the button.
+      const checkId = await keepCheck(chrome.storage.session, checkSnapshot({ url: tab.url, title, tabId }, result)).catch((e) => {
+        log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
+        return null;
+      });
+      await show({ phase: 'done', ...result, checkId });
     }
   } catch (e) {
     log('error', 'check-page', e.message || String(e), { page: pathOf(tab.url), stack: e.stack });

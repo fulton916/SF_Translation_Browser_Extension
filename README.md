@@ -185,12 +185,15 @@ every frame it runs in (Lightning pages, Classic Setup pages in their frame, flo
 3. Each row names its top card (where the text is translated) and has the same **Go to translation** or **Open …**
    button as that card. **Translate into** starts on the language you view. **Details** shows the whole card.
    A **No match found** row names the closest text in the org instead; its buttons are in **Details**.
-4. **Check again** reads every text anew. Results are kept 5 minutes otherwise, by text and page (every record of an
+4. **Open in new tab** shows the same list in a full-width tab for long lists: click a status to see only those texts,
+   filter by any word, sort by a column, and save the rows you see with **Export CSV**. It is a copy of that check: reload
+   the tab as often as you like, and check the page again for a new list. The newest 5 lists are kept until the browser closes.
+5. **Check again** reads every text anew. Results are kept 5 minutes otherwise, by text and page (every record of an
    object shares them), and forgotten when you save a translation in the panel.
 
 It reads labels, headers, buttons, tabs, section names, path steps, picklist values and flow screen text. It skips record data:
 field values (except picklist values), record names, table cells, links to records, feed posts, typed text,
-numbers, dates and addresses. At most 150 texts are looked up, 6 at a time; the panel says when the page shows more.
+numbers, dates and addresses. At most 500 texts are looked up, 6 at a time; the panel says when the page shows more.
 To test a language, switch to it first (**Switch my language**), then check the page.
 
 ### Edit a custom label translation in the panel
@@ -508,6 +511,9 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/pointerTarget.js` | Picks the element the Alt+Shift+T shortcut describes: the highlighted text, else the element under the pointer (unit tested) |
 | `src/pageTexts.js` | Check this page: collects the texts one frame shows and skips record data (unit tested) |
 | `src/pageCheck.js` | Check this page: one list from every frame, lookups a few at a time, cache, row status and order (unit tested) |
+| `src/panelText.js` | Status names, languages and other words the panel and the Check this page tab share (unit tested) |
+| `src/checkView.js` | Check this page in a new tab: keeps the finished check; filter, sort and CSV (unit tested) |
+| `src/check.html`, `src/checkTab.js` | Check this page in a new tab: the page itself |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
 | `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
@@ -517,7 +523,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/workbenchEdit.js` | Translation Workbench editor: which cards can be saved, the languages and values to show, save and read back (unit tested) |
 | `src/myLanguage.js` | Switch my language: reads and saves the signed-in user's own language, remembers the one before the first switch (unit tested) |
 | `src/popup.html`, `src/popup.js` | Toolbar menu: checks this page, or opens the missing translations report or the test log |
-| `src/theme.css` | The colors and fonts of the popup, the report and the log, light and dark: the same as Salesforce Capability Pack |
+| `src/theme.css` | The colors and fonts of the popup, the report, the Check this page tab and the log, light and dark: the same as Salesforce Capability Pack |
 | `src/fonts/` | IBM Plex Sans and Mono, the font files and their license (SIL Open Font License) |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries and readMetadata) |
