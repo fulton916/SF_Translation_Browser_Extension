@@ -110,8 +110,9 @@ metadata after a change), **Test log**, **Missing translations** (the org's miss
 as the toolbar popup's report button), and **Report a problem**.
 
 Opening the report starts nothing: it lists the active languages. Tick the ones to check (**Select all** and **Clear** set them all) and click
-**Run report**. Only those languages are read. Each one adds to the time, up to about a minute in a large org with many flows. To check other languages
-later, change the ticks and click **Run again**.
+**Run report**. Only those languages are read, and each one adds to the time. The line next to the buttons shows what is being read, how far it is and the time
+passed. **Cancel** stops the report. One read that gets no answer for 5 minutes is given up: the report names the part it could not check and goes on.
+To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
 messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, flow text, and renamed standard objects and fields. It leaves out Salesforce's own
@@ -530,7 +531,8 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/theme.css` | The colors and fonts of the popup, the report, the Check this page tab and the log, light and dark: the same as Salesforce Capability Pack |
 | `src/fonts/` | IBM Plex Sans and Mono, the font files and their license (SIL Open Font License) |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
-| `src/reportApi.js` | Report: reads the org (read-only queries and readMetadata) |
+| `src/metadataRetrieve.js` | Report: one Metadata API retrieve for the flow text and web tabs of every language, and reading its zip file (unit tested) |
+| `src/reportApi.js` | Report: reads the org (read-only queries, readMetadata, listMetadata and retrieve) |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
 | `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |

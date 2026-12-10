@@ -1,0 +1,194 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// The report's bulk read of flow text and web tabs, its fallback, Cancel and the time limit of one read (issue #120).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { deflateRawSync } from 'node:zlib';
+import { retrieveFiles, unzipText } from '../src/metadataRetrieve.js';
+import { loadMissingTranslations } from '../src/reportApi.js';
+import { ITEM_TYPE } from '../src/report.js';
+import { loadOrgData } from '../src/sfApi.js';
+
+/** A zip file of { path: text }; `stored`: paths kept uncompressed. */
+function zip(files, { stored = [], comment = '' } = {}) {
+  const locals = [];
+  const central = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const raw = Buffer.from(text);
+    const data = stored.includes(name) ? raw : deflateRawSync(raw);
+    const n = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(n.length, 26);
+    local.writeUInt16LE(4, 28); // an extra field the central directory does not have
+    const head = Buffer.alloc(46);
+    head.writeUInt32LE(0x02014b50, 0);
+    head.writeUInt16LE(stored.includes(name) ? 0 : 8, 10);
+    head.writeUInt32LE(data.length, 20);
+    head.writeUInt32LE(raw.length, 24);
+    head.writeUInt16LE(n.length, 28);
+    head.writeUInt32LE(at, 42);
+    locals.push(local, n, Buffer.alloc(4), data);
+    central.push(head, n);
+    at += 34 + n.length + data.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(at, 16);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...locals, dir, end, Buffer.from(comment)]);
+}
+
+test('a zip file: compressed and stored files, names and text in UTF-8', async () => {
+  const files = { 'translations/fr.translation': '<a>Été &amp; soleil</a>'.repeat(50), 'flows/Demo.flow': '<b>日本</b>', 'package.xml': '' };
+  const out = await unzipText(zip(files, { stored: ['flows/Demo.flow'], comment: 'made by a test' }));
+  assert.deepEqual(Object.fromEntries(out), files);
+  await assert.rejects(unzipText(Buffer.from('<html>not a zip, but longer than its end record</html>')), /not a zip file/);
+});
+
+const OK = { ok: true };
+const soap = (body) => ({ ...OK, text: async () => `<soapenv:Envelope><soapenv:Body>${body}</soapenv:Body></soapenv:Envelope>` });
+const ID = '09S000000000001AAA';
+
+test('retrieve: asks for the named types, waits until it is done, and returns the files', async () => {
+  const bodies = [];
+  globalThis.fetch = async (u, init) => {
+    bodies.push(init.body);
+    if (/<s:retrieve>/.test(init.body)) return soap(`<result><done>false</done><id>${ID}</id><state>Queued</state></result>`);
+    if (bodies.length < 4) return soap('<result><done>false</done><status>InProgress</status></result>');
+    const files = { 'translations/fr.translation': '<?xml version="1.0"?>\n<Translations xmlns="m">\n<x/></Translations>\n', 'translations/de.translation': '<?xml version="1.0"?>\n<Translations xmlns="m"/>\n' };
+    return soap(`<result><done>true</done><fileProperties><fullName>fr</fullName></fileProperties><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>`);
+  };
+  const out = await retrieveFiles({ host: 'r.my.salesforce.com', sid: 's' }, { CustomTab: [], Flow: ['Demo_A', 'Demo_B'], Translations: ['fr'] }, { pollMs: 1 });
+  assert.deepEqual([...out], [['translations/fr.translation', '\n<x/>'], ['translations/de.translation', '']]);
+  assert.match(bodies[0], /<s:types><s:members>Demo_A<\/s:members><s:members>Demo_B<\/s:members><s:name>Flow<\/s:name><\/s:types><s:types><s:members>fr<\/s:members><s:name>Translations<\/s:name><\/s:types>/);
+  assert.doesNotMatch(bodies[0], /CustomTab/);
+  assert.equal(bodies.length, 4);
+  assert.ok(bodies.slice(1).every((b) => b.includes(`<s:asyncProcessId>${ID}</s:asyncProcessId>`)));
+});
+
+test('retrieve: a failure says why; one that never ends stops at its longest wait', async () => {
+  let done = '<done>true</done><errorMessage>No access &amp; no file</errorMessage><status>Failed</status>';
+  globalThis.fetch = async (u, init) => soap(/<s:retrieve>/.test(init.body) ? `<result><id>${ID}</id></result>` : `<result>${done}</result>`);
+  const go = (o) => retrieveFiles({ host: 'r.my.salesforce.com', sid: 's' }, { Translations: ['fr'] }, { pollMs: 1, ...o });
+  await assert.rejects(go(), /^Error: Retrieve Failed: No access & no file$/);
+  done = `<done>true</done><status>Succeeded</status><zipFile>${zip({ 'translations/fr.translation': 'cut off' }).toString('base64')}</zipFile>`;
+  await assert.rejects(go(), /translations\/fr\.translation could not be read/);
+  done = '<done>false</done><status>Pending</status>';
+  await assert.rejects(go({ maxWaitMs: 5 }), (e) => e.status === 408);
+});
+
+// ---------- the report ----------
+
+const FLOW = '<?xml version="1.0"?><Flow><label>Intake</label><processType>Flow</processType><screens><name>Ask</name><label>Ask</label><helpText>Fill it in</helpText></screens></Flow>';
+const translations = (help, tab) =>
+  `<Translations><customTabs><label>${tab}</label><name>Demo_Help</name></customTabs><flowDefinitions><flows><screens>${help ? `<helpText>${help}</helpText>` : ''}<name>Ask</name></screens></flows><fullName>Demo_Intake</fullName></flowDefinitions></Translations>`;
+const FILES = {
+  'flows/Demo_Intake.flow': FLOW,
+  'translations/en_US.translation': translations('', '<!-- Help Desk -->'),
+  'translations/fr.translation': translations('Remplir', 'Aide'),
+  'translations/de.translation': translations('', '<!-- Help Desk -->'),
+};
+const flowDef = (ApiName) => ({ ApiName, Label: ApiName, DurableId: '300000000000001', ActiveVersionId: '301a', LatestVersionId: '301a', ProcessType: 'Flow', VersionNumber: 2 });
+
+let n = 0;
+/** A fake org with a web tab and an active flow. `files`: what the retrieve returns, null when it fails. */
+async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {} } = {}) {
+  const reads = [];
+  globalThis.fetch = async (u, init = {}) => {
+    const url = decodeURIComponent(String(u));
+    if (hang?.(url, init)) return new Promise((resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
+    init.signal?.throwIfAborted();
+    if (init.method === 'POST') {
+      if (/<s:listMetadata>/.test(init.body)) return soap('');
+      if (/<s:retrieve>/.test(init.body)) return files ? soap(`<result><id>${ID}</id></result>`) : { ok: false, status: 500, text: async () => '<faultcode>sf:X</faultcode><faultstring>no retrieve</faultstring>' };
+      if (/<s:checkRetrieveStatus>/.test(init.body)) return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>`);
+      const names = [...init.body.matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
+      reads.push(...names);
+      const text = (name) => (name === 'Demo_Intake-2' ? FLOW : FILES[`translations/${name}.translation`]) || '';
+      return soap(names.map((name) => `<records><fullName>${name}</fullName>${text(name).replace(/<\/?(Flow|Translations)>|<\?xml[^>]*>/g, '')}</records>`).join(''));
+    }
+    if (/\/sobjects$/.test(url)) return { ok: true, json: async () => ({ sobjects: [] }) };
+    if (/userinfo/.test(url)) return { ok: true, json: async () => ({ language: 'en_US' }) };
+    let records = [];
+    if (/FROM Organization/.test(url)) records = [{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US' }];
+    else if (/FROM Translation$/.test(url)) records = ['fr', 'de'].map((Language) => ({ Language, IsActive: true }));
+    else if (/FROM FlowDefinitionView/.test(url)) records = defs;
+    else if (/FROM TabDefinition/.test(url)) records = [{ Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: null }];
+    return { ok: true, json: async () => ({ records, done: true }) };
+  };
+  const s = { host: `retrieve${++n}.my.salesforce.com`, sid: 's', ...session };
+  return { out: await loadMissingTranslations(s, { pollMs: 1, ...options }), reads };
+}
+const rows = (out) => out.items.map((i) => [i.language, i.type, i.name, i.master, i.translation]).sort((a, b) => a.join().localeCompare(b.join()));
+
+test('flow text and web tabs come from one retrieve, and no file is read on its own', async () => {
+  const { out, reads } = await report();
+  assert.deepEqual(reads, []);
+  assert.deepEqual([out.warnings, out.notes], [[], []]);
+  assert.deepEqual(rows(out).filter((r) => r[0] === 'fr'), [
+    ['fr', ITEM_TYPE.FLOW, 'Demo_Intake: Version Label', 'Intake', null],
+    ['fr', ITEM_TYPE.FLOW, 'Demo_Intake.Ask: Help Text', 'Fill it in', 'Remplir'],
+    ['fr', ITEM_TYPE.TAB, 'Demo_Help', 'Help Desk', 'Aide'],
+  ]);
+});
+
+test('a failed retrieve: the same rows, read one language at a time, and a note for the log', async () => {
+  const bulk = await report();
+  const { out, reads } = await report({ files: null });
+  assert.deepEqual(reads.sort(), ['Demo_Intake-2', 'de', 'en_US', 'fr']);
+  assert.deepEqual(rows(out), rows(bulk.out));
+  assert.deepEqual(out.warnings, []);
+  assert.match(out.notes[0], /^Retrieve of tab and flow translations failed, each language read on its own: no retrieve$/);
+});
+
+test('a language or a flow missing from the zip is read on its own', async () => {
+  const { 'translations/de.translation': _de, 'flows/Demo_Intake.flow': _flow, ...files } = FILES;
+  const { out, reads } = await report({ files });
+  assert.deepEqual(reads.sort(), ['Demo_Intake-2', 'de']);
+  assert.deepEqual(rows(out), rows((await report()).out));
+});
+
+test('a flow Salesforce left out of the zip altogether is named', async () => {
+  const { out } = await report({ defs: [flowDef('Demo_Intake'), flowDef('Demo_Lost')] });
+  assert.deepEqual(out.warnings, ['Flow text of Demo_Lost not checked: Salesforce left it out of the files it sent.']);
+});
+
+test('hundreds of thousands of rows fit', async () => {
+  const many = Array.from({ length: 70_000 }, (_, i) => `<customTabs><label>T</label><name>Demo_${i}</name></customTabs>`).join('');
+  const { out } = await report({ files: { ...FILES, 'translations/fr.translation': `<Translations>${many}</Translations>`, 'translations/de.translation': `<Translations>${many}</Translations>` } });
+  assert.equal(out.items.length, 140_000);
+});
+
+test('Cancel stops the report, also while it waits for the retrieve, and keeps nothing half read', async () => {
+  for (const hang of [(u) => /FROM ExternalString$/.test(u), (u, init) => /<s:checkRetrieveStatus>/.test(init.body || '')]) {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 30);
+    await assert.rejects(report({ hang, session: { signal: stop.signal } }), (e) => e.name === 'AbortError');
+  }
+  // The org data of a cancelled read is not cached: the next read gets all of it.
+  const stop = new AbortController();
+  stop.abort();
+  const host = 'cancelled.my.salesforce.com';
+  await assert.rejects(loadOrgData({ host, sid: 's', signal: stop.signal }));
+  globalThis.fetch = async (u) => ({ ok: true, json: async () => (/sobjects$/.test(u) ? { sobjects: [] } : { records: [], done: true }) });
+  assert.deepEqual((await loadOrgData({ host, sid: 's' })).warnings, []);
+});
+
+test('a read with no answer is given up after the time limit: the report names the part and goes on', async () => {
+  const { out } = await report({ hang: (u) => /FROM RecordType/.test(u), session: { limitMs: 60 } });
+  assert.deepEqual(out.warnings, ['Record types on standard objects not checked: Salesforce did not answer within 0.06 seconds']);
+  assert.ok(out.items.length > 0);
+});
+
+test('progress: how many lists are read, then what is being read', async () => {
+  const steps = [];
+  await report({ files: null, options: { onProgress: (s) => steps.push(s) } });
+  assert.ok(steps.includes('Reading custom labels, objects and tabs… 0 of 10') && steps.includes('Reading custom labels, objects and tabs… 10 of 10'));
+  assert.ok(steps.some((s) => /tab and flow translations 3 of 3/.test(s)), steps.join(' | '));
+});

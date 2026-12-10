@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Org reads for the missing-translations report (issue #14). Read-only: only queries and readMetadata,
-// never a create, update or delete.
+// Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
+// and retrieve, never a create, update or delete.
 
 import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, SfError } from './sfApi.js';
+import { retrieveFiles } from './metadataRetrieve.js';
 import { layoutName, loadButtons } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
 import {
@@ -139,28 +140,37 @@ export function editedLayoutObjects(layouts) {
 /**
  * Every checked item of the active languages, and the summary (report.js summarize).
  * `only`: the language codes to check (issue #119); null checks every active language.
- * `onProgress(text)`: a short status line while it reads. Read-only.
- * Returns { orgId, orgDefault, active, languages, items, missing, warnings }; `active`: every active language, chosen or not.
+ * `onProgress(text)`: a short status line while it reads. Read-only. `pollMs`: how often a retrieve is asked for.
+ * A session with `signal` can be cancelled: the promise then rejects.
+ * Returns { orgId, orgDefault, active, languages, items, missing, warnings, notes }; `active`: every active language,
+ * chosen or not; `notes`: what the log should say and the user need not know.
  */
-export async function loadMissingTranslations(session, { only = null, onProgress } = {}) {
+export async function loadMissingTranslations(session, { only = null, onProgress, pollMs } = {}) {
   const say = (t) => onProgress?.(t);
+  const notes = [];
   say('Reading the active languages…');
   const { orgId, orgDefault, languages: active } = await loadActiveLanguages(session);
   const languages = only ? active.filter((l) => only.includes(l.code)) : active;
   const inactive = (only || []).filter((c) => !active.some((l) => l.code === c));
   const warnings = inactive.length ? [`Languages no longer active, left out: ${inactive.join(', ')}.`] : [];
-  if (!languages.length) return { orgId, orgDefault, active, ...summarize([], []), warnings };
+  if (!languages.length) return { orgId, orgDefault, active, ...summarize([], []), warnings, notes };
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
   const soft = (what) => (e) => {
-    if (e?.status === 401) throw e;
+    if (e?.status === 401 || session.signal?.aborted) throw e;
     warnings.push(`${what} not checked: ${e?.message || e}`);
     return null;
   };
 
-  say('Reading custom labels, objects and tabs…');
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles] = await Promise.all([
-    loadOrgData(session),
+  let listsRead = 0;
+  const lists = (reads) => {
+    const sayLists = () => say(`Reading custom labels, objects and tabs… ${listsRead} of ${reads.length}`);
+    sayLists();
+    return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
+  };
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles] = await lists([
+    // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
+    loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
     queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ExternalString.NamespacePrefix = null AND Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
     queryAll(session, 'SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE NamespacePrefix = null', { tooling: true })
@@ -182,9 +192,30 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
-  const items = [];
-  if (org.customLabels && localizations) for (const c of codes) items.push(...labelItems(org.customLabels, localizations, c));
+  // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
+  // says how far each of them is.
+  const parts = { objects: '', files: '', sets: '' };
+  const part = (key, text) => {
+    parts[key] = text;
+    const now = Object.values(parts).filter(Boolean);
+    if (now.length) say(`Reading ${now.join(', ')}`);
+  };
+  const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
+  const [objectRows, fileRows, setRows] = await Promise.all([
+    objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }),
+    flowAndTabStage(stages, flowDefs),
+    valueSetStage(stages, valueSets),
+  ]);
+  const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
+  // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
+  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows);
+  return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
+}
 
+/** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
+async function objectStage({ session, org, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }) {
+  const items = [];
+  part('objects', 'the list of objects to check');
   // Objects: "<object>-<language>" per language, and "<object>-<org default>" for the master texts.
   const ownButtons = (buttons || []).filter((b) => !b.namespace);
   const rules = (org.validationRules || []).filter((v) => !v.NamespacePrefix); // active ones only
@@ -218,7 +249,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
   // The org default file of a rename-only object was read by the probe already.
   const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
-  const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => say(`Reading object translations… ${d} of ${n}`)).catch(
+  const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => part('objects', `object translations ${d} of ${n}`)).catch(
     soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, object tabs, and renamed standard objects and fields')
   );
   if (objectXml) {
@@ -244,49 +275,76 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     }
   }
 
-  // Web tabs and flow text are in the Translations file of each language, which also holds every custom label and
-  // report type: over 1 MB and many seconds per language in a large test sandbox. Read only when the org has a web tab
-  // or an active flow of its own, one language per call; the org default's file only for web tabs (their master text).
-  const sets = (valueSets || []).filter((v) => API_NAME.test(v.DeveloperName || ''));
+  part('objects', '');
+  return items;
+}
+
+/**
+ * The rows of web tabs and flow text: { tabs, flows }. Both are in the Translations file of each language, read only
+ * when the org has a web tab or an active flow of its own; the org default's file only for web tabs (their master
+ * text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
+ * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
+ * and report type too.
+ */
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs) {
   const webTabs = (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName && isOwnItem(t.Name));
   const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
   const trNames = webTabs.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
   const trWhat = [webTabs.length && 'Web tabs', activeFlows.length && 'Flow text'].filter(Boolean).join(' and ').replace(' and Flow', ' and flow');
-  const progress = { tabs: 0, tabsOf: trNames.length, sets: 0, setsOf: 0 };
-  const trLabel = `${[webTabs.length && 'tab', activeFlows.length && 'flow'].filter(Boolean).join(' and ')} translations`;
-  const sayTabs = () =>
-    say(`Reading ${[progress.tabsOf ? `${trLabel}… ${progress.tabs} of ${progress.tabsOf}` : '', progress.setsOf ? `global value sets… ${progress.sets} of ${progress.setsOf}` : ''].filter(Boolean).join(', ') || 'tabs and global value sets…'}`);
-  sayTabs();
-  const [tabXml, setXml] = await Promise.all([
-    trNames.length ? readMetadata(session, 'Translations', trNames, (d) => ((progress.tabs = d), sayTabs()), { batch: 1 }).catch(soft(trWhat)) : {},
-    sets.length
-      ? readMetadata(session, 'GlobalValueSetTranslation', sets.flatMap((v) => codes.map((c) => `${v.DeveloperName}-${c}`)), (d, n) => ((progress.sets = d), (progress.setsOf = n), sayTabs())).catch(
-          soft('Global value set values')
-        )
-      : {},
-  ]);
-  if (tabXml && webTabs.length) {
-    const master = parseTranslations(tabXml[orgDefault]);
-    for (const c of codes) items.push(...tabItems({ language: c, translation: parseTranslations(tabXml[c]), master }));
+  if (!trNames.length) return { tabs: [], flows: [] };
+  const label = [webTabs.length && 'tab', activeFlows.length && 'flow'].filter(Boolean).join(' and ');
+  part('files', `${label} translations`);
+  const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
+  const files = await retrieveFiles(
+    session,
+    { CustomTab: webTabs.map((t) => t.Name).filter((t) => API_NAME.test(t)), Flow: flowNames, Translations: trNames },
+    { pollMs }
+  ).catch((e) => {
+    if (e?.status === 401 || session.signal?.aborted) throw e;
+    notes.push(`Retrieve of ${label} translations failed, each language read on its own: ${e?.message || e}`);
+    return new Map();
+  });
+  const xml = Object.fromEntries(trNames.filter((c) => files.has(`translations/${c}.translation`)).map((c) => [c, files.get(`translations/${c}.translation`)]));
+  const left = trNames.filter((c) => !(c in xml));
+  if (left.length) {
+    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1 }).catch(soft(trWhat));
+    if (!read) return (part('files', ''), { tabs: [], flows: [] });
+    Object.assign(xml, read);
   }
-  if (setXml) {
-    for (const v of sets) {
-      for (const c of codes) {
-        items.push(...valueSetItems({ language: c, valueSet: { name: v.DeveloperName, label: v.MasterLabel }, values: parseValueSetTranslation(setXml[`${v.DeveloperName}-${c}`]) }));
-      }
-    }
+  // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
+  const absent = files.size ? flowNames.filter((f) => !files.has(`flows/${f}.flow`) && !Object.values(xml).some((x) => x.includes(`<fullName>${f}</fullName>`))) : [];
+  if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
+  const tabs = [];
+  if (webTabs.length) {
+    const master = parseTranslations(xml[orgDefault]);
+    for (const c of codes) tabs.push(...tabItems({ language: c, translation: parseTranslations(xml[c]), master }));
   }
-  if (tabXml && activeFlows.length) items.push(...(await flowTextItems(session, { codes, translations: tabXml, definitions: activeFlows, say, soft, warnings })));
-  return { orgId, orgDefault, active, ...summarize(languages, items), warnings };
+  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
+  part('files', '');
+  return { tabs, flows };
+}
+
+/** The rows of the org's own global value sets. */
+async function valueSetStage({ session, codes, soft, part }, valueSets) {
+  const sets = (valueSets || []).filter((v) => API_NAME.test(v.DeveloperName || ''));
+  if (!sets.length) return [];
+  const names = sets.flatMap((v) => codes.map((c) => `${v.DeveloperName}-${c}`));
+  const setXml = await readMetadata(session, 'GlobalValueSetTranslation', names, (d, n) => part('sets', `global value sets ${d} of ${n}`)).catch(soft('Global value set values'));
+  part('sets', '');
+  if (!setXml) return [];
+  return sets.flatMap((v) =>
+    codes.flatMap((c) => valueSetItems({ language: c, valueSet: { name: v.DeveloperName, label: v.MasterLabel }, values: parseValueSetTranslation(setXml[`${v.DeveloperName}-${c}`]) }))
+  );
 }
 
 /**
  * Flow text rows (issue #75, reportFlows.js) of the active flows whose Translations entry lists text. A flow with a
  * version newer than its active one is named in a warning: the Translations file holds the newest version only.
- * `translations`: { language → Translations record XML }; `definitions`: FlowDefinitionView rows of active flows.
+ * `translations`: { language → Translations XML }; `definitions`: FlowDefinitionView rows of active flows; `files`: the
+ * retrieved files. A retrieve gives a flow's active version, the one to check; a flow not in it is read by version.
  */
-async function flowTextItems(session, { codes, translations, definitions, say, soft, warnings }) {
-  const byLanguage = new Map(codes.filter((c) => translations[c]).map((c) => [c, parseFlowTranslations(translations[c])]));
+async function flowTextItems(session, { codes, translations, definitions, files, part, soft, warnings }) {
+  const byLanguage = new Map(codes.filter((c) => translations[c] != null).map((c) => [c, parseFlowTranslations(translations[c])]));
   const listed = new Set([...byLanguage.values()].flatMap((m) => [...m.keys()]));
   const { check, newer } = flowsToCheck(definitions, listed);
   if (newer.length) {
@@ -294,14 +352,15 @@ async function flowTextItems(session, { codes, translations, definitions, say, s
       `Flow text of ${newer.join(', ')} not checked: each has a version newer than its active one, and Salesforce's Translations metadata holds only a flow's newest version. Check ${newer.length > 1 ? 'them' : 'it'} in Translation Workbench (Flow Version: the active one), or activate or delete the newer version.`
     );
   }
-  if (!check.length) return [];
-  const xml = await readMetadata(session, 'Flow', check.map((f) => `${f.name}-${f.version}`), (d, n) => say(`Reading flow text… ${d} of ${n}`)).catch(soft('Flow text'));
-  if (!xml) return [];
+  const retrieved = (f) => files.get(`flows/${f.name}.flow`);
+  const toRead = check.filter((f) => !retrieved(f));
+  const xml = toRead.length ? await readMetadata(session, 'Flow', toRead.map((f) => `${f.name}-${f.version}`), (d, n) => part('files', `flow text ${d} of ${n}`)).catch(soft('Flow text')) : {};
   const items = [];
   const unread = [];
   for (const f of check) {
-    const master = parseFlowVersion(xml[`${f.name}-${f.version}`]);
-    if (!master) unread.push(f.name);
+    const body = retrieved(f) || xml?.[`${f.name}-${f.version}`];
+    const master = parseFlowVersion(body);
+    if (!master && xml) unread.push(f.name);
     for (const [c, entries] of byLanguage) items.push(...flowItems({ language: c, flow: f, master, translation: entries.get(f.name) }));
   }
   // readMetadata leaves out a name it cannot read (a version deleted while the report ran).
