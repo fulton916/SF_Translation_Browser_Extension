@@ -8,7 +8,7 @@
 // - `list:<id>`: the item keys of a run, once for all its languages, as compressed text. `id` is a hash of them.
 // - `<language>`: { options key → { at, options, notChecked, list: <id>, states } }. `states`: one character per
 //   item of the list, compressed: TRANSLATED, MISSING or ABSENT (the language's run did not have the item).
-// Before v0.3.49 a language's run held its own keys: { at, options, notChecked, t: [keys], m: [keys] }, the form
+// Before v0.3.50 a language's run held its own keys: { at, options, notChecked, t: [keys], m: [keys] }, the form
 // compareRun uses. Those are still read, and change to the new form the next time a run of the org is kept.
 // `store`: chrome.storage.local, or a stand-in in tests.
 
@@ -37,7 +37,7 @@ export async function unpack(packed) {
 const orgPrefix = (orgId) => `${RUNS_PREFIX}${orgId}:`;
 const listKey = (orgId, id) => `${orgPrefix(orgId)}list:${id}`;
 const isList = (key, orgId) => key.startsWith(listKey(orgId, ''));
-/** A run that holds its own keys: one just made, or one kept before v0.3.49. */
+/** A run that holds its own keys: one just made, or one kept before v0.3.50. */
 const isPlain = (snapshot) => Array.isArray(snapshot?.t) || Array.isArray(snapshot?.m);
 
 /** The storage keys of an org's kept runs: every language and every list. */
@@ -110,7 +110,7 @@ async function toKept(snapshot, list) {
 
 /**
  * Keeps `snapshots` ({ code → run with its own keys }, compareRun) as the latest run of their options, and changes the
- * org's runs of the form before v0.3.49. `runs`: what readRuns returned; it is updated, so a second call in the same run
+ * org's runs of the form before v0.3.50. `runs`: what readRuns returned; it is updated, so a second call in the same run
  * of the report (its rows scoped to what users can see) adds to the first. Returns the storage keys written.
  */
 export async function writeRuns(store, runs, snapshots) {

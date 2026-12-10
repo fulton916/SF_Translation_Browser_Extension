@@ -92,7 +92,7 @@ test('languages left out of a run keep theirs; runs with the same items share a 
   assert.deepEqual([entries.fr, entries.de].map((e) => Object.values(e)[0].at), [1, 2]);
 });
 
-test('runs kept before v0.3.49 are compared with, and change form at the next run, also those of other languages', async () => {
+test('runs kept before v0.3.50 are compared with, and change form at the next run, also those of other languages', async () => {
   const old = (rows, options = ALL) => makeSnapshot(rows, { at: 1, options });
   const de = old(items('de', { A: true, Gone: false }));
   const frScoped = old(items('fr', { A: false }), SCOPED);
