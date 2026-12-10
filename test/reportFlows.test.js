@@ -318,7 +318,7 @@ test('the report reads each language Translations file, then the active version 
   // No web tab of its own: the org default file is not read; one language per call.
   assert.deepEqual(posts.filter((p) => p[0] === 'Translations').map((p) => p[1]).sort(), ['de', 'fr']);
   assert.deepEqual(posts.filter((p) => p[0] === 'Flow'), [['Flow', 'Demo_Guard-1', 'Demo_Intake-3']], 'only active versions, 10 per call');
-  assert.ok(steps.some((s) => /^Reading flow text… 1 of 1$/.test(s)));
+  assert.ok(steps.some((s) => /^Reading .*flow text 1 of 1/.test(s)));
   assert.deepEqual(out.warnings, [
     "Flow text of Demo_Newer not checked: each has a version newer than its active one, and Salesforce's Translations metadata holds only a flow's newest version. Check it in Translation Workbench (Flow Version: the active one), or activate or delete the newer version.",
   ]);

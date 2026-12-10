@@ -48,12 +48,31 @@ export async function getSession(pageUrl) {
   throw new SfError(401, `Could not find an API session for ${hostname}. Open Setup once in this org, then retry.`);
 }
 
-export async function sfFetch(session, path) {
-  const res = await fetch(`https://${session.host}${path}`, {
-    headers: { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' },
+/**
+ * Runs `work(signal)`, one read and its whole reply. A session may carry `signal` (an AbortSignal: the user clicked
+ * Cancel) and `limitMs` (the longest one read may take); without them the read has no limit, as before.
+ */
+async function limited(session, work) {
+  const limit = session.limitMs ? AbortSignal.timeout(session.limitMs) : null;
+  const signals = [session.signal, limit].filter(Boolean);
+  if (!signals.length) return work(undefined);
+  try {
+    return await work(AbortSignal.any(signals));
+  } catch (e) {
+    if (limit?.aborted && !session.signal?.aborted) throw new SfError(408, `Salesforce did not answer within ${session.limitMs >= 60_000 ? `${Math.round(session.limitMs / 60_000)} minutes` : `${session.limitMs / 1000} seconds`}`);
+    throw e;
+  }
+}
+
+export function sfFetch(session, path) {
+  return limited(session, async (signal) => {
+    const res = await fetch(`https://${session.host}${path}`, {
+      headers: { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    });
+    if (!res.ok) throw await sfErrorFrom(res);
+    return res.json();
   });
-  if (!res.ok) throw await sfErrorFrom(res);
-  return res.json();
 }
 
 /**
@@ -182,6 +201,7 @@ const LANGUAGE_SOURCES = ['objects', 'tabs', 'apps'];
 
 async function loadSources(session, keys, org) {
   const settled = await Promise.allSettled(keys.map((k) => ORG_SOURCES[k].load(session)));
+  session.signal?.throwIfAborted(); // cancelled: not a failed source, and nothing to keep
   const whats = keys.map((k) => ORG_SOURCES[k].what);
   org.warnings = (org.warnings || []).filter((w) => !whats.some((what) => w.startsWith(`${what} not searched:`)));
   settled.forEach((r, i) => {
@@ -720,8 +740,10 @@ export async function soapCall(session, kind, header, body) {
     `<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s="${ns}">` +
     `<env:Header><s:SessionHeader><s:sessionId>${escapeXml(session.sid)}</s:sessionId></s:SessionHeader>${header}</env:Header>` +
     `<env:Body>${body}</env:Body></env:Envelope>`;
-  const res = await fetch(`https://${session.host}${path}`, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8', SOAPAction: '""' }, body: envelope });
-  const text = await res.text();
+  const [res, text] = await limited(session, async (signal) => {
+    const r = await fetch(`https://${session.host}${path}`, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8', SOAPAction: '""' }, body: envelope, ...(signal ? { signal } : {}) });
+    return [r, await r.text()];
+  });
   // faultcode "sf:INSUFFICIENT_ACCESS" → code INSUFFICIENT_ACCESS, as REST replies name it.
   if (!res.ok) throw new SfError(res.status, (xmlValue(text, 'faultstring') || text).slice(0, 300), (xmlValue(text, 'faultcode') || '').replace(/^\w+:/, '') || null);
   return text;
@@ -852,7 +874,11 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
         .filter((c) => c.relationshipName && /__c$/.test(c.childSObject) && /translat/i.test(c.childSObject))
         .map((c) => ({ object: c.childSObject, relationship: c.relationshipName, label: null })),
     };
-  })().catch(() => null);
+  })().catch((e) => {
+    // Cancelled or given up (issue #120): the object can be read, so the next read asks again.
+    if (session.signal?.aborted || e?.status === 408) describeCache.delete(key);
+    return null;
+  });
   describeCache.set(key, { at: Date.now(), promise });
   return promise;
 }

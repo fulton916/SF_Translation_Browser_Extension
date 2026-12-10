@@ -33,6 +33,8 @@ let scoped = null; // scopeItems(report.items, access)
 let choices = null; // the active languages to choose from (issue #119): [{ code, name }], null until read
 let orgId = null; // the org's Id, read with the languages
 let busy = false; // a run or an access read is going on
+let stop = null; // AbortController of the read that is going on (issue #120)
+let cancelled = false; // Cancel was clicked during it
 let runId = 0; // a new run drops what an older run's access read returns
 // What changed since the last run (issue #76). `kept`: { at, entries, saved } with the runs kept in chrome.storage.local
 // before this run (entries: code -> entry) and what this run added (saved); null: nothing to compare or keep.
@@ -49,6 +51,9 @@ const ORG_NOTE = 'Running the report changes nothing in the org. Save on a row w
 
 const NO_LANGUAGES = 'No active languages besides the org default. Setup → Translation Language Settings adds and activates them.';
 
+// One read from Salesforce may take this long. The slowest seen took 2.5 minutes (a whole Translations file of a large org).
+const READ_LIMIT_MS = 5 * 60 * 1000;
+
 const log = (level, message, details) => chrome.runtime.sendMessage({ type: 'sftl:log', level, where: 'report', message, details }).catch(() => {});
 
 function el(tag, cls, text) {
@@ -62,6 +67,39 @@ function notice(level, text) {
   $('notices').append(el('div', `notice ${level}`, text));
 }
 
+/** "45 s", "2 min 5 s". */
+const duration = (ms) => {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+};
+
+/**
+ * Runs `work(reading, say)` with Cancel on and the time passed next to the status. `reading`: the session with Cancel's
+ * signal and the time limit of one read; saves keep using `session`, so Cancel never stops a save.
+ * Returns work's value, or rejects with what work threw; `cancelled` then says whether Cancel was clicked.
+ */
+async function reading(work) {
+  const mine = (stop = new AbortController());
+  cancelled = false;
+  let over = false;
+  const started = Date.now();
+  let text = '';
+  const show = () => over || ($('status').textContent = text ? `${text} (${duration(Date.now() - started)})` : '');
+  const clock = setInterval(show, 1000);
+  $('cancel').disabled = false;
+  $('cancel').hidden = false;
+  try {
+    const out = await work({ ...session, signal: mine.signal, limitMs: READ_LIMIT_MS }, (t) => ((text = t), show()));
+    mine.signal.throwIfAborted();
+    return out;
+  } finally {
+    over = true;
+    clearInterval(clock);
+    mine.abort(); // after an error, the reads still going on stop too
+    $('cancel').hidden = true;
+  }
+}
+
 /** Reads the active languages and shows them to choose from; the report runs on "Run report" only (issue #119). */
 async function loadChoices() {
   setBusy(true);
@@ -70,7 +108,7 @@ async function loadChoices() {
   try {
     session = await getSession(origin + '/');
     $('org').textContent = `${session.host} · ${ORG_NOTE}`;
-    const { orgId: id, languages } = await loadActiveLanguages(session);
+    const { orgId: id, languages } = await loadActiveLanguages({ ...session, limitMs: READ_LIMIT_MS });
     orgId = id;
     if (!languages.length) notice('warn', NO_LANGUAGES);
     else showChoices(languages, languages.length === 1 ? [languages[0].code] : []);
@@ -122,18 +160,20 @@ async function run() {
   kept = null;
   compared = new Map();
   forgotten = false;
+  cancelled = false;
   for (const [k, st] of rowStates) if (st.state === 'error') rowStates.delete(k); // a save in progress keeps its state
   $('forget').disabled = true;
   $('scope-info').hidden = true;
   const started = Date.now();
   try {
     session = await getSession(origin + '/');
-    report = await loadMissingTranslations(session, { only, onProgress: (t) => ($('status').textContent = t) });
-    const secs = Math.round((Date.now() - started) / 1000);
-    $('status').textContent = `Read in ${secs} s, ${new Date().toLocaleTimeString()}.`;
+    report = await reading((s, say) => loadMissingTranslations(s, { only, onProgress: say }));
+    const took = Date.now() - started;
+    $('status').textContent = `Read in ${duration(took)}, ${new Date().toLocaleTimeString()}.`;
     log(report.warnings.length ? 'warn' : 'info', `Report: ${report.languages.map((l) => `${l.code} ${l.missing} of ${l.checked} missing`).join(', ') || 'no active languages'}`, {
-      seconds: secs,
+      seconds: Math.round(took / 1000),
       warnings: report.warnings,
+      ...(report.notes.length ? { notes: report.notes } : {}),
     });
     showChoices(report.active, only); // a language activated or deactivated since the page opened
     render();
@@ -142,8 +182,13 @@ async function run() {
     if ($('f-scope').checked) await loadScope();
   } catch (e) {
     $('status').textContent = '';
-    notice('error', e.message || String(e));
-    log('error', e.message || String(e));
+    if (cancelled && !report) {
+      $('status').textContent = `Cancelled after ${duration(Date.now() - started)}. Nothing was changed in the org.`;
+      log('info', 'Report cancelled', { seconds: Math.round((Date.now() - started) / 1000) });
+    } else {
+      notice('error', e.message || String(e));
+      log('error', e.message || String(e));
+    }
   } finally {
     $('run').textContent = 'Run again';
     setBusy(false);
@@ -230,7 +275,7 @@ async function loadScope() {
   const mine = ++runId;
   const forReport = report;
   try {
-    const read = await loadReportScope(session, forReport, { onProgress: (t) => ($('status').textContent = t) });
+    const read = await reading((s, say) => loadReportScope(s, forReport, { onProgress: say }));
     if (mine !== runId) return;
     access = read;
     scoped = scopeItems(forReport.items, access);
@@ -243,6 +288,7 @@ async function loadScope() {
     if (mine !== runId) return;
     $('status').textContent = before;
     box.checked = false;
+    if (cancelled) return;
     notice('error', `Only what users can see: ${e.message || e}`);
     log('error', `Report scope: ${e.message || e}`);
   } finally {
@@ -715,6 +761,11 @@ function exportCsv() {
 }
 
 $('run').addEventListener('click', run);
+$('cancel').addEventListener('click', () => {
+  $('cancel').disabled = true;
+  cancelled = true;
+  stop?.abort();
+});
 $('pick-list').addEventListener('change', showRun);
 for (const [id, on] of [['pick-all', true], ['pick-none', false]]) {
   $(id).addEventListener('click', () => {
