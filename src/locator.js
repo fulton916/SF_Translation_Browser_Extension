@@ -574,6 +574,18 @@ const STD_DISPLAY = {
   Name: (d) => [`${d.label} Name`],
   Site: (d) => [`${d.label} Site`], // not "Site", unlike "Phone" (dev org, Dec 2026)
 };
+// Labels that another object's Step 2 row holds, by field API name (issue #122). Each was proven in the dev org (Dec
+// 2026): the row was renamed and the label changed on the objects in `on`. Those objects have no row for it, and a
+// row such as "Contact Account" changes nothing there. Asset shows "Account", which none of the rows tried changed.
+const BORROWED_LABELS = {
+  AccountId: { object: 'Account', label: 'Account Name', on: ['Contact', 'Opportunity', 'Case', 'Contract', 'Order'] },
+  ContactId: { object: 'Contact', label: 'Contact Name', on: ['Case'] },
+  ContactPhone: { object: 'Contact', label: 'Contact Phone', on: ['Case'] },
+  ContactEmail: { object: 'Contact', label: 'Contact Email', on: ['Case'] },
+  ContactMobile: { object: 'Contact', label: 'Contact Mobile', on: ['Case'] },
+  LeadSource: { object: 'Lead', label: 'Lead Source', on: ['Contact', 'Opportunity'] },
+  ContractId: { object: 'Contract', label: 'Contract Number', on: ['Order'] },
+};
 // Audit fields: Salesforce names them, and Rename Tabs and Labels does not list them.
 const SYSTEM_FIELDS = new Set(['CreatedById', 'LastModifiedById', 'CreatedDate', 'LastModifiedDate', 'SystemModstamp']);
 
@@ -705,6 +717,27 @@ function fieldLabelResult(org, d, f, confidence) {
       goto: { page: 'rename', object: d.name, custom: true, tabLabel, recordName: true, recordNameLabel: masterFieldLabel(org, d, f) || f.label },
       copy: `${d.name}.${f.name}`,
       notes: [],
+    };
+  }
+  const borrowed = f.custom ? null : BORROWED_LABELS[f.name];
+  if (borrowed?.on.includes(d.name)) {
+    const owner = (org.objects || []).find((o) => o.name === borrowed.object);
+    const tabLabel = owner?.labelPlural || `${borrowed.object}s`;
+    return {
+      key: `field:${d.name}.${f.name}`,
+      source: SOURCE.RENAME_TABS,
+      confidence,
+      title: `Standard field label: ${d.label} → ${f.label}`,
+      subtitle: `API name ${d.name}.${f.name}`,
+      steps: [
+        ...renameSteps(org, { custom: false, tabLabel }),
+        'On the Step 1 page, click Next (do not change anything)',
+        `Step 2 page: find "${borrowed.label}", change it, then Save`,
+      ],
+      url: SETUP.renameTabs,
+      goto: { page: 'rename', object: borrowed.object, custom: false, tabLabel, fieldLabel: borrowed.label, fieldName: null, shownLabels: [borrowed.label] },
+      copy: `${d.name}.${f.name}`,
+      notes: [`This label belongs to the ${owner?.label || borrowed.object} object. A change there shows on every object that uses it.`],
     };
   }
   if (!f.custom) {
