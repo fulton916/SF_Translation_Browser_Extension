@@ -137,6 +137,12 @@ test('#122: the other borrowed labels open the object that holds them', () => {
   }
 });
 
+test('#122: a renamed borrowed label still names the row by Salesforce's own name', () => {
+  const r = marked(describe('Order', 'Order', [field('ContractId', 'SAP Contract Number')]), 'ContractId', 'SAP Contract Number', rows([['fcontract_number', 'Contract Number', 'SAP Contract Number']]));
+  assert.equal(r.id, 'fcontract_number');
+  assert.equal(r.card.steps.at(-1), 'Step 2 page: find "Contract Number", change it, then Save');
+});
+
 test('#122: where it is not proven (Asset, Lead itself) the card keeps its own object', () => {
   assert.equal(marked(describe('Asset', 'Asset', [field('AccountId', 'Account ID', 'reference')]), 'AccountId', 'Account', []).card.goto.object, 'Asset');
   assert.equal(marked(describe('Lead', 'Lead', [field('LeadSource', 'Lead Source')]), 'LeadSource', 'Lead Source', []).card.goto.object, 'Lead');

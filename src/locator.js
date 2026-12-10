@@ -735,7 +735,7 @@ function fieldLabelResult(org, d, f, confidence) {
         `Step 2 page: find "${borrowed.label}", change it, then Save`,
       ],
       url: SETUP.renameTabs,
-      goto: { page: 'rename', object: borrowed.object, custom: false, tabLabel, fieldLabel: borrowed.label, fieldName: null, shownLabels: [borrowed.label] },
+      goto: { page: 'rename', object: borrowed.object, custom: false, tabLabel, fieldLabel: borrowed.label, fieldName: null },
       copy: `${d.name}.${f.name}`,
       notes: [`This label belongs to the ${owner?.label || borrowed.object} object. A change there shows on every object that uses it.`],
     };
