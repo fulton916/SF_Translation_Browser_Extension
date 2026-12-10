@@ -94,7 +94,7 @@ export function buildGotoUrl(goto, lang, orgDefault) {
       return {
         path: DEEP.renameEdit(goto.object, l),
         autofill: goto.fieldLabel
-          ? { page: 'renameStage', lang: l, fieldLabel: goto.fieldLabel, fieldName: goto.fieldName || null, candidates: renameFieldCandidates(goto.fieldLabel, goto.fieldName, goto.renameKey) }
+          ? { page: 'renameStage', lang: l, fieldLabel: goto.fieldLabel, fieldName: goto.fieldName || null, candidates: renameFieldCandidates(goto.fieldLabel, goto.fieldName, goto.renameKey, goto.shownLabels) }
           : { page: 'renameStage', lang: l, fieldLabel: null, plural: !!goto.plural },
       };
     }
@@ -114,10 +114,11 @@ export function buildGotoUrl(goto, lang, orgDefault) {
 /**
  * Texts to look for in the first column of Rename Tabs Step 2, best first. That column shows the
  * Salesforce master label, which differs from a renamed describe label (e.g. Account.BillingAddress
- * is "Billing Address/Main Address" in the describe, "Billing Address" on Step 2).
+ * is "Billing Address/Main Address" in the describe, "Billing Address" on Step 2). `shownLabels`: the labels
+ * a page shows for the field (stepTwoLabels), first: Step 2 has a "Phone" row and an "Account Phone" row.
  */
-export function renameFieldCandidates(fieldLabel, fieldName, renameKey = null) {
-  const out = [fieldLabel, fieldName];
+export function renameFieldCandidates(fieldLabel, fieldName, renameKey = null, shownLabels = []) {
+  const out = [...(shownLabels || []), fieldLabel, fieldName];
   // The report's renamed fields (issue #83) also have Rename Tabs and Labels' own key: account_number → account number.
   if (renameKey) out.push(String(renameKey).replace(/_/g, ' '));
   for (const part of String(fieldLabel || '').split('/')) out.push(part);
@@ -571,6 +572,7 @@ const STD_DISPLAY = {
   ContactId: () => ['Contact Name'],
   RecordTypeId: (d) => [`${d.label} Record Type`, 'Record Type'],
   Name: (d) => [`${d.label} Name`],
+  Site: (d) => [`${d.label} Site`], // not "Site", unlike "Phone" (dev org, Dec 2026)
 };
 // Audit fields: Salesforce names them, and Rename Tabs and Labels does not list them.
 const SYSTEM_FIELDS = new Set(['CreatedById', 'LastModifiedById', 'CreatedDate', 'LastModifiedDate', 'SystemModstamp']);
@@ -657,6 +659,21 @@ function renamedMasterLabel(f) {
   return parts.find((p) => normalize(p) === words) || null;
 }
 
+/**
+ * The labels a page shows for a standard field, best first (issue #109). Step 2 names its rows by them, not by the
+ * API label: "Account Record Type", not "Record Type ID" (dev org, 12 standard objects, Dec 2026). The object is
+ * named by its API name too, since Step 2 keeps Salesforce's own name for a renamed object.
+ */
+function stepTwoLabels(org, d, f) {
+  const label = masterFieldLabel(org, d, f) || f.label;
+  const objects = [String(d.name).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\d+$/, ''), masterObject(org, d.name)?.label || d.label];
+  const std = objects.flatMap((o) => STD_DISPLAY[f.name]?.({ label: o }) || []);
+  // Contact and Lead show "Name", the others "Opportunity Name"; only one of the two is on Step 2.
+  if (f.name === 'Name') return [...new Set(['Name', ...std])];
+  const rules = objects.flatMap((o) => displayLabels({ label: o }, { ...f, label, layoutLabels: null }));
+  return [...new Set([...std, ...(f.layoutLabels || []), ...rules.filter((l) => l !== label)])];
+}
+
 /** "Its label in Salesforce is …", or the label the page shows when it differs (R-05: "Account Record Type"). */
 function fieldLabelNote(prefix, d, f, hints = {}) {
   const hl = hints.highlightsLabel;
@@ -693,7 +710,11 @@ function fieldLabelResult(org, d, f, confidence) {
   if (!f.custom) {
     // Step 2 lists fields by their master label: in another language, the master describe's label.
     const shownLabel = f.label;
+    const shownLabels = stepTwoLabels(org, d, f);
     f = { ...f, label: masterFieldLabel(org, d, f) || f.label };
+    // Owner and Record Type: a row named with the object ("Account Owner"). Task and Event have no owner row.
+    const named = f.name === 'RecordTypeId' || (f.name === 'OwnerId' && !['Task', 'Event'].includes(d.name));
+    const rowName = named ? shownLabels[0] : f.label;
     return {
       key: `field:${d.name}.${f.name}`,
       source: SOURCE.RENAME_TABS,
@@ -705,10 +726,10 @@ function fieldLabelResult(org, d, f, confidence) {
         'On the Step 1 page, click Next (do not change anything)',
         renamedMasterLabel(f)
           ? `Step 2 page: find "${renamedMasterLabel(f)}" (shown on the page as "${f.label}"), change it, then Save`
-          : `Step 2 page: find "${f.label}", change it, then Save`,
+          : `Step 2 page: find "${rowName}", change it, then Save`,
       ],
       url: SETUP.renameTabs,
-      goto: { page: 'rename', object: d.name, custom: d.custom, tabLabel: d.labelPlural || d.label, fieldLabel: f.label, fieldName: f.name },
+      goto: { page: 'rename', object: d.name, custom: d.custom, tabLabel: d.labelPlural || d.label, fieldLabel: f.label, fieldName: f.name, shownLabels },
       copy: `${d.name}.${f.name}`,
       notes: [],
     };
@@ -2700,6 +2721,21 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     const r = fieldLabelResult(org, d, f, 'context');
     r.notes = [fieldLabelNote(fieldPart === 'error' ? 'You pointed at an error message under this field.' : 'You pointed inside this field.', d, f, hints), ...r.notes];
     add(r);
+  }
+  // The label on the page names the field's Step 2 row ("Lead Status", API label "Status"): issue #109.
+  const pageLabel = hints.highlightsLabel || (hints.fieldPart === 'label' ? String(text || '').trim() : null);
+  for (const cf of pageLabel ? confirmedFields : []) {
+    // Every card of the field: a similar-text one can be listed beside the confirmed one.
+    for (const r of results.filter((x) => x.key === `field:${cf}` && x.goto?.shownLabels)) {
+      const { fieldLabel, shownLabels } = r.goto;
+      // A whole label goes first. Highlighted text can be a part of it ("hone"): that is only a last try.
+      const whole = normalize(pageLabel).includes(normalize(fieldLabel)) || shownLabels.some((l) => normalize(l) === normalize(pageLabel));
+      r.goto = { ...r.goto, shownLabels: [...new Set(whole ? [pageLabel, ...shownLabels] : [...shownLabels, pageLabel])] };
+      // The card names the same row: "Phone", not "Account Phone". In another language the row names are not the page's.
+      if (whole && isDefaultLanguage(org) && normalize(pageLabel) !== normalize(fieldLabel)) {
+        r.steps = r.steps.map((s) => s.replace(`find "${fieldLabel}", change it`, () => `find "${pageLabel}" (API label "${fieldLabel}"), change it`));
+      }
+    }
   }
 
   // Setup pages show Salesforce's own text. Custom labels are not used there, so a label
