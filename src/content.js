@@ -1641,6 +1641,16 @@
       await waitFor(() => q('aspectSelect') && !q('aspectSelect').disabled, 5000).catch(() => null);
       await choose(q, 'aspectSelect', [p.aspect]);
     }
+    // The page can load the previous session's language and aspect after they were set (dev org, a new browser
+    // profile: the grid showed another language's report descriptions, #138). Set them again if a list changed.
+    const filtersShown = () => (!langSet || q('langSelect')?.value === p.lang) && q('setupEntSelect')?.value === p.component && (!p.aspect || !q('aspectSelect') || q('aspectSelect').value === p.aspect);
+    for (let i = 0; i < 2 && !filtersShown(); i++) {
+      await quiet();
+      if (langSet) await choose(q, 'langSelect', [p.lang]);
+      await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]);
+      if (p.crtEntity) await choose(q, 'crtEntSelect', [p.crtEntity]);
+      if (p.aspect) await choose(q, 'aspectSelect', [p.aspect]);
+    }
 
     // Most components show a grid; Picklist Value, Global Value Set and Layout Section show a tree. Known by
     // the component: the page can still show the previous session's grid or tree for a moment (B-15).
@@ -1671,7 +1681,10 @@
       row = await untilFound((last) => findTreeRow(p.parents?.length ? p.parents : p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
     } else if (p.rows?.length || p.rowId) {
       // By Id alone when the row text is not known (a report read failed in another language, #138).
-      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, p.rowId || null);
+      // By Id only while the lists show this row's filters: a stale grid holds the same Id under another aspect.
+      const loaded = await waitFor(() => filtersShown() && !busy() && document.querySelector('.x-grid3-row'), 15000).then(() => quiet(), () => false);
+      if (loaded === false && p.rowId) warnings.push('The language or aspect list changed on its own: check them before you translate.');
+      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
       // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
       const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
       if (sameText > 1) warnings.push(`${sameText} rows on this page show this text: each belongs to another report, and other pages can have more. The first one is marked.`);
