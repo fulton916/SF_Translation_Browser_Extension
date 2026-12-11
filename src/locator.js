@@ -3214,6 +3214,8 @@ function addAnalyticsResults(org, needle, text, hints, results, add) {
       if (!rep?.description) return missing(rep);
       return put(analyticsCard(org, { key: `report:${rep.id}:description`, component: 'Report', aspect: 'Description', row: rep.description, rowId: rep.id, title: `Report description: ${truncate(rep.description, 80)}`, subtitle: 'Translation Workbench → Report' }));
     case 'reportType':
+      // The report was not read: the report types whose label ends the line.
+      if (!reportType && reportTypes?.length) return put(...reportTypeRowResults(org, reportTypes).map((r) => ({ ...r, notes: [...r.notes, 'The words before the report type name ("Report:") are Salesforce text.'] })));
       if (!reportType) return false;
       return put(reportTypeResult(org, reportType, ['The words before the report type name ("Report:") are Salesforce text.']));
     case 'reportTypeRow':

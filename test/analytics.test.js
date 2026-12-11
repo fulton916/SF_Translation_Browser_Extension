@@ -278,6 +278,14 @@ test('the report or dashboard could not be read: the Workbench page and aspect f
   assert.ok(!dash.results.some((r) => r.source === SOURCE.CUSTOM_LABEL && r.confidence !== 'partial'));
 });
 
+test('report type line when the report was not read: the report type named by the end of the line', () => {
+  const crtType = { type: 'Accounts_with_Activities__c', label: 'Comptes avec activités', custom: true, master: 'Accounts with Activities' };
+  const r = run('Rapport : Comptes avec activités', { part: 'reportType', reportId: REPORT_ID }, { report: null, unread: 'Insufficient privileges', reportTypes: [crtType] }, 'fr').results[0];
+  assert.equal(r.key, 'reportType:Accounts_with_Activities__c');
+  assert.equal(r.goto.crtEntity, 'CustomReportType');
+  assert.ok(r.notes.some((n) => /"Report:"/.test(n)));
+});
+
 test('a chart drawn on a canvas: the chart title card, with the bucket field it groups by', () => {
   const rep = { ...report, chartGroupings: ['BucketField_Size'] };
   const out = run('Deals Grouped by Size', { part: 'chart', reportId: REPORT_ID, chartTitle: 'Deals Grouped by Size', canvas: true }, { report: rep });

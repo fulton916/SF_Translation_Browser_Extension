@@ -812,9 +812,15 @@ async function loadAnalytics(session, a, needle, org, refresh, warnings) {
   const reportId = a.reportId || (a.part === 'chart' && component?.useReportChart ? component.reportId : null);
   if (reportId) out.report = await loadReport(session, reportId, { refresh }).catch(fail('Report'));
   if (a.part === 'reportType' && out.report?.reportType) out.reportType = await withMaster(out.report.reportType);
-  if (a.part === 'reportTypeRow' && needle) {
+  // The picker row is the label; the line above the report name ends with it ("Report: Opportunities") when the
+  // report itself could not be read.
+  const byLabel = a.part === 'reportTypeRow' ? (t) => normalize(t.label) === needle : a.part === 'reportType' && !out.report ? (t) => needle.endsWith(normalize(t.label)) : null;
+  if (byLabel && needle) {
     const types = await loadReportTypes(session, org.userLanguage, { refresh }).catch(fail('Report types'));
-    if (types) out.reportTypes = await Promise.all(types.filter((t) => normalize(t.label) === needle).map(withMaster));
+    const hits = (types || []).filter((t) => normalize(t.label) && byLabel(t));
+    // The longest label that ends the line: "Opportunities with Products", not "Products".
+    const top = Math.max(0, ...hits.map((t) => normalize(t.label).length));
+    if (types) out.reportTypes = await Promise.all(hits.filter((t) => normalize(t.label).length === top).map(withMaster));
   }
   if (a.part === 'folderLink') out.folder = await loadFolder(session, a.folderId, { refresh }).catch(fail('Folder'));
   if (a.part === 'column' && out.report) {
