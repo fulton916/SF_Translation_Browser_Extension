@@ -3170,13 +3170,13 @@ function reportTypeRowResults(org, types) {
 }
 
 function folderResult(folder) {
-  if (!folder.custom) return salesforceTextResult('sfdctext:folder', 'confirmed', { subtitle: `Folder ${folder.name || ''}`.trim(), notes: ['A folder Salesforce makes (Public Reports, a private folder): Salesforce translates its name.'] });
+  if (!folder.custom) return salesforceTextResult('sfdctext:folder', 'confirmed', { subtitle: `Folder ${folder.name || ''}`.trim(), notes: ['A folder every org has (Public Reports, a private folder): Salesforce translates its name.'] });
   return {
     key: `folder:${folder.id}`,
     source: SOURCE.NOT_TRANSLATABLE,
     confidence: 'confirmed',
     title: `Folder name: ${folder.name}`,
-    subtitle: 'A report or dashboard folder an admin made',
+    subtitle: 'A report or dashboard folder',
     steps: ['Translation Workbench does not list folder names: a folder shows the same name in every language.', 'To show it in another language, rename it with words every viewer reads.'],
     url: null,
     copy: folder.name,
@@ -3209,7 +3209,7 @@ function addAnalyticsResults(org, needle, text, hints, results, add) {
     case 'reportLink':
       if (!rep?.name) return missing(rep);
       // A link can show Salesforce's words around the name ("View Report (…)" under a dashboard component).
-      return put(reportNameResult(org, rep, needle && normalize(rep.name) !== needle && a.part === 'reportLink' ? [`The link shows the report name "${rep.name}" with Salesforce's words around it.`] : []));
+      return put(reportNameResult(org, rep, needle && a.part === 'reportLink' && needle !== normalize(rep.name) && needle.includes(normalize(rep.name)) ? [`The link shows the report name "${rep.name}" with Salesforce's words around it.`] : []));
     case 'reportDescription':
       if (!rep?.description) return missing(rep);
       return put(analyticsCard(org, { key: `report:${rep.id}:description`, component: 'Report', aspect: 'Description', row: rep.description, rowId: rep.id, title: `Report description: ${truncate(rep.description, 80)}`, subtitle: 'Translation Workbench → Report' }));

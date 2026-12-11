@@ -101,8 +101,9 @@ export function loadReportTypes(session, language, { refresh = false } = {}) {
 const folderCache = new Map();
 
 /**
- * A report or dashboard folder: { id, name, custom }. An admin's folder has a DeveloperName; Salesforce's own folders
- * (Public Reports, a user's private folder) have none. null when it is not readable.
+ * A report or dashboard folder: { id, name, custom }. A folder made in the org (by an admin, or by a Salesforce feature
+ * such as Einstein Bot Reports) has a DeveloperName; the folders every org has (Public Reports, a user's private
+ * folder) have none and no Name (dev org). null when it is not readable.
  */
 export function loadFolder(session, folderId, { refresh = false } = {}) {
   if (!ID.test(folderId || '')) return Promise.resolve(null);
