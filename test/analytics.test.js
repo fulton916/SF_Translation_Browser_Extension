@@ -286,6 +286,16 @@ test('report type line when the report was not read: the report type named by th
   assert.ok(r.notes.some((n) => /"Report:"/.test(n)));
 });
 
+test('custom report type in another language with its master label not read: no translated label as the row', () => {
+  const t = { type: 'Accounts_with_Activities__c', label: 'Comptes avec activités', custom: true, master: null };
+  const r = run('Comptes avec activités', { part: 'reportTypeRow' }, { reportTypes: [t] }, 'fr').results[0];
+  assert.equal(r.key, 'reportType:Accounts_with_Activities__c');
+  assert.ok(!r.steps.some((st) => /Comptes/.test(st)));
+  assert.ok(r.steps.includes('Find the row: its American English text'));
+  assert.ok(!r.notes.some((n) => /lists the row by/.test(n)));
+  assert.deepEqual(r.goto.rows, []);
+});
+
 test('a chart drawn on a canvas: the chart title card, with the bucket field it groups by', () => {
   const rep = { ...report, chartGroupings: ['BucketField_Size'] };
   const out = run('Deals Grouped by Size', { part: 'chart', reportId: REPORT_ID, chartTitle: 'Deals Grouped by Size', canvas: true }, { report: rep });

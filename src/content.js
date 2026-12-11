@@ -1674,7 +1674,7 @@
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, p.rowId || null);
       // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
       const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
-      if (sameText > 1) warnings.push(`${sameText} rows show this text: each belongs to another report. The first one is marked.`);
+      if (sameText > 1) warnings.push(`${sameText} rows on this page show this text: each belongs to another report, and other pages can have more. The first one is marked.`);
     }
     if (!row && noAction) warnings.push(noAction);
     const shown = (r) => {

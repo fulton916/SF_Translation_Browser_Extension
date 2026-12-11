@@ -3017,16 +3017,23 @@ function reportTypeResult(org, rt, notes = []) {
       notes: ['A standard report type built on a custom object shows that object\'s name: translate the object name in Rename Tabs and Labels.', ...notes],
     });
   }
+  // In another language the label is translated: the row is the master label, when it was read.
+  const masterKnown = !!rt.master || isDefaultLanguage(org);
   const row = rt.master || rt.label;
   const r = analyticsCard(org, {
     key: `reportType:${rt.type}`,
     component: 'Custom Report Type',
     aspect: 'Field Label',
-    row,
+    row: masterKnown ? row : null,
     title: `Custom report type: ${row}`,
     subtitle: 'Translation Workbench → Custom Report Type',
     notes,
   });
+  if (!masterKnown) {
+    r.steps.push(`Find the row: its ${languageName(org.defaultLanguage)} text`);
+    r.notes = [`Its ${languageName(org.defaultLanguage)} label was not read: find the row by that text (API name ${rt.type}).`, ...r.notes.filter((n) => !n.startsWith('Translation Workbench lists the row by'))];
+    r.copy = rt.type;
+  }
   // A second list under Setup Component picks the report type itself, a column or a layout section (dev org).
   r.steps.splice(r.steps.findIndex((st) => st.startsWith('Setup Component')) + 1, 0, 'Custom Report Type: Custom Report Type');
   r.goto.crtEntity = 'CustomReportType';
