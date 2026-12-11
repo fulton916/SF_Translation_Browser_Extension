@@ -47,6 +47,11 @@ export function workbenchTarget(r) {
       if (g.componentLabel !== 'Picklist Value') return null;
       const field = after.slice(0, after.indexOf('.') > 0 ? after.indexOf('.') : undefined);
       if (CUSTOM_FIELD.test(field)) return ok({ kind: 'picklistValue', object, field, value });
+      // Forecast Category (issue #137, scratch org Dec 2026): a Metadata API save of its value set translation is
+      // stored, but users kept seeing the old text for over 90 minutes, until someone saved any value on the
+      // Workbench page. A save on that page shows at once. So the panel does not offer the edit: the card's
+      // Go to translation opens the Workbench row.
+      if (object === 'Opportunity' && field === 'ForecastCategoryName') return null;
       // A standard picklist's value lives in its standard value set: loadWorkbenchEditor finds the set's name.
       return field && !field.includes('__') && !object?.includes('__') ? ok({ kind: 'standardValueSetValue', object, field, value }) : null;
     }

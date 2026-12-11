@@ -266,3 +266,39 @@ test('#23: Go to translation for record data passes the record object to the Tra
   assert.equal(g.autofill.page, 'dataTranslation');
   assert.equal(g.autofill.object, 'Product2');
 });
+
+// Issue #137: forecast category tiles carry button[data-api-name] in every language (scratch org, French, Dec 2026):
+// the marker decides, never the words. Single category rollups: the Forecast Category value as the French describe
+// shows it ("Engager"); cumulative rollups: the renamed metric's row; change tiles: Salesforce text.
+test('#137: forecast category tiles in French and Polish are found by their marker', () => {
+  const tile = (api) => ({ tags: ['p', 'div', 'button', 'runtime_pipeline_inspector-kpi-panel'], auraClasses: ['runtime_pipeline_inspectorPipelineInspectorHome'], attrs: { 'data-api-name': api } });
+  const fc = { name: 'Opportunity', label: 'Opportunité', labelPlural: 'Opportunités', custom: false, recordTypeInfos: [], quickActions: [],
+    fields: [{ name: 'ForecastCategoryName', label: 'Catégorie de prévision', custom: false, type: 'picklist', picklistValues: [{ value: 'Commit', label: 'Engager', active: true }, { value: 'Pipeline', label: 'En cours', active: true }] }] };
+  const pipelineMetrics = [{ Id: '0Xm000000000003', DeveloperName: 'CommitCumulative', MasterLabel: 'Example Commit', Language: 'en_US', Metric: 'Commit' }];
+  for (const [o, text] of [[org({ pipelineRollup: 'single', pipelineMetrics }), 'Engager'], [pl({ pipelineRollup: 'single', pipelineMetrics }), 'Zobowiązanie']]) {
+    const r = locate({ text, org: o, describes: [fc], hints: tile('Commit') }).results[0];
+    assert.equal(r.key, 'picklist:Opportunity.ForecastCategoryName.Commit', text);
+    assert.equal(r.confidence, 'confirmed', text);
+  }
+  const open = locate({ text: 'En cours', org: org({ pipelineRollup: 'single' }), describes: [fc], hints: tile('Open_Pipeline') }).results[0];
+  assert.equal(open.key, 'picklist:Opportunity.ForecastCategoryName.Pipeline');
+  const cum = locate({ text: 'Exemple engagé', org: org({ pipelineRollup: 'cumulative', pipelineMetrics }), describes: [fc], hints: tile('Commit') }).results[0];
+  assert.equal(cum.key, 'pipelineMetric:0Xm000000000003');
+  const unnamed = locate({ text: 'Perdue', org: org({ pipelineRollup: 'cumulative', pipelineMetrics }), describes: [fc], hints: tile('Closed_Lost') }).results[0];
+  assert.equal(unnamed.key, 'pipelineMetricUnnamed:Closed Lost');
+  const moved = locate({ text: 'Entrant', org: org({ pipelineRollup: 'single' }), describes: [fc], hints: tile('ChangeMovedIn') }).results[0];
+  assert.equal(moved.key, 'sfdctext:pipelineInspection');
+  assert.equal(moved.source, SOURCE.SALESFORCE);
+});
+
+// Issue #137: the Workbench tree names a standard field in the Setup language ("Catégorie de prévision"), so Go to
+// translation tries the master label and the label the user sees.
+test('#137: a standard picklist card gives the tree both field labels', () => {
+  const fc = { name: 'Opportunity', label: 'Opportunité', labelPlural: 'Opportunités', custom: false, recordTypeInfos: [], quickActions: [],
+    fields: [{ name: 'ForecastCategoryName', label: 'Catégorie de prévision', custom: false, type: 'picklist', picklistValues: [{ value: 'Commit', label: 'Engager', active: true }] }] };
+  const master = { ...fc, fields: [{ ...fc.fields[0], label: 'Forecast Category', picklistValues: [{ value: 'Commit', label: 'Commit', active: true }] }] };
+  const r = locate({ text: 'Engager', org: org({ masterDescribes: { Opportunity: master } }), describes: [fc], hints: {} }).results.find((x) => x.key === 'picklist:Opportunity.ForecastCategoryName.Commit');
+  assert.equal(r.goto.parent, 'Forecast Category');
+  assert.deepEqual(r.goto.parents, ['Forecast Category', 'Catégorie de prévision']);
+  assert.equal(buildGotoUrl(r.goto, 'fr').autofill.parents[1], 'Catégorie de prévision');
+});

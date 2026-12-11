@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
-import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch } from './locator.js';
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
+import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
@@ -668,11 +668,28 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         return null;
       });
   }
-  // Pipeline Inspection metric tile: the metric names an admin set (Pipeline Settings → Metrics Settings).
+  // Pipeline Inspection metric tile: the metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped).
   let pipelineMetrics = null;
   if (areas.has('pipelineMetric')) {
     pipelineMetrics = await loadPipelineMetrics(session, { refresh }).catch((e) => {
       warnings.push(`Pipeline Inspection metric names not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  // A forecast category tile: the rollup decides where its name comes from (issue #137). Metadata API: not read
+  // without it, and the panel then lists both places.
+  let pipelineRollup = null;
+  if (areas.has('pipelineMetric') && forecastTile(hints)?.metric) {
+    pipelineRollup = await loadPipelineRollup(session, { refresh }).catch((e) => {
+      warnings.push(`Pipeline Inspection rollup setting not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  // Forecasts page column header: the custom columns and their translations (Forecasts Settings → Manage Custom Columns).
+  let forecastColumns = null;
+  if (areas.has('forecastColumn')) {
+    forecastColumns = await loadForecastColumns(session, { refresh }).catch((e) => {
+      warnings.push(`Forecast custom columns not read: ${e.message || e}`);
       return null;
     });
   }
@@ -686,7 +703,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).

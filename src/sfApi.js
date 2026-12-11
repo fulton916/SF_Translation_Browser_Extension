@@ -450,7 +450,7 @@ export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
 const metricCache = new Map();
 
 /**
- * Pipeline Inspection metric names an admin set (Pipeline Settings → Metrics Settings): one PipelineInspMetricConfig
+ * Pipeline Inspection metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped): one PipelineInspMetricConfig
  * row per renamed metric, MasterLabel = the name on the tile, Metric = which tile (OpenPipeline, ClosedWon…).
  * Checked live: REST and Tooling both answer. An org without Pipeline Inspection has no such
  * object (dev org: "not supported"): that is an empty list, not an error.
@@ -488,6 +488,52 @@ export function loadPipelineMetricTranslations(session, language, { refresh = fa
   return cached(metricTranslationCache, `${session.host}|${language}`, refresh, () =>
     soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type><s:fullNames>${language}</s:fullNames></s:readMetadata>`).then(parsePipelineMetricTranslations)
   );
+}
+
+/**
+ * readMetadata OpportunitySettings response → how Pipeline Inspection rolls up its forecast category tiles:
+ * 'single' (enablePipelineInspectionSingleCategoryRollup true), 'cumulative' (false), null when the setting is
+ * not in the response. Pure.
+ */
+export function parsePipelineRollup(xml) {
+  const v = xmlValue(xml || '', 'enablePipelineInspectionSingleCategoryRollup');
+  return v === 'true' ? 'single' : v === 'false' ? 'cumulative' : null;
+}
+
+const rollupCache = new Map();
+
+/**
+ * Pipeline Inspection forecast category rollup (Setup → Pipeline Inspection Setup → Define How Metrics Are
+ * Grouped). Checked live (issue #137): with single category rollups a tile shows the Forecast Category picklist
+ * value; with cumulative rollups it shows the PipelineInspMetricConfig name. The tiles carry the same page
+ * markers in both, so the setting decides. Metadata API; cached.
+ */
+export function loadPipelineRollup(session, { refresh = false } = {}) {
+  return cached(rollupCache, session.host, refresh, () =>
+    soapCall(session, 'metadata', '', '<s:readMetadata><s:type>OpportunitySettings</s:type><s:fullNames>Opportunity</s:fullNames></s:readMetadata>').then(parsePipelineRollup)
+  );
+}
+
+const forecastColumnCache = new Map();
+
+/**
+ * Custom columns of the Forecasts page (Setup → Forecasts Settings → a forecast type → Manage Custom Columns):
+ * ForecastingColumnDefinition { Id, DeveloperName, MasterLabel } with `translations` [{ Language, Value }] from
+ * ForecastingColumnDefinitionLocalization (Translation Workbench → Forecasting Column Definition). Both answer
+ * over REST (scratch org, Dec 2026). An org without forecasts has no such object: an empty list.
+ */
+export function loadForecastColumns(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(forecastColumnCache, session.host, refresh, async () => {
+    const columns = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel FROM ForecastingColumnDefinition').catch(none);
+    if (!columns.length) return [];
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ForecastingColumnDefinitionLocalization').catch(none);
+    return columns.map((c) => ({ ...c, translations: local.filter((l) => l.ParentId === c.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
+  });
 }
 
 /**

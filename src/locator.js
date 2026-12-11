@@ -46,6 +46,7 @@ export const SETUP = {
   appManager: '/lightning/setup/NavigationMenus/home',
   customTabs: '/lightning/setup/CustomTabs/home',
   flows: '/lightning/setup/Flows/home',
+  pipelineInspection: '/lightning/setup/PipelineInspectionSettings/home',
 };
 
 // Button text for a card's page link: names the page it opens.
@@ -60,6 +61,7 @@ const PAGE_NAMES = [
   [/^\/lightning\/setup\/NavigationMenus\//, 'Open App Manager'],
   [/^\/lightning\/setup\/CustomTabs\//, 'Open Tabs'],
   [/^\/lightning\/setup\/Flows\//, 'Open Flows'],
+  [/^\/lightning\/setup\/PipelineInspectionSettings\//, 'Open Pipeline Inspection Setup'],
   [/^\/lightning\/r\/[^/]+\/[^/]+\/related\//, 'Open related list'],
   [/^\/lightning\/r\//, 'Open record'],
 ];
@@ -199,6 +201,9 @@ export function contextObjects(urls, hints = {}) {
   for (const o of hints.objectApiNames || []) push(o);
   for (const url of urls.filter(Boolean)) {
     for (const re of OBJECT_URL_PATTERNS) push(re.exec(url)?.[1]);
+    // The Forecasts page (/lightning/page/forecasting?c__forecastingTypeId=…) shows opportunities and their
+    // Forecast Category values, so the Opportunity describe is read there (issue #137).
+    if (/\/lightning\/page\/forecasting\b/.test(url)) push('Opportunity');
   }
   // FeedItem (feed actions) and Global (global actions) are not the page's objects.
   return out.filter((o) => !['home', 'FeedItem', 'Global'].includes(o)).slice(0, 3);
@@ -348,6 +353,16 @@ export function detectAreas(hints = {}) {
     else if (has(/^h1$/)) areas.add('pipelineObjectName');
     if (has(/^runtime_pipeline_inspector-kpi-panel$/)) areas.add('pipelineMetric');
   }
+  // Forecasts page (/lightning/page/forecasting, scratch org checked live Dec 2026, issue #137): Salesforce's own
+  // page (data-aura-class runtime_sales_forecasting…). A summary column header is a th in the table of
+  // runtime_sales_forecastingForecastingTreeView: single category rollup columns show Forecast Category values,
+  // cumulative ones (Commit Forecast…) are Salesforce text, custom columns are ForecastingColumnDefinition names.
+  if (aura.some((a) => /^runtime_sales_forecasting/.test(a)) || has(/^runtime_sales_forecasting-/)) {
+    areas.add('forecasts');
+    // content.js keeps the first class of each data-aura-class: the grid is table[forceVirtualTreeGrid] inside
+    // div[uiScroller runtime_sales_forecastingForecastingTreeView].
+    if (has(/^th$/) && aura.some((a) => a === 'forceVirtualTreeGrid' || a === 'runtime_sales_forecastingForecastingTreeView')) areas.add('forecastColumn');
+  }
   // Utility bar (checked live): span.itemTitle < button < div[oneUtilityBarItem] <
   // div[flexipageComponent][tsn=runtime_sales_todo_list_unifiedToDoListAuraWrapper] < ul.slds-utility-bar; an open
   // item's panel title is h2.panelTitle < div[oneUtilityBarPanel]. Item labels are set in App Manager → Utility Items.
@@ -446,6 +461,8 @@ export const WB_COMPONENT = {
   'Address Country': 'AddressCountry',
   'Address State': 'AddressState',
   'Path Step Rich Text': 'PathAssistantStepInfo',
+  'Pipeline Inspection Metric Configuration': 'PipelineInspMetricConfig',
+  'Forecasting Column Definition': 'ForecastingColumnDefinition',
 };
 const WB_ASPECT = { 'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description' };
 
@@ -845,12 +862,16 @@ function picklistResult(org, d, f, pv, confidence) {
   if (!pv.active) notes.push('This value is inactive.');
   if (other && pvKnown) notes.push(`Master label of this value: "${pvKnown}".`);
   notes.push(objectManagerNote(org, 'Master label', d, f, 'Values → Edit'));
+  const wb = workbench(org, { component: 'Picklist Value', object: d.name, objectLabel: d.label, row: `${pvMaster} (field: ${fieldMaster})`, rows: valueRows, pkg: namespaceOf(f.name), parent: fieldMaster });
+  // The tree names a standard field in the language Setup is shown in (French: "Catégorie de prévision" for
+  // Forecast Category, scratch org Dec 2026, issue #137), its values by master label: both field labels are tried.
+  if (wb.goto) wb.goto.parents = [...new Set([fieldMaster, f.label].filter(Boolean))];
   return {
     key: `picklist:${d.name}.${f.name}.${pv.value}`,
     confidence,
     title: `Picklist value on ${d.name}.${f.name}`,
     subtitle: `"${pv.label}" (API value: ${pv.value})`,
-    ...workbench(org, { component: 'Picklist Value', object: d.name, objectLabel: d.label, row: `${pvMaster} (field: ${fieldMaster})`, rows: valueRows, pkg: namespaceOf(f.name), parent: fieldMaster }),
+    ...wb,
     copy: pv.value,
     notes,
   };
@@ -1904,6 +1925,7 @@ const STANDARD_AREAS = {
   calendar: { what: 'the Calendar page (header buttons, views, day headers, My Calendars)' },
   globalHeader: { what: 'the global header (search, reminders, notifications)' },
   pipelineInspection: { what: 'Pipeline Inspection (metric tiles, filters, Metrics menu, tabs and buttons)' },
+  forecasts: { what: 'the Forecasts page' },
   fileUpload: { what: 'the file upload area (Upload Files, Or drop files)' },
   utilityBar: { what: 'the To Do List utility' },
 };
@@ -1976,7 +1998,7 @@ const PIPELINE_METRICS = {
   ClosedLost: 'Closed Lost',
 };
 
-/** A metric name an admin set in Pipeline Settings → Metrics Settings: its own Translation Workbench row. */
+/** A metric name an admin set in Pipeline Inspection Setup → Define How Metrics Are Grouped: its own Translation Workbench row. */
 function pipelineMetricResult(org, m) {
   const wb = workbench(org, { component: 'Pipeline Inspection Metric Configuration', rows: [m.MasterLabel, m.DeveloperName] });
   wb.steps.push(`Find the row: ${m.MasterLabel}`, 'Column: Pipeline Inspection Metric Custom Label');
@@ -1986,10 +2008,148 @@ function pipelineMetricResult(org, m) {
     ...wb,
     confidence: 'confirmed',
     title: `Pipeline Inspection metric name: ${m.MasterLabel}`,
-    subtitle: tile ? `The name an admin gave the ${tile} metric (Pipeline Settings → Metrics Settings)` : 'A metric name an admin set in Pipeline Settings → Metrics Settings',
+    subtitle: tile ? `The name an admin gave the ${tile} metric (Pipeline Inspection Setup → Define How Metrics Are Grouped)` : 'A metric name an admin set in Pipeline Inspection Setup → Define How Metrics Are Grouped',
     copy: m.MasterLabel,
     notes: [],
   };
+}
+
+/**
+ * The forecast category tile a lookup was on, from its page marker: button[data-api-name] (content.js keeps it in
+ * hints.attrs), the same in every language and in both rollups (scratch org, Dec 2026): Total_Pipeline, Closed,
+ * Commit, Best_Case, Open_Pipeline, Closed_Lost; pipeline change tiles are ChangeMovedIn, ChangeNew…
+ * Returns { change: true }, { metric } (a PIPELINE_METRICS key) or null (no marker, or one not known).
+ */
+export function forecastTile(hints = {}) {
+  const api = hints.attrs?.['data-api-name'];
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(api || '')) return null;
+  if (/^Change[A-Z]/.test(api)) return { change: true };
+  const metric = api === 'Closed' ? 'ClosedWon' : api.replace(/_/g, '');
+  return PIPELINE_METRICS[metric] ? { metric } : null;
+}
+
+// With single category rollups a tile shows one Forecast Category value (Opportunity.ForecastCategoryName), checked
+// live: translating the value in Translation Workbench → Picklist Value changed the tile. The other tiles
+// (Total, Closed Won, Closed Lost) show names Salesforce gives them.
+const SINGLE_CATEGORY_VALUE = { Commit: 'Commit', BestCase: 'Best Case', OpenPipeline: 'Pipeline' };
+
+/** The Forecast Category value card (Translation Workbench → Picklist Value), or null when the describe has no such value. */
+function forecastCategoryResult(org, describes, value) {
+  const d = describes.find((x) => x.name === 'Opportunity');
+  const f = d?.fields?.find((x) => x.name === 'ForecastCategoryName');
+  const pv = f?.picklistValues?.find((v) => v.value === value);
+  if (!pv) return null;
+  const r = picklistResult(org, d, f, pv, 'confirmed');
+  r.notes = [
+    'Pipeline Inspection uses single category rollups: this tile shows this Forecast Category value.',
+    'The same translation also shows in the Forecast Category field, the Forecasts page columns (single category rollups), list views and reports.',
+    ...r.notes,
+  ];
+  return r;
+}
+
+/**
+ * A forecast category metric with cumulative rollups that has no name of its own: Translation Workbench lists a
+ * metric only after it is renamed (checked live: no rows until then), so the steps say how to create the row.
+ */
+function unnamedMetricResult(tile) {
+  return {
+    key: `pipelineMetricUnnamed:${tile}`,
+    source: SOURCE.NOT_TRANSLATABLE,
+    confidence: 'confirmed',
+    title: `Pipeline Inspection metric: ${tile}`,
+    subtitle: `Salesforce's name for the ${tile} metric (cumulative forecast category rollups)`,
+    steps: [
+      'Translation Workbench lists a metric only after it has a name of its own. This one has none yet.',
+      `Give it a name: Setup → Pipeline Inspection Setup → Define How Metrics Are Grouped → Edit → ${tile} → Edit Metric.`,
+      'Then translate that name: Setup → Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration → the new row → column "Pipeline Inspection Metric Custom Label".',
+    ],
+    url: SETUP.pipelineInspection,
+    notes: ['Until then Salesforce shows its own name, in each language Salesforce supports.', 'A new name with no translation shows in every language.'],
+  };
+}
+
+/** The renamed metric's card (cumulative rollups), with what the name does not change. */
+function cumulativeMetricResult(org, m) {
+  const r = pipelineMetricResult(org, m);
+  r.notes = ['Pipeline Inspection uses cumulative rollups: this tile shows the metric name an admin gave it.', 'Only Pipeline Inspection uses this name: the Forecasts page and the Forecast Category field do not.'];
+  return r;
+}
+
+/**
+ * A forecast category tile, known by its page marker (issue #137). The rollup setting (org.pipelineRollup, sfApi
+ * loadPipelineRollup) decides where its name comes from; when it was not read, both places are listed.
+ */
+function addForecastTileResults(org, tile, describes, results, add) {
+  const label = PIPELINE_METRICS[tile.metric];
+  demoteLabelsToPartial(results, 'this tile shows a forecast category metric name, not a custom label.');
+  // The marker names the tile: other texts with the same words (the Stage value "Closed Won") are coincidences.
+  for (const r of results) {
+    if (r.confidence !== 'exact') continue;
+    r.confidence = 'partial';
+    r.notes = ['Same words only: this tile is a Pipeline Inspection forecast category metric.', ...(r.notes || [])];
+  }
+  const value = SINGLE_CATEGORY_VALUE[tile.metric];
+  const single = () => (value && forecastCategoryResult(org, describes, value)) || salesforceTextResult(`sfdctext:pipelineMetric.${tile.metric}`, 'confirmed', {
+    subtitle: `The ${label} metric with single category rollups`,
+    notes: ['With single category rollups admins cannot rename or translate this tile. With cumulative rollups it can be renamed in Setup → Pipeline Inspection Setup.'],
+  });
+  const row = (org.pipelineMetrics || []).find((m) => m.Metric === tile.metric && m.MasterLabel);
+  // Metric names not read: the unnamed card cannot be sure, so it is context.
+  const unnamed = () => Object.assign(unnamedMetricResult(label), Array.isArray(org.pipelineMetrics) ? {} : { confidence: 'context' });
+  const cumulative = () => (row ? cumulativeMetricResult(org, row) : unnamed());
+  if (org.pipelineRollup === 'single') return add(single());
+  if (org.pipelineRollup === 'cumulative') return add(cumulative());
+  // Rollup setting not read (Metadata API refused): both places, each with the rollup it belongs to.
+  const where = 'Setup → Pipeline Inspection Setup → Define How Metrics Are Grouped shows the rollup this org uses.';
+  for (const [r, rollup] of [[single(), 'single category rollups'], [cumulative(), 'cumulative rollups']]) {
+    r.confidence = 'context';
+    r.notes = [`This card is for ${rollup}. ${where}`, ...(r.notes || []).filter((n) => !/^Pipeline Inspection uses /.test(n))];
+    add(r);
+  }
+}
+
+/** A Forecasts page column an admin added (Forecasts Settings → Manage Custom Columns): its Workbench row. */
+function forecastColumnResult(org, c, matchedLanguage) {
+  const wb = workbench(org, { component: 'Forecasting Column Definition', row: c.MasterLabel, rows: [c.MasterLabel, c.DeveloperName] });
+  const langs = (c.translations || []).map((t) => t.Language);
+  const notes = [langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet: the column shows this name in every language.'];
+  if (matchedLanguage) notes.unshift(matchedLanguage === org.userLanguage ? `You view Salesforce in ${languageName(matchedLanguage)}: the column shows this row's ${languageName(matchedLanguage)} translation.` : `The text is this row's ${languageName(matchedLanguage)} translation.`);
+  return {
+    key: `forecastColumn:${c.Id}`,
+    ...wb,
+    confidence: 'confirmed',
+    title: `Forecast column name: ${c.MasterLabel}`,
+    subtitle: 'A custom column of the Forecasts page (Setup → Forecasts Settings → a forecast type → Manage Custom Columns)',
+    copy: c.MasterLabel,
+    notes,
+  };
+}
+
+/**
+ * A Forecasts page summary column header (checked live, issue #137): a custom column is its ForecastingColumnDefinition
+ * row; with single category rollups the Forecast Category value names the column (Workbench → Picklist Value);
+ * cumulative columns (Closed Only, Commit Forecast, Best Case Forecast, Open Pipeline) are Salesforce text.
+ */
+function addForecastColumnResults(org, needle, results, add) {
+  demoteLabelsToPartial(results, 'the Forecasts page names its columns itself, not with custom labels.');
+  for (const c of org.forecastColumns || []) {
+    if (c.MasterLabel && normalize(c.MasterLabel) === needle) return add(forecastColumnResult(org, c));
+    const t = (c.translations || []).find((x) => x.Value && normalize(x.Value) === needle);
+    if (t) return add(forecastColumnResult(org, c, t.Language));
+  }
+  const values = results.filter((r) => r.key.startsWith('picklist:Opportunity.ForecastCategoryName.') && r.confidence === 'exact');
+  if (values.length === 1) {
+    values[0].confidence = 'confirmed';
+    values[0].notes = ['With single category rollups the Forecasts page names each column with its Forecast Category value.', ...(values[0].notes || [])];
+    return;
+  }
+  // Custom columns not read: this header may be one of them.
+  const read = Array.isArray(org.forecastColumns);
+  add(salesforceTextResult('sfdctext:forecastColumn', read ? 'confirmed' : 'context', {
+    subtitle: 'A Forecasts page column Salesforce names (Closed Only, Commit Forecast, Best Case Forecast, Open Pipeline)',
+    notes: read ? [] : ['The custom columns were not read. A custom column is translated in Translation Workbench → Forecasting Column Definition.'],
+  }));
 }
 
 function pipelineViewResult() {
@@ -2026,12 +2186,24 @@ function pipelineRecordDataResult() {
   };
 }
 
-function addPipelineResults(areas, results, add, hints = {}, needle = '', org = {}) {
+function addPipelineResults(areas, results, add, hints = {}, needle = '', org = {}, describes = []) {
   const why = `custom labels are not used in ${STANDARD_AREAS.pipelineInspection.what}.`;
-  // A metric tile an admin renamed (Pipeline Settings → Metrics Settings), read from PipelineInspMetricConfig.
+  // A tile known by its page marker (issue #137): a pipeline change metric (Moved In, Increased…) cannot be
+  // renamed; a forecast category tile is named where its rollup says.
+  const tile = areas.has('pipelineMetric') ? forecastTile(hints) : null;
+  if (tile?.change) {
+    demoteLabelsToPartial(results, why);
+    add(salesforceTextResult('sfdctext:pipelineInspection', 'confirmed', { subtitle: 'A pipeline change metric (Moved In, Increased, New…): admins cannot rename or translate it' }));
+    return;
+  }
+  if (tile?.metric) {
+    addForecastTileResults(org, tile, describes, results, add);
+    return;
+  }
+  // A metric tile an admin renamed (Pipeline Inspection Setup → Define How Metrics Are Grouped), read from PipelineInspMetricConfig.
   const metric = areas.has('pipelineMetric') && needle ? (org.pipelineMetrics || []).find((m) => m.MasterLabel && normalize(m.MasterLabel) === needle) : null;
   if (metric) {
-    demoteLabelsToPartial(results, 'this metric name was set in Pipeline Settings → Metrics Settings, not as a custom label.');
+    demoteLabelsToPartial(results, 'this metric name was set in Pipeline Inspection Setup → Define How Metrics Are Grouped, not as a custom label.');
     add(pipelineMetricResult(org, metric));
     return;
   }
@@ -2082,7 +2254,7 @@ function addPipelineResults(areas, results, add, hints = {}, needle = '', org = 
     const names = new Set(translations.filter((t) => t.label && normalize(t.label) === needle).map((t) => t.name));
     const hits = renamed.filter((m) => names.has(m.DeveloperName));
     if (hits.length) {
-      demoteLabelsToPartial(results, 'this metric name was set in Pipeline Settings → Metrics Settings, not as a custom label.');
+      demoteLabelsToPartial(results, 'this metric name was set in Pipeline Inspection Setup → Define How Metrics Are Grouped, not as a custom label.');
       for (const m of hits) {
         const mr = pipelineMetricResult(org, m);
         const lang = languageName(org.userLanguage);
@@ -2103,10 +2275,10 @@ function addPipelineResults(areas, results, add, hints = {}, needle = '', org = 
   if (areas.has('pipelineStatus')) {
     r.notes = ['"items" and "Filtered by" are Salesforce text. The filter names after them are field labels and values from your org.'];
   }
-  // An admin can rename a metric (Pipeline Settings → Metrics Settings): that name has its own Workbench row.
+  // An admin can rename a metric (Pipeline Inspection Setup → Define How Metrics Are Grouped): that name has its own Workbench row.
   // A renamed metric whose name is the text was matched above; the note stays unless the org has none renamed.
   if (areas.has('pipelineMetric') && !(Array.isArray(org.pipelineMetrics) && !org.pipelineMetrics.length)) {
-    r.notes = ['A metric name an admin set in Pipeline Settings → Metrics Settings is translated in Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration (column "Pipeline Inspection Metric Custom Label"). Salesforce\'s own metric names are not listed there.'];
+    r.notes = ['A metric name an admin set in Pipeline Inspection Setup → Define How Metrics Are Grouped is translated in Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration (column "Pipeline Inspection Metric Custom Label"). Salesforce\'s own metric names are not listed there.'];
   }
   add(r);
   for (const m of unresolved) {
@@ -2265,7 +2437,11 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
     return;
   }
   if (areas.has('pipelineInspection')) {
-    addPipelineResults(areas, results, add, hints, needle, org);
+    addPipelineResults(areas, results, add, hints, needle, org, describes);
+    return;
+  }
+  if (areas.has('forecastColumn') && needle) {
+    addForecastColumnResults(org, needle, results, add);
     return;
   }
   if (areas.has('utilityBar')) {

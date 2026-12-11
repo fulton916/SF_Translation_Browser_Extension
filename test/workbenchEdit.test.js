@@ -114,6 +114,16 @@ test('a global value set value saves through its set; a standard picklist value 
   assert.equal(workbenchTarget(top('Banking')), null, 'a custom object has no standard value set');
 });
 
+// Issue #137: a Metadata API save of a Forecast Category translation was stored but not shown to users until a later
+// save on the Workbench page (scratch org, over 90 minutes), so the panel offers no edit there; Go to translation opens the row.
+test('Forecast Category values offer no Edit translations; the card still opens the Workbench row', () => {
+  const fc = { name: 'Opportunity', label: 'Opportunity', labelPlural: 'Opportunities', custom: false, fields: [{ name: 'ForecastCategoryName', label: 'Forecast Category', custom: false, type: 'picklist', picklistValues: [{ label: 'Best Case', value: 'Best Case', active: true }] }] };
+  const r = locate({ text: 'Best Case', org: { ...org, objects: [...org.objects, { name: 'Opportunity', label: 'Opportunity', labelPlural: 'Opportunities', custom: false }] }, describes: [fc], hints: { selectionNames: [] } }).results[0];
+  assert.equal(r.key, 'picklist:Opportunity.ForecastCategoryName.Best Case');
+  assert.equal(r.goto.componentLabel, 'Picklist Value');
+  assert.equal(workbenchTarget(r), null);
+});
+
 const COT = (lang, basics) =>
   `<records xsi:type="CustomObjectTranslation"><fullName>Demo_Gadget__c-${lang}</fullName>` +
   `<layouts><layout>Gadget Layout</layout><sections><label>${basics}</label><section>Gadget Basics</section></sections></layouts>` +
