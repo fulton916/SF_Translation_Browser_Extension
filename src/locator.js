@@ -3211,7 +3211,7 @@ function addAnalyticsResults(org, needle, text, hints, results, add) {
   const component = dash?.components.find((c) => c.id === a.componentId) || null;
   switch (a.part) {
     case 'salesforce':
-      return put(salesforceTextResult('sfdctext:analytics', 'confirmed', { subtitle: 'Buttons and menus of the report and dashboard pages' }));
+      return put(salesforceTextResult('sfdctext:analytics', 'confirmed', { subtitle: 'Buttons and menus of the report and dashboard pages, and the list menu of the Reports and Dashboards tabs (Public Reports, Private Reports, All Folders)' }));
     case 'reportName':
     case 'reportLink':
       if (!rep?.name) return missing(rep);

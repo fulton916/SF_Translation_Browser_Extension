@@ -284,6 +284,9 @@
       if (/^01Z/.test(id || '')) return { part: 'dashboardLink', dashboardId: id };
       if (/^00l/.test(id || '')) return { part: 'folderLink', folderId: id };
     }
+    // The Reports and Dashboards tabs' left menu (Recent, Private Reports, Public Reports, All Folders…): Salesforce's
+    // words for its own lists and the folders every org has (dev org: nav.slds-nav-vertical, links to javascript:void(0)).
+    if (/^\/lightning\/o\/(Report|Dashboard)\/home/.test(location.pathname) && near.some((el) => el.tagName === 'NAV' && classOf(el).includes('slds-nav-vertical'))) return { part: 'salesforce' };
     if (location.pathname === '/reports/lightningReportApp.app') {
       const reportId = param('reportId') || idOf(/^report-(.+)$/.exec(document.querySelector('div.reportBuilder[id^="report-"]')?.id || '')?.[1]);
       if (first('report-type-picker')) {
