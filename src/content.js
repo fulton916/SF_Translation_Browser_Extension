@@ -1669,7 +1669,8 @@
       // Remove of a layout section (issue #102): only the copy in that one layout, never another layout's.
       const onlyUnder = !!p.remove && p.component === 'LayoutSection';
       row = await untilFound((last) => findTreeRow(p.parents?.length ? p.parents : p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
-    } else if (p.rows?.length) {
+    } else if (p.rows?.length || p.rowId) {
+      // By Id alone when the row text is not known (a report read failed in another language, #138).
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, p.rowId || null);
       // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
       const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
@@ -1677,7 +1678,7 @@
     }
     if (!row && noAction) warnings.push(noAction);
     const shown = (r) => {
-      const t = (r.querySelector('.x-grid3-col-masterLabel, .x-tree-node-anchor')?.innerText || p.rows[0]).trim();
+      const t = (r.querySelector('.x-grid3-col-masterLabel, .x-tree-node-anchor')?.innerText || p.rows[0] || '').trim();
       return p.rowMatch === 'richText' ? p.rowLabel || t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : t;
     };
     if (row) {
@@ -1945,6 +1946,8 @@
         if (typeof index !== 'number') byId = false;
         else if (index >= 0 && rows[index]) return rows[index];
       }
+      // No Id search and no text to look for: nothing to page through.
+      if (!byId && !want.length && !scorer) return null;
       // Found by Id: another row of the same text on this page is never the one (it is another report's).
       const hit = byId
         ? null
