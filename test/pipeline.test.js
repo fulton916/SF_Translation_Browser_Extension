@@ -154,7 +154,7 @@ test('Pipeline Inspection list: an account name cell is record data; a count get
   assert.ok(!value.results.some((r) => r.key === 'value:pipelineList'));
 });
 
-// Metric names an admin set (Pipeline Settings → Metrics Settings): PipelineInspMetricConfig rows (its describe:
+// Metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped): PipelineInspMetricConfig rows (its describe:
 // MasterLabel = the tile name, Metric = which tile).
 const metricOrg = (rows) => ({ ...org, pipelineMetrics: rows });
 const renamed = { Id: '0ZZ000000000001', DeveloperName: 'Example_Open', MasterLabel: 'Example Open Deals', Language: 'en_US', Metric: 'OpenPipeline' };
@@ -182,4 +182,127 @@ test('Pipeline Inspection: a Salesforce metric name stays Salesforce text; the n
   const none = locate({ text: 'Open Pipeline', org: metricOrg([]), describes: [opp], hints: kpi }).results[0];
   assert.equal(none.key, 'sfdctext:pipelineInspection');
   assert.deepEqual(none.notes, []);
+});
+
+// ---------- Forecast category tiles and Forecasts page columns (issue #137, checked live in a scratch org) ----------
+// A tile carries button[data-api-name] (content.js: hints.attrs), the same in every language and both rollups.
+const tileHints = (api) => ({ ...kpi, attrs: { 'data-api-name': api } });
+const fcField = {
+  name: 'ForecastCategoryName', label: 'Forecast Category', custom: false, type: 'picklist',
+  picklistValues: [['Omitted', 'Omitted'], ['Pipeline', 'Pipeline'], ['Best Case', 'Best Case'], ['Commit', 'Commit'], ['Closed', 'Closed']].map(([value, label]) => ({ value, label, active: true })),
+};
+const stage = { name: 'StageName', label: 'Stage', custom: false, type: 'picklist', picklistValues: [{ value: 'Closed Won', label: 'Closed Won', active: true }] };
+const oppFc = { ...opp, fields: [...opp.fields, fcField, stage] };
+const tileRun = (text, api, extra = {}) => locate({ text, org: { ...org, ...extra }, describes: [oppFc], hints: tileHints(api) }).results;
+const cumRow = { Id: '0ZZ000000000101', DeveloperName: 'CommitCumulative', MasterLabel: 'Example Commit', Language: 'en_US', Metric: 'Commit' };
+
+test('#137: single category rollups: Commit, Best Case and Pipeline tiles are the Forecast Category values', () => {
+  for (const [text, api, value] of [['Commit', 'Commit', 'Commit'], ['Best Case', 'Best_Case', 'Best Case'], ['Pipeline', 'Open_Pipeline', 'Pipeline']]) {
+    const out = tileRun(text, api, { pipelineRollup: 'single', pipelineMetrics: [cumRow] });
+    const r = out[0];
+    assert.equal(r.key, `picklist:Opportunity.ForecastCategoryName.${value}`, text);
+    assert.equal(r.confidence, 'confirmed', text);
+    assert.equal(r.goto.componentLabel, 'Picklist Value', text);
+    assert.equal(r.goto.object, 'Opportunity', text);
+    assert.ok(r.notes.some((n) => /Forecasts page columns/.test(n)), text);
+    assert.ok(!out.some((x) => x.key.startsWith('pipelineMetric')), text);
+  }
+});
+
+test('#137: single category rollups: Total, Closed Won, Closed Lost are Salesforce text; the Stage value is same words only', () => {
+  for (const [text, api] of [['Total', 'Total_Pipeline'], ['Closed Won', 'Closed'], ['Closed Lost', 'Closed_Lost']]) {
+    const out = tileRun(text, api, { pipelineRollup: 'single' });
+    assert.equal(out[0].source, SOURCE.SALESFORCE, text);
+    assert.equal(out[0].confidence, 'confirmed', text);
+  }
+  // The Stage value "Closed Won" is the same words only: kept out of the cards behind the confirmed one.
+  const won = locate({ text: 'Closed Won', org: { ...org, pipelineRollup: 'single' }, describes: [oppFc], hints: tileHints('Closed') });
+  assert.deepEqual(won.results.map((r) => r.key), ['sfdctext:pipelineMetric.ClosedWon']);
+  assert.ok(won.droppedPartial >= 1);
+});
+
+test('#137: cumulative rollups: a renamed metric is its Pipeline Inspection Metric Configuration row', () => {
+  const out = tileRun('Example Commit', 'Commit', { pipelineRollup: 'cumulative', pipelineMetrics: [cumRow] });
+  const r = out[0];
+  assert.equal(r.key, 'pipelineMetric:0ZZ000000000101');
+  assert.equal(r.confidence, 'confirmed');
+  assert.equal(r.goto.component, 'PipelineInspMetricConfig');
+  assert.deepEqual(r.goto.rows, ['Example Commit', 'CommitCumulative']);
+  assert.ok(r.notes.some((n) => /Forecasts page and the Forecast Category field do not/.test(n)));
+  // The Forecast Category value with the same words is not what the tile shows.
+  assert.notEqual(out.find((x) => x.key === 'picklist:Opportunity.ForecastCategoryName.Commit')?.confidence, 'confirmed');
+});
+
+test('#137: cumulative rollups: a metric nobody renamed says how to create its Workbench row', () => {
+  for (const [text, api, tile] of [['Closed Lost', 'Closed_Lost', 'Closed Lost'], ['Engager', 'Commit', 'Commit'], ['Total', 'Total_Pipeline', 'Total']]) {
+    const r = tileRun(text, api, { pipelineRollup: 'cumulative', pipelineMetrics: [] })[0];
+    assert.equal(r.key, `pipelineMetricUnnamed:${tile}`, text);
+    assert.equal(r.source, SOURCE.NOT_TRANSLATABLE, text);
+    assert.equal(r.url, '/lightning/setup/PipelineInspectionSettings/home', text);
+    assert.ok(r.steps.some((s) => s.includes(`Define How Metrics Are Grouped → Edit → ${tile} → Edit Metric`)), text);
+    assert.ok(r.steps.some((s) => s.includes('Pipeline Inspection Metric Configuration')), text);
+  }
+});
+
+test('#137: rollup not read: both places are listed, each with its rollup', () => {
+  const out = tileRun('Commit', 'Commit', { pipelineRollup: null, pipelineMetrics: [cumRow] });
+  const pick = out.find((r) => r.key === 'picklist:Opportunity.ForecastCategoryName.Commit');
+  const metric = out.find((r) => r.key === 'pipelineMetric:0ZZ000000000101');
+  assert.equal(pick.confidence, 'context');
+  assert.equal(metric.confidence, 'context');
+  assert.match(pick.notes[0], /single category rollups/);
+  assert.match(metric.notes[0], /cumulative rollups/);
+});
+
+test('#137: pipeline change tiles (Moved In, Open Pipeline of Pipeline Changes) stay Owned by Salesforce', () => {
+  for (const [text, api] of [['Moved In', 'ChangeMovedIn'], ['Open Pipeline', 'ChangeOpenPipelineToday'], ['Won', 'ChangeClosedWon']]) {
+    const out = tileRun(text, api, { pipelineRollup: 'cumulative', pipelineMetrics: [cumRow] });
+    assert.equal(out[0].key, 'sfdctext:pipelineInspection', text);
+    assert.equal(out[0].confidence, 'confirmed', text);
+    assert.ok(!out.some((r) => r.key.startsWith('pipelineMetric')), text);
+  }
+});
+
+test('#137: forecastTile reads the marker; unknown markers fall back to the text', async () => {
+  const { forecastTile } = await import('../src/locator.js');
+  assert.deepEqual(forecastTile({ attrs: { 'data-api-name': 'Closed' } }), { metric: 'ClosedWon' });
+  assert.deepEqual(forecastTile({ attrs: { 'data-api-name': 'Most_Likely' } }), { metric: 'MostLikely' });
+  assert.deepEqual(forecastTile({ attrs: { 'data-api-name': 'ChangeNew' } }), { change: true });
+  assert.equal(forecastTile({ attrs: { 'data-api-name': 'Something_Else' } }), null);
+  assert.equal(forecastTile({}), null);
+});
+
+// Forecasts page: th < tr < thead < table[forceVirtualTreeGrid] < … < div[runtime_sales_forecastingForecastingTreeView]
+const fcHeader = { tags: ['span', 'span', 'div', 'th', 'tr', 'thead', 'table'], auraClasses: ['forceVirtualTreeGrid', 'uiScroller', 'runtime_sales_forecastingForecastingSummaryViewPanel'] };
+const FC_URL = ['https://example.lightning.force.com/lightning/page/forecasting?c__forecastingTypeId=0Db000000000001'];
+const gap = { Id: '0vv000000000001', DeveloperName: 'FCD_Example', MasterLabel: 'Example Gap', translations: [{ Language: 'fr', Value: 'Écart exemple' }] };
+const fcRun = (text, extra = {}) => locate({ text, org: { ...org, ...extra }, describes: [oppFc], hints: fcHeader, pageUrls: FC_URL }).results;
+
+test('#137: Forecasts page detection and the Opportunity describe', async () => {
+  const { contextObjects } = await import('../src/locator.js');
+  assert.ok(detectAreas(fcHeader).has('forecastColumn'));
+  assert.ok(!detectAreas({ tags: ['span', 'td'], auraClasses: ['forceVirtualTreeGrid', 'runtime_sales_forecastingForecastingSummaryViewPanel'] }).has('forecastColumn'));
+  assert.deepEqual(contextObjects(FC_URL), ['Opportunity']);
+});
+
+test('#137: a Forecasts custom column is its Forecasting Column Definition row, in English and French', () => {
+  const en = fcRun('Example Gap', { forecastColumns: [gap] })[0];
+  assert.equal(en.key, 'forecastColumn:0vv000000000001');
+  assert.equal(en.goto.component, 'ForecastingColumnDefinition');
+  assert.deepEqual(en.goto.rows, ['Example Gap', 'FCD_Example']);
+  assert.ok(en.notes.some((n) => /Translated into: French/.test(n)));
+  const fr = fcRun('Écart exemple', { userLanguage: 'fr', forecastColumns: [gap] })[0];
+  assert.equal(fr.key, 'forecastColumn:0vv000000000001');
+  assert.match(fr.notes[0], /French translation/);
+});
+
+test('#137: Forecasts single category columns are Forecast Category values; cumulative ones are Salesforce text', () => {
+  const single = fcRun('Commit', { forecastColumns: [gap] })[0];
+  assert.equal(single.key, 'picklist:Opportunity.ForecastCategoryName.Commit');
+  assert.equal(single.confidence, 'confirmed');
+  for (const text of ['Commit Forecast', 'Closed Only', 'Open Pipeline']) {
+    const r = fcRun(text, { forecastColumns: [] })[0];
+    assert.equal(r.key, 'sfdctext:forecastColumn', text);
+    assert.equal(r.source, SOURCE.SALESFORCE, text);
+  }
 });

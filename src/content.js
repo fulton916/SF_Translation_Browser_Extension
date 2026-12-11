@@ -1585,7 +1585,7 @@
     } else if (p.rows?.length && isTree) {
       // Remove of a layout section (issue #102): only the copy in that one layout, never another layout's.
       const onlyUnder = !!p.remove && p.component === 'LayoutSection';
-      row = await untilFound((last) => findTreeRow(p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
+      row = await untilFound((last) => findTreeRow(p.parents?.length ? p.parents : p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
     } else if (p.rows?.length) {
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null);
     }
