@@ -2095,7 +2095,9 @@ function addForecastTileResults(org, tile, describes, results, add) {
     notes: ['With single category rollups admins cannot rename or translate this tile. With cumulative rollups it can be renamed in Setup → Pipeline Inspection Setup.'],
   });
   const row = (org.pipelineMetrics || []).find((m) => m.Metric === tile.metric && m.MasterLabel);
-  const cumulative = () => (row ? cumulativeMetricResult(org, row) : unnamedMetricResult(label));
+  // Metric names not read: the unnamed card cannot be sure, so it is context.
+  const unnamed = () => Object.assign(unnamedMetricResult(label), Array.isArray(org.pipelineMetrics) ? {} : { confidence: 'context' });
+  const cumulative = () => (row ? cumulativeMetricResult(org, row) : unnamed());
   if (org.pipelineRollup === 'single') return add(single());
   if (org.pipelineRollup === 'cumulative') return add(cumulative());
   // Rollup setting not read (Metadata API refused): both places, each with the rollup it belongs to.
@@ -2112,7 +2114,7 @@ function forecastColumnResult(org, c, matchedLanguage) {
   const wb = workbench(org, { component: 'Forecasting Column Definition', row: c.MasterLabel, rows: [c.MasterLabel, c.DeveloperName] });
   const langs = (c.translations || []).map((t) => t.Language);
   const notes = [langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet: the column shows this name in every language.'];
-  if (matchedLanguage) notes.unshift(`You view Salesforce in ${languageName(matchedLanguage)}: the column shows this row's ${languageName(matchedLanguage)} translation.`);
+  if (matchedLanguage) notes.unshift(matchedLanguage === org.userLanguage ? `You view Salesforce in ${languageName(matchedLanguage)}: the column shows this row's ${languageName(matchedLanguage)} translation.` : `The text is this row's ${languageName(matchedLanguage)} translation.`);
   return {
     key: `forecastColumn:${c.Id}`,
     ...wb,
@@ -2142,7 +2144,12 @@ function addForecastColumnResults(org, needle, results, add) {
     values[0].notes = ['With single category rollups the Forecasts page names each column with its Forecast Category value.', ...(values[0].notes || [])];
     return;
   }
-  add(salesforceTextResult('sfdctext:forecastColumn', 'confirmed', { subtitle: 'A Forecasts page column Salesforce names (Closed Only, Commit Forecast, Best Case Forecast, Open Pipeline)' }));
+  // Custom columns not read: this header may be one of them.
+  const read = Array.isArray(org.forecastColumns);
+  add(salesforceTextResult('sfdctext:forecastColumn', read ? 'confirmed' : 'context', {
+    subtitle: 'A Forecasts page column Salesforce names (Closed Only, Commit Forecast, Best Case Forecast, Open Pipeline)',
+    notes: read ? [] : ['The custom columns were not read. A custom column is translated in Translation Workbench → Forecasting Column Definition.'],
+  }));
 }
 
 function pipelineViewResult() {

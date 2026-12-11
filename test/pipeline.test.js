@@ -306,3 +306,15 @@ test('#137: Forecasts single category columns are Forecast Category values; cumu
     assert.equal(r.source, SOURCE.SALESFORCE, text);
   }
 });
+
+test('#137: when metric names or custom columns were not read, the cards are context', () => {
+  const r = tileRun('Commit', 'Commit', { pipelineRollup: 'cumulative', pipelineMetrics: null })[0];
+  assert.equal(r.key, 'pipelineMetricUnnamed:Commit');
+  assert.equal(r.confidence, 'context');
+  const c = fcRun('Example Gap', { forecastColumns: null })[0];
+  assert.equal(c.key, 'sfdctext:forecastColumn');
+  assert.equal(c.confidence, 'context');
+  assert.ok(c.notes.some((n) => /Forecasting Column Definition/.test(n)));
+  const fr = fcRun('Écart exemple', { forecastColumns: [gap] })[0];
+  assert.match(fr.notes[0], /^The text is this row's French translation/);
+});
