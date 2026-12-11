@@ -463,8 +463,17 @@ export const WB_COMPONENT = {
   'Path Step Rich Text': 'PathAssistantStepInfo',
   'Pipeline Inspection Metric Configuration': 'PipelineInspMetricConfig',
   'Forecasting Column Definition': 'ForecastingColumnDefinition',
+  // Reports and dashboards (#138, dev org).
+  Report: 'Report',
+  'Report Bucket Field': 'ReportBucketField',
+  'Report Custom Summary Formula': 'ReportAggregate',
+  'Report Row-Level Formula': 'ReportCustomDetailField',
+  'Report Chart': 'ReportChart',
+  Dashboard: 'Dashboard',
+  'Dashboard Component': 'DashboardComponent',
+  'Custom Report Type': 'CustomReportType',
 };
-const WB_ASPECT = { 'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description' };
+const WB_ASPECT = { 'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description', 'Name Field Label': 'namefieldlabel', Title: 'title' };
 
 // Setup Components offered on Translation Workbench → Override (read from the live page).
 // Picklist Value, Layout Section and App are NOT overridable, so they stay on Translate.
@@ -479,7 +488,7 @@ export function namespaceOf(apiName) {
 }
 
 /** Translate page steps, or Override steps when the item comes from a package. */
-export function workbench(org, { component, object, objectLabel, aspect, row, rows, pkg, parent }) {
+export function workbench(org, { component, object, objectLabel, aspect, row, rows, pkg, parent, rowId }) {
   const override = pkg && OVERRIDE_COMPONENTS.has(component);
   const steps = override
     ? ['Setup → Translation Workbench → Override', `Package: the one with namespace "${pkg}"`, languageStep(org), `Setup Component: ${component}`]
@@ -498,6 +507,8 @@ export function workbench(org, { component, object, objectLabel, aspect, row, ro
     rows: [...new Set((rows || [row]).filter(Boolean))],
     // Picklist Value is a tree on the Translate page: values sit under their field's node.
     parent: parent || null,
+    // The item's Salesforce Id: a report's row is found by it, since many reports can share one name (#138).
+    ...(rowId ? { rowId } : {}),
   };
   const out = { source: override ? SOURCE.OVERRIDE : SOURCE.WORKBENCH, steps, url: override ? SETUP.override : SETUP.workbench, goto };
   if (override) out.packageNote = `Comes from the "${pkg}" package. Package items are translated on the Override page, not Translate.`;
@@ -2735,6 +2746,8 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
 
   // Salesforce's own text in standard record page components.
   addStandardTextResults(org, needle, areas, describes, results, add, record, hints);
+  // Reports, dashboards and the report type picker (#138): the part the page marker names.
+  addAnalyticsResults(org, needle, hints, results, add);
 
   // 7. Page metadata (buttons, sections, flows, custom components)
   // Clicked a Lightning App Builder component whose label was read from the page metadata.
@@ -2967,6 +2980,187 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
 
   const idx = org.orgIndex;
   return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows });
+}
+
+// ---------- reports, dashboards and report types (#138) ----------
+// content.js (analyticsTarget) names the clicked part by its page marker; background.js reads the report or dashboard
+// describe (master text, analyticsApi.js) into org.analytics. Each part is its own Translation Workbench component.
+
+const ANALYTICS_WHY = 'report and dashboard texts are translated in Translation Workbench, not with custom labels.';
+
+function analyticsCard(org, { key, component, aspect, row, rowId, title, subtitle, notes = [] }) {
+  const wb = workbench(org, { component, aspect, row, rowId });
+  if (!isDefaultLanguage(org)) notes = [`Translation Workbench lists the row by its ${languageName(org.defaultLanguage)} text: "${truncate(row, 100)}".`, ...notes];
+  return { key, ...wb, confidence: 'confirmed', title, subtitle, copy: row, notes };
+}
+
+// Bucket fields, summary formulas, row-level formulas and charts have no Id the page or the describe shows.
+const SAME_TEXT_ROWS = 'Each report has its own row. Rows with the same text belong to other reports: Translation Workbench does not show which report a row belongs to.';
+
+function reportNameResult(org, rep, notes = []) {
+  return analyticsCard(org, {
+    key: `report:${rep.id}`,
+    component: 'Report',
+    aspect: 'Name Field Label',
+    row: rep.name,
+    rowId: rep.id,
+    title: `Report name: ${rep.name}`,
+    subtitle: 'Translation Workbench → Report',
+    notes,
+  });
+}
+
+function reportTypeResult(org, rt, notes = []) {
+  if (!rt.custom) {
+    return salesforceTextResult(`sfdctext:reportType:${rt.type}`, 'confirmed', {
+      subtitle: `Standard report type ${rt.label}`,
+      notes: ['A standard report type built on a custom object shows that object\'s name: translate the object name in Rename Tabs and Labels.', ...notes],
+    });
+  }
+  const row = rt.master || rt.label;
+  const r = analyticsCard(org, {
+    key: `reportType:${rt.type}`,
+    component: 'Custom Report Type',
+    aspect: 'Field Label',
+    row,
+    title: `Custom report type: ${row}`,
+    subtitle: 'Translation Workbench → Custom Report Type',
+    notes,
+  });
+  // A second list under Setup Component picks the report type itself, a column or a layout section (dev org).
+  r.steps.splice(r.steps.findIndex((st) => st.startsWith('Setup Component')) + 1, 0, 'Custom Report Type: Custom Report Type');
+  r.goto.crtEntity = 'CustomReportType';
+  return r;
+}
+
+/** A report column header: a bucket field or a formula of the report (a field column is the field's own label). */
+function reportColumnResult(org, rep, column) {
+  const where = `In the report ${rep.name}`;
+  const bucket = rep.buckets.find((b) => b.key === column);
+  if (bucket) return analyticsCard(org, { key: `bucket:${rep.id}.${column}`, component: 'Report Bucket Field', row: bucket.label, title: `Bucket field: ${bucket.label}`, subtitle: where, notes: [SAME_TEXT_ROWS] });
+  const summary = rep.summaryFormulas.find((f) => f.key === column);
+  if (summary) return summaryFormulaResult(org, rep, summary);
+  const formula = rep.rowFormulas.find((f) => f.key === column);
+  if (formula) return analyticsCard(org, { key: `rowFormula:${rep.id}.${column}`, component: 'Report Row-Level Formula', row: formula.label, title: `Row-level formula: ${formula.label}`, subtitle: where, notes: [SAME_TEXT_ROWS] });
+  return null;
+}
+
+function summaryFormulaResult(org, rep, f) {
+  return analyticsCard(org, {
+    key: `summaryFormula:${rep.id}.${f.key}`,
+    component: 'Report Custom Summary Formula',
+    aspect: 'Name Field Label',
+    row: f.label,
+    title: `Custom summary formula: ${f.label}`,
+    subtitle: `In the report ${rep.name}`,
+    notes: [SAME_TEXT_ROWS],
+  });
+}
+
+function reportChartResult(org, rep) {
+  return analyticsCard(org, { key: `reportChart:${rep.id}`, component: 'Report Chart', row: rep.chartTitle, title: `Report chart title: ${rep.chartTitle}`, subtitle: `The chart of the report ${rep.name}`, notes: [SAME_TEXT_ROWS] });
+}
+
+function dashboardResult(org, dash, aspect, notes = []) {
+  const description = aspect === 'Description';
+  return analyticsCard(org, {
+    key: `dashboard:${dash.id}${description ? ':description' : ''}`,
+    component: 'Dashboard',
+    aspect: description ? 'Description' : 'Name Field Label',
+    row: description ? dash.description : dash.name,
+    rowId: dash.id,
+    title: description ? `Dashboard description: ${truncate(dash.description, 80)}` : `Dashboard title: ${dash.name}`,
+    subtitle: 'Translation Workbench → Dashboard',
+    notes,
+  });
+}
+
+function componentResult(org, dash, c, part) {
+  if (part === 'componentFooter') {
+    return {
+      key: `dashboardFooter:${c.id}`,
+      source: SOURCE.NOT_TRANSLATABLE,
+      confidence: 'confirmed',
+      title: `Dashboard component footer: ${c.footer}`,
+      subtitle: `In the dashboard ${dash.name}`,
+      steps: [
+        'Translation Workbench → Dashboard Component lists a component\'s title and subtitle, not its footer: the footer shows the same text in every language.',
+        'To translate it, move the text to the subtitle: edit the dashboard → the component → Subtitle, then Translation Workbench → Dashboard Component → Aspect: Title.',
+      ],
+      url: null,
+      copy: c.footer,
+      notes: [],
+    };
+  }
+  const subtitle = part === 'componentTitle';
+  const row = subtitle ? c.title : c.header;
+  return analyticsCard(org, {
+    key: `dashboardComponent:${c.id}${subtitle ? ':title' : ''}`,
+    component: 'Dashboard Component',
+    aspect: subtitle ? 'Title' : 'Name Field Label',
+    row,
+    rowId: c.id,
+    title: subtitle ? `Dashboard component subtitle: ${row}` : `Dashboard component title: ${row}`,
+    subtitle: `In the dashboard ${dash.name}`,
+  });
+}
+
+/**
+ * The card of the clicked report, dashboard or report type part (hints.analytics), from org.analytics:
+ * { report, dashboard, reportType }. Returns true when it named the part; a field column header or text the
+ * describe does not hold is left to the other lookups.
+ */
+function addAnalyticsResults(org, needle, hints, results, add) {
+  const a = hints.analytics;
+  if (!a?.part) return false;
+  const { report: rep, dashboard: dash, reportType } = org.analytics || {};
+  const put = (r) => {
+    if (!r) return false;
+    add(r);
+    demoteLabelsToPartial(results, ANALYTICS_WHY);
+    return true;
+  };
+  const component = dash?.components.find((c) => c.id === a.componentId) || null;
+  switch (a.part) {
+    case 'salesforce':
+      return put(salesforceTextResult('sfdctext:analytics', 'confirmed', { subtitle: 'Buttons and menus of the report and dashboard pages' }));
+    case 'reportName':
+    case 'reportLink':
+      if (!rep?.name) return false;
+      // A link can show Salesforce's words around the name ("View Report (…)" under a dashboard component).
+      return put(reportNameResult(org, rep, needle && normalize(rep.name) !== needle && a.part === 'reportLink' ? [`The link shows the report name "${rep.name}" with Salesforce's words around it.`] : []));
+    case 'reportDescription':
+      if (!rep?.description) return false;
+      return put(analyticsCard(org, { key: `report:${rep.id}:description`, component: 'Report', aspect: 'Description', row: rep.description, rowId: rep.id, title: `Report description: ${truncate(rep.description, 80)}`, subtitle: 'Translation Workbench → Report' }));
+    case 'reportType':
+      if (!rep?.reportType) return false;
+      return put(reportTypeResult(org, { ...rep.reportType, master: reportType?.master || null }, ['The words before the report type name ("Report:") are Salesforce text.']));
+    case 'reportTypeRow':
+      return reportType ? put(reportTypeResult(org, reportType)) : false;
+    case 'column':
+      return rep ? put(reportColumnResult(org, rep, a.column)) : false;
+    case 'metric': {
+      const f = rep?.summaryFormulas.find((x) => normalize(x.label) === needle);
+      return f ? put(summaryFormulaResult(org, rep, f)) : false;
+    }
+    case 'chart':
+      // The chart's own title (its h2), not its axis titles, values or legend.
+      if (!rep?.chartTitle || !a.chartTitle || normalize(a.chartTitle) !== needle) return false;
+      return put(reportChartResult(org, rep));
+    case 'dashboardTitle':
+    case 'dashboardLink':
+      return dash?.name ? put(dashboardResult(org, dash, 'Name Field Label')) : false;
+    case 'dashboardDescription':
+      return dash?.description ? put(dashboardResult(org, dash, 'Description')) : false;
+    case 'componentHeader':
+    case 'componentTitle':
+    case 'componentFooter': {
+      const has = component && (a.part === 'componentHeader' ? component.header : a.part === 'componentTitle' ? component.title : component.footer);
+      return has ? put(componentResult(org, dash, component, a.part)) : false;
+    }
+    default:
+      return false;
+  }
 }
 
 // ---------- org-wide search (#24) ----------

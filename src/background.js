@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
+import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster } from './analyticsApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
@@ -165,6 +166,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       log('error', 'go-to-translation', e.message, { page: pathOf(fromTab.url), details: { goto: msg.goto, lang: msg.lang }, stack: e.stack });
       sendResponse({ error: e.message });
     });
+    return true;
+  }
+  // Go to translation of a report or dashboard (#138): many can share one name, so the row is found by the item's Id.
+  // The Translate page's grid keeps each row's Id in its Ext JS store (record.data.id; dev org, checked live), which
+  // only the page's own scripts can read: the index of that row among the grid's current rows, or null.
+  if (msg?.type === 'sftl:gridRowIndex' && sender.tab && /^[a-zA-Z0-9]{15,18}$/.test(msg.rowId || '')) {
+    chrome.scripting
+      .executeScript({
+        target: { tabId: sender.tab.id, frameIds: [sender.frameId] },
+        world: 'MAIN',
+        args: [msg.rowId.slice(0, 15)],
+        func: (id) => {
+          try {
+            let grid = null;
+            window.Ext?.ComponentMgr?.all?.each((c) => {
+              if (!grid && typeof c.getStore === 'function' && c.getStore() && typeof c.getView === 'function') grid = c;
+            });
+            if (!grid) return null;
+            return grid.getStore().getRange().findIndex((r) => String(r.data?.id || '').slice(0, 15) === id);
+          } catch {
+            return null;
+          }
+        },
+      })
+      .then(([r]) => sendResponse({ index: typeof r?.result === 'number' ? r.result : null }), () => sendResponse({ index: null }));
     return true;
   }
   // Guided Remove (issue #102): the Translate page at one Workbench translation, with the steps to clear it.
@@ -580,6 +606,19 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     pageComponent = { page: null, id: null, component: 'force:relatedListSingleContainer', label: null, props: { relatedListApiName: hints.relatedListApi } };
   }
   const liveDescribes = describes.filter(Boolean);
+  // Reports, dashboards and the report type picker (#138): the report or dashboard the page marker names.
+  const analytics = hints?.analytics?.part ? await loadAnalytics(session, hints.analytics, needle, org, refresh, warnings) : null;
+  // A report column that is a field ("Amount"): the field's own label, in any language (the describe names it).
+  if (analytics?.field) {
+    const [o, f] = analytics.field.split('.');
+    let d = liveDescribes.find((x) => x.name === o);
+    if (!d) {
+      d = await loadDescribe(session, o, { refresh, language }).catch(() => null);
+      if (d) liveDescribes.push(d);
+    }
+    const field = analytics.relationship ? d?.fields?.find((x) => x.relationshipName === analytics.relationship) : d?.fields?.find((x) => x.name === f);
+    if (field) hints = { ...hints, selectionNames: [...(hints.selectionNames || []), `sfdc:RecordField.${o}.${field.name}`], fieldPart: 'label' };
+  }
   // Highlights panel: its labels are compact layout labels, which differ from the describe labels by language
   // (French: "Téléphone" for Account.Phone "N° de téléphone du compte", #89). One call per object, cached.
   const hlIndex = areas.has('highlightsField') ? liveDescribes.findIndex((d) => d.name === record?.object) : -1;
@@ -703,7 +742,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).
@@ -747,6 +786,44 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     warnings,
     language: { user: org.userLanguage, orgDefault: org.defaultLanguage },
   };
+}
+
+/**
+ * What a report, dashboard or report type part needs (#138): { report, dashboard, reportType, field, relationship }.
+ * report/dashboard: the describe (master text). reportType: { type, label, custom, master } of the report's type or of
+ * the picker row whose label is the clicked text (labels in the user's language). field: "Object.Field" of a report
+ * column that is a field; relationship: the lookup's relationship name when the column shows a related record's field.
+ * A failed read is a warning: the other lookups still run.
+ */
+async function loadAnalytics(session, a, needle, org, refresh, warnings) {
+  const out = { report: null, dashboard: null, reportType: null, field: null, relationship: null };
+  const fail = (what) => (e) => {
+    warnings.push(`${what} not read: ${e.message || e}`);
+    return null;
+  };
+  if (a.dashboardId) out.dashboard = await loadDashboard(session, a.dashboardId, { refresh }).catch(fail('Dashboard'));
+  // A dashboard component's chart is its report's chart.
+  const reportId = a.reportId || (a.part === 'chart' && out.dashboard?.components.find((c) => c.id === a.componentId)?.reportId) || null;
+  if (reportId) out.report = await loadReport(session, reportId, { refresh }).catch(fail('Report'));
+  const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
+  let type = null;
+  if (a.part === 'reportType') type = out.report?.reportType || null;
+  if (a.part === 'reportTypeRow' && needle) {
+    const types = await loadReportTypes(session, org.userLanguage, { refresh }).catch(fail('Report types'));
+    type = (types || []).find((t) => normalize(t.label) === needle) || null;
+  }
+  if (type) {
+    // Translation Workbench lists a custom report type by its master label: read it when you view another language.
+    const master = type.custom && otherLanguage ? await loadReportTypeMaster(session, type.type, { refresh }).catch(() => null) : null;
+    out.reportType = { ...type, master };
+  }
+  if (a.part === 'column' && out.report) {
+    const col = out.report.columns?.[a.column] || '';
+    const parts = col.split('.');
+    if (parts.length === 2) out.field = col;
+    else if (parts.length === 3) [out.field, out.relationship] = [`${parts[0]}.${parts[1]}`, parts[1]];
+  }
+  return out;
 }
 
 /** The child relationship a related list shows (relationshipName = relatedListApiName), with the child describe. */
