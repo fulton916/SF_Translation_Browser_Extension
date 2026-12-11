@@ -2747,7 +2747,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   // Salesforce's own text in standard record page components.
   addStandardTextResults(org, needle, areas, describes, results, add, record, hints);
   // Reports, dashboards and the report type picker (#138): the part the page marker names.
-  addAnalyticsResults(org, needle, hints, results, add);
+  addAnalyticsResults(org, needle, text, hints, results, add);
 
   // 7. Page metadata (buttons, sections, flows, custom components)
   // Clicked a Lightning App Builder component whose label was read from the page metadata.
@@ -3057,8 +3057,14 @@ function summaryFormulaResult(org, rep, f) {
   });
 }
 
-function reportChartResult(org, rep) {
-  return analyticsCard(org, { key: `reportChart:${rep.id}`, component: 'Report Chart', row: rep.chartTitle, title: `Report chart title: ${rep.chartTitle}`, subtitle: `The chart of the report ${rep.name}`, notes: [SAME_TEXT_ROWS] });
+function reportChartResult(org, rep, canvas = false) {
+  const notes = [SAME_TEXT_ROWS];
+  // The chart is one picture: the click cannot fall on its title alone. Its axis titles are column names.
+  if (canvas) {
+    const axes = rep.chartGroupings.map((g) => rep.buckets.find((b) => b.key === g)?.label).filter(Boolean);
+    notes.unshift(`The chart is drawn as one picture: this card is its title. Its axis titles are the names of the columns it groups by${axes.length ? ` (bucket field ${axes.map((x) => `"${x}"`).join(', ')}, listed below)` : ''}, and its values are record data.`);
+  }
+  return analyticsCard(org, { key: `reportChart:${rep.id}`, component: 'Report Chart', row: rep.chartTitle, title: `Report chart title: ${rep.chartTitle}`, subtitle: `The chart of the report ${rep.name}`, notes });
 }
 
 function dashboardResult(org, dash, aspect, notes = []) {
@@ -3106,58 +3112,146 @@ function componentResult(org, dash, c, part) {
 }
 
 /**
- * The card of the clicked report, dashboard or report type part (hints.analytics), from org.analytics:
- * { report, dashboard, reportType }. Returns true when it named the part; a field column header or text the
- * describe does not hold is left to the other lookups.
+ * The report or dashboard could not be read (no API access to it, a failed call): the page marker still says which
+ * part it is, so the card names the Workbench page and aspect. The row is the clicked text in the org's default
+ * language; in another language its master text is not known. Go to translation still finds a report's,
+ * dashboard's or component's row by its Id.
  */
-function addAnalyticsResults(org, needle, hints, results, add) {
+function unreadCard(org, { key, component, aspect, rowId, text, what, unread }) {
+  const row = isDefaultLanguage(org) ? String(text || '').trim() || null : null;
+  const r = analyticsCard(org, { key, component, aspect, row, rowId, title: what, subtitle: `Translation Workbench → ${component}` });
+  if (!row) r.steps.push(`Find the row: its ${languageName(org.defaultLanguage)} text`);
+  r.notes = [`The ${/^Dashboard/.test(component) ? 'dashboard' : 'report'} was not read${unread ? ` (${truncate(unread, 120)})` : ''}, so the row is named by the text you see.`, ...r.notes.filter((n) => !n.startsWith('Translation Workbench lists the row by'))];
+  if (!row) r.notes[0] = `The ${/^Dashboard/.test(component) ? 'dashboard' : 'report'} was not read${unread ? ` (${truncate(unread, 120)})` : ''}: find the row by its ${languageName(org.defaultLanguage)} text.`;
+  return r;
+}
+
+// Column keys Salesforce gives report parts when they are made (dev org): FORMULA1, CDF1, BucketField_….
+const COLUMN_KINDS = [
+  [/^FORMULA\d+$/, 'Report Custom Summary Formula', 'Name Field Label', 'Custom summary formula'],
+  [/^CDF\d+$/, 'Report Row-Level Formula', null, 'Row-level formula'],
+  [/^BucketField_/, 'Report Bucket Field', null, 'Bucket field'],
+];
+
+function unreadResult(org, a, text, unread) {
+  const common = { text, unread };
+  switch (a.part) {
+    case 'reportName':
+    case 'reportLink':
+      return a.reportId ? unreadCard(org, { ...common, key: `report:${a.reportId}`, component: 'Report', aspect: 'Name Field Label', rowId: a.reportId, what: 'Report name', text: a.part === 'reportName' ? text : null }) : null;
+    case 'reportDescription':
+      return a.reportId ? unreadCard(org, { ...common, key: `report:${a.reportId}:description`, component: 'Report', aspect: 'Description', rowId: a.reportId, what: 'Report description' }) : null;
+    case 'column': {
+      const kind = COLUMN_KINDS.find(([re]) => re.test(a.column || ''));
+      return kind ? unreadCard(org, { ...common, key: `column:${a.reportId}.${a.column}`, component: kind[1], aspect: kind[2], what: kind[3] }) : null;
+    }
+    case 'chart':
+      return a.reportId ? unreadCard(org, { ...common, key: `reportChart:${a.reportId}`, component: 'Report Chart', what: 'Report chart title', text: a.chartTitle || text }) : null;
+    case 'dashboardTitle':
+    case 'dashboardLink':
+      return a.dashboardId ? unreadCard(org, { ...common, key: `dashboard:${a.dashboardId}`, component: 'Dashboard', aspect: 'Name Field Label', rowId: a.dashboardId, what: 'Dashboard title' }) : null;
+    case 'dashboardDescription':
+      return a.dashboardId ? unreadCard(org, { ...common, key: `dashboard:${a.dashboardId}:description`, component: 'Dashboard', aspect: 'Description', rowId: a.dashboardId, what: 'Dashboard description' }) : null;
+    case 'componentHeader':
+    case 'componentTitle':
+      return a.componentId ? unreadCard(org, { ...common, key: `dashboardComponent:${a.componentId}${a.part === 'componentTitle' ? ':title' : ''}`, component: 'Dashboard Component', aspect: a.part === 'componentTitle' ? 'Title' : 'Name Field Label', rowId: a.componentId, what: a.part === 'componentTitle' ? 'Dashboard component subtitle' : 'Dashboard component title' }) : null;
+    default:
+      return null;
+  }
+}
+
+/** The New Report picker row: the report types whose label is the clicked text (custom: Workbench; standard: Salesforce's). */
+function reportTypeRowResults(org, types) {
+  if (types.length === 1) return [reportTypeResult(org, types[0])];
+  // Same label: the row does not say which type it is (dev org: the picker rows carry no Id). Each is listed.
+  const names = types.map((t) => `${t.master || t.label} (${t.custom ? 'custom' : 'standard'})`).join(', ');
+  const note = `${types.length} report types are named "${types[0].label}": ${names}. The picker row does not show which one this is.`;
+  return types.map((t) => ({ ...reportTypeResult(org, t, [note]), confidence: 'context' }));
+}
+
+function folderResult(folder) {
+  if (!folder.custom) return salesforceTextResult('sfdctext:folder', 'confirmed', { subtitle: `Folder ${folder.name || ''}`.trim(), notes: ['A folder Salesforce makes (Public Reports, a private folder): Salesforce translates its name.'] });
+  return {
+    key: `folder:${folder.id}`,
+    source: SOURCE.NOT_TRANSLATABLE,
+    confidence: 'confirmed',
+    title: `Folder name: ${folder.name}`,
+    subtitle: 'A report or dashboard folder an admin made',
+    steps: ['Translation Workbench does not list folder names: a folder shows the same name in every language.', 'To show it in another language, rename it with words every viewer reads.'],
+    url: null,
+    copy: folder.name,
+    notes: [],
+  };
+}
+
+/**
+ * The card of the clicked report, dashboard or report type part (hints.analytics), from org.analytics:
+ * { report, dashboard, reportType, reportTypes, folder, unread }. Returns true when it named the part; a field
+ * column header or text the describe does not hold is left to the other lookups.
+ */
+function addAnalyticsResults(org, needle, text, hints, results, add) {
   const a = hints.analytics;
   if (!a?.part) return false;
-  const { report: rep, dashboard: dash, reportType } = org.analytics || {};
-  const put = (r) => {
-    if (!r) return false;
-    add(r);
+  const { report: rep, dashboard: dash, reportType, reportTypes, folder, unread } = org.analytics || {};
+  const put = (...rs) => {
+    if (!rs.length || !rs[0]) return false;
+    rs.forEach(add);
     demoteLabelsToPartial(results, ANALYTICS_WHY);
     return true;
   };
+  // Read failed (or never ran): name the page and aspect from the page marker alone.
+  const missing = (have) => !have && (unread || !org.analytics) ? put(unreadResult(org, a, text, unread)) : false;
   const component = dash?.components.find((c) => c.id === a.componentId) || null;
   switch (a.part) {
     case 'salesforce':
       return put(salesforceTextResult('sfdctext:analytics', 'confirmed', { subtitle: 'Buttons and menus of the report and dashboard pages' }));
     case 'reportName':
     case 'reportLink':
-      if (!rep?.name) return false;
+      if (!rep?.name) return missing(rep);
       // A link can show Salesforce's words around the name ("View Report (…)" under a dashboard component).
       return put(reportNameResult(org, rep, needle && normalize(rep.name) !== needle && a.part === 'reportLink' ? [`The link shows the report name "${rep.name}" with Salesforce's words around it.`] : []));
     case 'reportDescription':
-      if (!rep?.description) return false;
+      if (!rep?.description) return missing(rep);
       return put(analyticsCard(org, { key: `report:${rep.id}:description`, component: 'Report', aspect: 'Description', row: rep.description, rowId: rep.id, title: `Report description: ${truncate(rep.description, 80)}`, subtitle: 'Translation Workbench → Report' }));
     case 'reportType':
-      if (!rep?.reportType) return false;
-      return put(reportTypeResult(org, { ...rep.reportType, master: reportType?.master || null }, ['The words before the report type name ("Report:") are Salesforce text.']));
+      if (!reportType) return false;
+      return put(reportTypeResult(org, reportType, ['The words before the report type name ("Report:") are Salesforce text.']));
     case 'reportTypeRow':
-      return reportType ? put(reportTypeResult(org, reportType)) : false;
+      return reportTypes?.length ? put(...reportTypeRowResults(org, reportTypes)) : false;
     case 'column':
-      return rep ? put(reportColumnResult(org, rep, a.column)) : false;
+      if (!rep) return missing(rep);
+      return put(reportColumnResult(org, rep, a.column));
     case 'metric': {
       const f = rep?.summaryFormulas.find((x) => normalize(x.label) === needle);
       return f ? put(summaryFormulaResult(org, rep, f)) : false;
     }
-    case 'chart':
+    case 'chart': {
+      // A dashboard component's own chart (not its report's chart) has no title of its own: its title is the
+      // component title above it.
+      if (a.componentId && !rep) return false;
+      if (!rep) return missing(rep);
       // The chart's own title (its h2), not its axis titles, values or legend.
-      if (!rep?.chartTitle || !a.chartTitle || normalize(a.chartTitle) !== needle) return false;
-      return put(reportChartResult(org, rep));
+      if (!rep.chartTitle || !a.chartTitle || normalize(a.chartTitle) !== needle) return false;
+      const axes = a.canvas ? rep.chartGroupings.map((g) => rep.buckets.find((b) => b.key === g) && reportColumnResult(org, rep, g)).filter(Boolean) : [];
+      return put(reportChartResult(org, rep, a.canvas), ...axes.map((r) => ({ ...r, confidence: 'context' })));
+    }
     case 'dashboardTitle':
     case 'dashboardLink':
-      return dash?.name ? put(dashboardResult(org, dash, 'Name Field Label')) : false;
+      return dash?.name ? put(dashboardResult(org, dash, 'Name Field Label')) : missing(dash);
     case 'dashboardDescription':
-      return dash?.description ? put(dashboardResult(org, dash, 'Description')) : false;
+      return dash?.description ? put(dashboardResult(org, dash, 'Description')) : missing(dash);
     case 'componentHeader':
     case 'componentTitle':
     case 'componentFooter': {
+      if (!dash) {
+        if (a.part !== 'componentFooter') return missing(dash);
+        return put(componentResult(org, { name: 'this dashboard' }, { id: a.componentId, footer: String(text || '').trim() }, a.part));
+      }
       const has = component && (a.part === 'componentHeader' ? component.header : a.part === 'componentTitle' ? component.title : component.footer);
       return has ? put(componentResult(org, dash, component, a.part)) : false;
     }
+    case 'folderLink':
+      return folder ? put(folderResult(folder)) : false;
     default:
       return false;
   }

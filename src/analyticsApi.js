@@ -10,7 +10,7 @@
 // analyticsTarget) say which part was clicked, so the translations are not needed.
 // /analytics/reportTypes answers in the user's language: a custom report type's translated label is there.
 
-import { API_VERSION, sfFetch, soapCall, xmlValue, escapeXml, dropBlocks } from './sfApi.js';
+import { API_VERSION, sfFetch, queryAll, soapCall, xmlValue, escapeXml, dropBlocks } from './sfApi.js';
 
 const ID = /^[a-zA-Z0-9]{15,18}$/;
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -42,6 +42,8 @@ export function reportShape(d) {
     summaryFormulas: list(m.customSummaryFormula),
     rowFormulas: list(m.customDetailFormula),
     chartTitle: m.chart?.title || null,
+    // The columns the chart groups by: their names are the chart's axis titles.
+    chartGroupings: (m.chart?.groupings || []).filter((g) => typeof g === 'string'),
     // Column key → the field it shows, "Object.Field" or "Object.Relationship.Field" (fullyQualifiedName; dev org:
     // AMOUNT → Opportunity.Amount, CREATED → Opportunity.CreatedBy.Name). Bucket fields and formulas have none.
     columns: Object.fromEntries(
@@ -94,6 +96,21 @@ export function loadDashboard(session, dashboardId, { refresh = false } = {}) {
 /** The report types the user can pick, labelled in `language` (the cache keeps one list per language). */
 export function loadReportTypes(session, language, { refresh = false } = {}) {
   return cached(typesCache, `${session.host}|${language || ''}`, refresh, () => sfFetch(session, `/services/data/${API_VERSION}/analytics/reportTypes`).then(reportTypesShape));
+}
+
+const folderCache = new Map();
+
+/**
+ * A report or dashboard folder: { id, name, custom }. An admin's folder has a DeveloperName; Salesforce's own folders
+ * (Public Reports, a user's private folder) have none. null when it is not readable.
+ */
+export function loadFolder(session, folderId, { refresh = false } = {}) {
+  if (!ID.test(folderId || '')) return Promise.resolve(null);
+  return cached(folderCache, `${session.host}|${folderId}`, refresh, () =>
+    queryAll(session, `SELECT Id, Name, DeveloperName, NamespacePrefix FROM Folder WHERE Id = '${folderId}'`).then((rows) =>
+      rows[0] ? { id: rows[0].Id, name: rows[0].Name || null, custom: !!rows[0].DeveloperName, namespace: rows[0].NamespacePrefix || null } : null
+    )
+  );
 }
 
 /** Master label of a custom report type (readMetadata ReportType; "Name__c" → "Name"), or null. */

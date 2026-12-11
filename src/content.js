@@ -215,6 +215,8 @@
     // On a field's error message: its text, not a nearby label (dev org: hovering the message gave "Paint Color").
     // Its first line is the field label for screen readers (an assistive span): skipped.
     let text = (errorEl && visibleText(errorEl).split('\n')[0].trim()) || elementText(path);
+    // A chart has no text under the pointer (it is drawn): the lookup is about the chart, named by its title.
+    if (hints.analytics?.canvas && hints.analytics.chartTitle) text = hints.analytics.chartTitle;
     // The (i) icon's own text is the assistive "Help <label>", worded in the language you view ("Aide sur
     // <label>" in French). Send the help text itself and the field label instead (helpIconTexts).
     if (hints.helpIcon) {
@@ -265,8 +267,8 @@
   // - dashboard: frame /desktopDashboards/dashboardApp.app?dashboardId=01Z…; div.dashboardHeader (title
   //   span.slds-page-header__title, description p.slds-page-header__info); each component is
   //   article[data-component-id=01a…] with div.gridHeader (title), div.gridTitle (subtitle) and span.footer.
-  // - a link to a report or dashboard (lists, a dashboard component's report link): its Id.
-  // Returns { part, reportId, dashboardId, componentId, column, chartTitle } or null.
+  // - a link to a report, dashboard or folder (Reports tab lists, a dashboard component's report link): its Id.
+  // Returns { part, reportId, dashboardId, componentId, folderId, column, chartTitle, canvas } or null.
   function analyticsTarget(path) {
     const near = path.slice(0, 40);
     const classOf = (el) => (typeof el.className === 'string' ? el.className.split(/\s+/) : []);
@@ -274,12 +276,13 @@
     const idOf = (v) => (/^[a-zA-Z0-9]{15,18}$/.test(v || '') ? v : null);
     const param = (name) => idOf(new URLSearchParams(location.search).get(name));
     const onButton = near.slice(0, 8).some((el) => el.tagName === 'BUTTON');
+    // Reports tab lists link to /lightning/r/sObject/<Id>/view (dev org): the Id prefix says what it is.
     for (const el of near.slice(0, 8)) {
       if (el.tagName !== 'A') continue;
-      const m = /\/lightning\/r\/(Report|Dashboard)\/([a-zA-Z0-9]{15,18})\//.exec(el.getAttribute('href') || '');
-      if (m) return { part: m[1] === 'Report' ? 'reportLink' : 'dashboardLink', reportId: m[1] === 'Report' ? m[2] : null, dashboardId: m[1] === 'Dashboard' ? m[2] : null };
-      const dataId = el.getAttribute('data-id') || '';
-      if (/^00O/.test(dataId) && idOf(dataId)) return { part: 'reportLink', reportId: dataId };
+      const id = /\/lightning\/r\/(?:Report|Dashboard|Folder|sObject)\/([a-zA-Z0-9]{15,18})\//.exec(el.getAttribute('href') || '')?.[1] || idOf(el.getAttribute('data-id'));
+      if (/^00O/.test(id || '')) return { part: 'reportLink', reportId: id };
+      if (/^01Z/.test(id || '')) return { part: 'dashboardLink', dashboardId: id };
+      if (/^00l/.test(id || '')) return { part: 'folderLink', folderId: id };
     }
     if (location.pathname === '/reports/lightningReportApp.app') {
       const reportId = param('reportId') || idOf(/^report-(.+)$/.exec(document.querySelector('div.reportBuilder[id^="report-"]')?.id || '')?.[1]);
@@ -298,7 +301,7 @@
       if (th && !onButton) return { part: 'column', reportId, column: th.getAttribute('data-column-name').slice(0, 200) };
       if (first('metricsTitle')) return { part: 'metric', reportId };
       const chart = first('salesforce-chart');
-      if (chart) return { part: 'chart', reportId, chartTitle: (chart.querySelector('h2[id$="_title"]')?.textContent || '').trim().slice(0, 300) || null };
+      if (chart) return chartTarget(chart, { reportId });
       return null;
     }
     if (location.pathname === '/desktopDashboards/dashboardApp.app') {
@@ -315,10 +318,17 @@
       const part = onButton ? 'salesforce' : first('gridHeader') ? 'componentHeader' : first('gridTitle') ? 'componentTitle' : first('footer') ? 'componentFooter' : null;
       if (part) return { part, dashboardId, componentId };
       const chart = first('salesforce-chart');
-      if (chart) return { part: 'chart', dashboardId, componentId, chartTitle: (chart.querySelector('h2[id$="_title"]')?.textContent || '').trim().slice(0, 300) || null };
+      if (chart) return chartTarget(chart, { dashboardId, componentId });
       return null;
     }
     return null;
+
+    // A chart is drawn on a canvas (dev org: an empty div over canvas.chart): its title, axis titles and values are
+    // no elements of their own. Its title is the chart's h2[id$=_title] (for screen readers).
+    function chartTarget(chart, ids) {
+      const chartTitle = (chart.querySelector('h2[id$="_title"]')?.textContent || '').trim().slice(0, 300) || null;
+      return { part: 'chart', ...ids, chartTitle, canvas: !(path[0]?.textContent || '').trim() };
+    }
   }
 
   // The title of the dialog the element is in ("Add Opportunity Team Members", "New Demo Part"): it names

@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
-import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster } from './analyticsApi.js';
+import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
@@ -789,34 +789,34 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
 }
 
 /**
- * What a report, dashboard or report type part needs (#138): { report, dashboard, reportType, field, relationship }.
- * report/dashboard: the describe (master text). reportType: { type, label, custom, master } of the report's type or of
- * the picker row whose label is the clicked text (labels in the user's language). field: "Object.Field" of a report
- * column that is a field; relationship: the lookup's relationship name when the column shows a related record's field.
- * A failed read is a warning: the other lookups still run.
+ * What a report, dashboard or report type part needs (#138): { report, dashboard, reportType, reportTypes, folder,
+ * field, relationship, unread }. report/dashboard: the describe (master text). reportType: { type, label, custom,
+ * master } of the report's own type. reportTypes: every report type whose label (in the user's language) is the
+ * clicked picker row, with the master label of each custom one. field: "Object.Field" of a report column that is a
+ * field; relationship: the lookup's relationship name when the column shows a related record's field. unread: why
+ * the report or dashboard could not be read (the card then names the Workbench page without the row).
  */
 async function loadAnalytics(session, a, needle, org, refresh, warnings) {
-  const out = { report: null, dashboard: null, reportType: null, field: null, relationship: null };
+  const out = { report: null, dashboard: null, reportType: null, reportTypes: null, folder: null, field: null, relationship: null, unread: null };
   const fail = (what) => (e) => {
     warnings.push(`${what} not read: ${e.message || e}`);
+    out.unread ||= e.message || String(e);
     return null;
   };
-  if (a.dashboardId) out.dashboard = await loadDashboard(session, a.dashboardId, { refresh }).catch(fail('Dashboard'));
-  // A dashboard component's chart is its report's chart.
-  const reportId = a.reportId || (a.part === 'chart' && out.dashboard?.components.find((c) => c.id === a.componentId)?.reportId) || null;
-  if (reportId) out.report = await loadReport(session, reportId, { refresh }).catch(fail('Report'));
   const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
-  let type = null;
-  if (a.part === 'reportType') type = out.report?.reportType || null;
+  // Translation Workbench lists a custom report type by its master label: read it when you view another language.
+  const withMaster = async (t) => ({ ...t, master: t.custom && otherLanguage ? await loadReportTypeMaster(session, t.type, { refresh }).catch(() => null) : null });
+  if (a.dashboardId) out.dashboard = await loadDashboard(session, a.dashboardId, { refresh }).catch(fail('Dashboard'));
+  // A dashboard component that shows its report's own chart: the chart title is the report's.
+  const component = out.dashboard?.components.find((c) => c.id === a.componentId);
+  const reportId = a.reportId || (a.part === 'chart' && component?.useReportChart ? component.reportId : null);
+  if (reportId) out.report = await loadReport(session, reportId, { refresh }).catch(fail('Report'));
+  if (a.part === 'reportType' && out.report?.reportType) out.reportType = await withMaster(out.report.reportType);
   if (a.part === 'reportTypeRow' && needle) {
     const types = await loadReportTypes(session, org.userLanguage, { refresh }).catch(fail('Report types'));
-    type = (types || []).find((t) => normalize(t.label) === needle) || null;
+    if (types) out.reportTypes = await Promise.all(types.filter((t) => normalize(t.label) === needle).map(withMaster));
   }
-  if (type) {
-    // Translation Workbench lists a custom report type by its master label: read it when you view another language.
-    const master = type.custom && otherLanguage ? await loadReportTypeMaster(session, type.type, { refresh }).catch(() => null) : null;
-    out.reportType = { ...type, master };
-  }
+  if (a.part === 'folderLink') out.folder = await loadFolder(session, a.folderId, { refresh }).catch(fail('Folder'));
   if (a.part === 'column' && out.report) {
     const col = out.report.columns?.[a.column] || '';
     const parts = col.split('.');

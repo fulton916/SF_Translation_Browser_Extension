@@ -163,11 +163,11 @@ test('report chart title: only the chart title, not its axis or values', () => {
 });
 
 test('report type line: a standard type is Salesforce text, a custom one is Translation Workbench', () => {
-  const std = run('Report: Opportunities', { part: 'reportType', reportId: REPORT_ID }, { report }).results[0];
+  const std = run('Report: Opportunities', { part: 'reportType', reportId: REPORT_ID }, { report, reportType: report.reportType }).results[0];
   assert.equal(std.source, SOURCE.SALESFORCE);
   assert.equal(std.confidence, 'confirmed');
   const custom = { ...report, reportType: { type: 'Accounts_with_Activities__c', label: 'Comptes avec activités', custom: true } };
-  const r = run('Rapport : Comptes avec activités', { part: 'reportType', reportId: REPORT_ID }, { report: custom, reportType: { master: 'Accounts with Activities' } }, 'fr').results[0];
+  const r = run('Rapport : Comptes avec activités', { part: 'reportType', reportId: REPORT_ID }, { report: custom, reportType: { ...custom.reportType, master: 'Accounts with Activities' } }, 'fr').results[0];
   assert.equal(r.key, 'reportType:Accounts_with_Activities__c');
   assert.equal(r.goto.component, 'CustomReportType');
   assert.equal(r.goto.crtEntity, 'CustomReportType');
@@ -180,12 +180,30 @@ test('report type line: a standard type is Salesforce text, a custom one is Tran
 });
 
 test('report type picker row: the type whose label is the clicked text', () => {
-  const crt = run('Comptes avec activités', { part: 'reportTypeRow' }, { reportType: { type: 'Accounts_with_Activities__c', label: 'Comptes avec activités', custom: true, master: 'Accounts with Activities' } }, 'fr').results[0];
+  const crtType = { type: 'Accounts_with_Activities__c', label: 'Comptes avec activités', custom: true, master: 'Accounts with Activities' };
+  const crt = run('Comptes avec activités', { part: 'reportTypeRow' }, { reportTypes: [crtType] }, 'fr').results[0];
   assert.equal(crt.key, 'reportType:Accounts_with_Activities__c');
-  const std = run('Tâches et événements', { part: 'reportTypeRow' }, { reportType: { type: 'Task', label: 'Tâches et événements', custom: false } }, 'fr').results[0];
+  assert.equal(crt.confidence, 'confirmed');
+  const std = run('Tâches et événements', { part: 'reportTypeRow' }, { reportTypes: [{ type: 'Task', label: 'Tâches et événements', custom: false }] }, 'fr').results[0];
   assert.equal(std.source, SOURCE.SALESFORCE);
-  // Not found in the list: no report type card.
-  assert.ok(!run('Something else', { part: 'reportTypeRow' }, {}).results.some((r) => r.key.startsWith('reportType:')));
+  assert.equal(std.confidence, 'confirmed');
+  // Not in the list: no report type card.
+  assert.ok(!run('Something else', { part: 'reportTypeRow' }, { reportTypes: [] }).results.some((r) => /^(reportType|sfdctext:reportType)/.test(r.key)));
+});
+
+test('report type picker row: a label shared by several report types lists each, none confirmed', () => {
+  const types = [
+    { type: 'Opps_A__c', label: 'Opportunities', custom: true, master: null },
+    { type: 'Opps_B__c', label: 'Opportunities', custom: true, master: null },
+    { type: 'Opportunity', label: 'Opportunities', custom: false },
+  ];
+  const out = run('Opportunities', { part: 'reportTypeRow' }, { reportTypes: types });
+  const cards = out.results.filter((r) => /^(reportType:|sfdctext:reportType)/.test(r.key));
+  assert.equal(cards.length, 3);
+  assert.ok(cards.every((r) => r.confidence === 'context'));
+  assert.ok(cards.every((r) => r.notes.some((n) => /3 report types are named "Opportunities": .*\(standard\)/.test(n))));
+  // A standard type keeps its Salesforce card, never a Workbench one.
+  assert.equal(cards.find((r) => r.key === 'sfdctext:reportType:Opportunity').source, SOURCE.SALESFORCE);
 });
 
 test('dashboard title and description: Translation Workbench → Dashboard, row found by the dashboard Id', () => {
@@ -231,8 +249,56 @@ test('buttons and menus of the report and dashboard pages are Salesforce text', 
   assert.equal(r.confidence, 'confirmed');
 });
 
-test('nothing read (no describe): no report card, the other lookups still run', () => {
-  const out = run('Sales Overview', { part: 'dashboardTitle', dashboardId: DASH_ID }, null);
-  assert.ok(!out.results.some((r) => r.key.startsWith('dashboard:')));
+test('the report or dashboard could not be read: the Workbench page and aspect from the page marker alone', () => {
+  const unread = { report: null, dashboard: null, unread: 'Insufficient privileges' };
+  const name = run('Pipeline by Deal Size', { part: 'reportName', reportId: REPORT_ID }, unread).results[0];
+  assert.equal(name.key, `report:${REPORT_ID}`);
+  assert.equal(name.confidence, 'confirmed');
+  assert.equal(name.goto.component, 'Report');
+  assert.equal(name.goto.rowId, REPORT_ID, 'Go to translation still finds the row by the Id');
+  assert.ok(name.steps.includes('Find the row: Pipeline by Deal Size'), 'default language: the text you see is the row');
+  assert.match(name.notes[0], /was not read \(Insufficient privileges\)/);
+  // Another language: the master text is not known.
+  const fr = run("Pipeline par taille d'affaire", { part: 'reportName', reportId: REPORT_ID }, unread, 'fr').results[0];
+  assert.ok(fr.steps.includes('Find the row: its American English text'));
+  assert.ok(!fr.steps.some((st) => /taille/.test(st)));
+  // Column keys Salesforce gives report parts.
+  for (const [column, component] of [['FORMULA1', 'ReportAggregate'], ['CDF2', 'ReportCustomDetailField'], ['BucketField_Size', 'ReportBucketField']]) {
+    assert.equal(run('X', { part: 'column', reportId: REPORT_ID, column }, unread).results[0].goto.component, component, column);
+  }
+  assert.ok(!run('Amount', { part: 'column', reportId: REPORT_ID, column: 'AMOUNT' }, unread).results.some((r) => r.goto?.component === 'Report'));
+  const comp = run('Open Pipeline by Size', { part: 'componentHeader', dashboardId: DASH_ID, componentId: COMP_ID }, unread).results[0];
+  assert.equal(comp.goto.component, 'DashboardComponent');
+  assert.equal(comp.goto.rowId, COMP_ID);
+  const footer = run('Amounts in USD', { part: 'componentFooter', dashboardId: DASH_ID, componentId: COMP_ID }, unread).results[0];
+  assert.equal(footer.source, SOURCE.NOT_TRANSLATABLE);
+  // The same-text custom label is still a coincidence.
+  const dash = run('Sales Overview', { part: 'dashboardTitle', dashboardId: DASH_ID }, unread);
+  assert.equal(dash.results[0].key, `dashboard:${DASH_ID}`);
+  assert.ok(!dash.results.some((r) => r.source === SOURCE.CUSTOM_LABEL && r.confidence !== 'partial'));
+});
+
+test('a chart drawn on a canvas: the chart title card, with the bucket field it groups by', () => {
+  const rep = { ...report, chartGroupings: ['BucketField_Size'] };
+  const out = run('Deals Grouped by Size', { part: 'chart', reportId: REPORT_ID, chartTitle: 'Deals Grouped by Size', canvas: true }, { report: rep });
+  assert.equal(out.results[0].key, `reportChart:${REPORT_ID}`);
+  assert.match(out.results[0].notes[0], /drawn as one picture.*"Deal Size Band"/);
+  const axis = out.results.find((r) => r.key === `bucket:${REPORT_ID}.BucketField_Size`);
+  assert.equal(axis.confidence, 'context');
+  // A dashboard component's own chart is not its report's chart.
+  const own = run('Open Pipeline by Size', { part: 'chart', dashboardId: DASH_ID, componentId: COMP_ID, chartTitle: 'Open Pipeline by Size', canvas: true }, { dashboard });
+  assert.ok(!own.results.some((r) => r.key.startsWith('reportChart:')));
+});
+
+test('folder links: an admin folder name is not translatable; Salesforce folders are its text', () => {
+  const custom = run('Sales Reports', { part: 'folderLink', folderId: '00lD0000000AAAAAA1' }, { folder: { id: '00lD0000000AAAAAA1', name: 'Sales Reports', custom: true } }).results[0];
+  assert.equal(custom.source, SOURCE.NOT_TRANSLATABLE);
+  assert.equal(custom.confidence, 'confirmed');
+  const std = run('Public Reports', { part: 'folderLink', folderId: '00lD0000000AAAAAA2' }, { folder: { id: '00lD0000000AAAAAA2', name: 'Public Reports', custom: false } }).results[0];
+  assert.equal(std.source, SOURCE.SALESFORCE);
+});
+
+test('a page marker with nothing to read for it (a report type line, a metric): the other lookups answer', () => {
+  const out = run('Sales Overview', { part: 'metric', reportId: REPORT_ID }, { report });
   assert.ok(out.results.some((r) => r.source === SOURCE.CUSTOM_LABEL));
 });
