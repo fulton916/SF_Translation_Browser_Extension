@@ -462,7 +462,7 @@
     actions.append(...placeActions(r));
     if (r.copy) {
       actions.append(
-        button(`Copy ${r.copy.length > 28 ? 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
+        button(`Copy ${r.copy.length > 28 ? r.copyLabel || 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
           navigator.clipboard.writeText(r.copy).then(() => (ev.target.textContent = 'Copied'));
         })
       );

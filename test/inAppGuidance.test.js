@@ -72,6 +72,7 @@ test('body is rich text: matched without its tags, row found as rich text', () =
   assert.equal(r.key, 'prompt:0bt000000000001AAA.body');
   assert.equal(r.goto.aspect, 'body');
   assert.equal(r.goto.rowMatch, 'richText');
+  assert.equal(r.copyLabel, 'text');
   assert.equal(r.goto.rowLabel, 'Check the gadget color first.');
   assert.deepEqual(r.goto.rows, ['Check the gadget color first.', '<p>Check the gadget <b>color</b> first.</p>']);
 });

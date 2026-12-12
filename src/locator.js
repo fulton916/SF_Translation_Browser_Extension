@@ -2231,6 +2231,8 @@ function promptResult(org, { p, v, part, language }, confidence) {
     title: walk ? `Walkthrough ${name}${v.StepNumber != null ? `, step ${v.StepNumber}` : ''}` : `In-App Guidance prompt ${name}`,
     subtitle: info ? `The ${info.what} of this ${walk ? 'walkthrough step' : 'prompt'}` : `A text of this ${walk ? 'walkthrough step' : 'prompt'}`,
     copy: shown || name,
+    // Prompt text is not an API name: a long one's button says "Copy text".
+    copyLabel: 'text',
     notes,
   };
 }
