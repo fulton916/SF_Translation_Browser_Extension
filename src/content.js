@@ -212,9 +212,12 @@
     hints.auraClasses = [...new Set(hints.auraClasses)];
     hints.dialogTitle = dialogTitle(path);
     Object.assign(hints, promptHints(path));
+    hints.analytics = analyticsTarget(path);
     // On a field's error message: its text, not a nearby label (dev org: hovering the message gave "Paint Color").
     // Its first line is the field label for screen readers (an assistive span): skipped.
     let text = (errorEl && visibleText(errorEl).split('\n')[0].trim()) || elementText(path);
+    // A chart has no text under the pointer (it is drawn): the lookup is about the chart, named by its title.
+    if (hints.analytics?.canvas && hints.analytics.chartTitle) text = hints.analytics.chartTitle;
     // The (i) icon's own text is the assistive "Help <label>", worded in the language you view ("Aide sur
     // <label>" in French). Send the help text itself and the field label instead (helpIconTexts).
     if (hints.helpIcon) {
@@ -252,6 +255,84 @@
       if (label || el.getAttribute('data-target-selection-name')?.startsWith('sfdc:RecordField.')) break;
     }
     return { help: help.slice(0, 1000), label: label.slice(0, 200) };
+  }
+
+  // Reports and dashboards (#138): which part was clicked, by page marker, so it works in every language.
+  // Dev org, checked live in French (Dec 2026):
+  // - report page: frame /reports/lightningReportApp.app?reportId=00O…; header div.report-header holds the name
+  //   (h1 > span.slds-page-header__title), the report type line (h1 > span, "Report: Opportunities") and the
+  //   description (p.slds-page-header__meta-text); a column header is th[scope=col][data-column-name=KEY] (KEY: a
+  //   bucket field's developer name, FORMULA1 for a custom summary formula, or a field column like AMOUNT); the
+  //   summary strip is div.metricsTitle; a chart is div.salesforce-chart with its title in h2[id$=_title].
+  // - report type picker (New Report): div.report-type-picker; a report type is the rowheader cell of tr.datarow.
+  // - dashboard: frame /desktopDashboards/dashboardApp.app?dashboardId=01Z…; div.dashboardHeader (title
+  //   span.slds-page-header__title, description p.slds-page-header__info); each component is
+  //   article[data-component-id=01a…] with div.gridHeader (title), div.gridTitle (subtitle) and span.footer.
+  // - a link to a report, dashboard or folder (Reports tab lists, a dashboard component's report link): its Id.
+  // Returns { part, reportId, dashboardId, componentId, folderId, column, chartTitle, canvas } or null.
+  function analyticsTarget(path) {
+    const near = path.slice(0, 40);
+    const classOf = (el) => (typeof el.className === 'string' ? el.className.split(/\s+/) : []);
+    const first = (c) => near.find((el) => classOf(el).includes(c)) || null;
+    const idOf = (v) => (/^[a-zA-Z0-9]{15,18}$/.test(v || '') ? v : null);
+    const param = (name) => idOf(new URLSearchParams(location.search).get(name));
+    const onButton = near.slice(0, 8).some((el) => el.tagName === 'BUTTON');
+    // Reports tab lists link to /lightning/r/sObject/<Id>/view (dev org): the Id prefix says what it is.
+    for (const el of near.slice(0, 8)) {
+      if (el.tagName !== 'A') continue;
+      const id = /\/lightning\/r\/(?:Report|Dashboard|Folder|sObject)\/([a-zA-Z0-9]{15,18})\//.exec(el.getAttribute('href') || '')?.[1] || idOf(el.getAttribute('data-id'));
+      if (/^00O/.test(id || '')) return { part: 'reportLink', reportId: id };
+      if (/^01Z/.test(id || '')) return { part: 'dashboardLink', dashboardId: id };
+      if (/^00l/.test(id || '')) return { part: 'folderLink', folderId: id };
+    }
+    // The Reports and Dashboards tabs' left menu (Recent, Private Reports, Public Reports, All Folders…): Salesforce's
+    // words for its own lists and the folders every org has (dev org: nav.slds-nav-vertical, links to javascript:void(0)).
+    if (/^\/lightning\/o\/(Report|Dashboard)\/home/.test(location.pathname) && near.some((el) => el.tagName === 'NAV' && classOf(el).includes('slds-nav-vertical'))) return { part: 'salesforce' };
+    if (location.pathname === '/reports/lightningReportApp.app') {
+      const reportId = param('reportId') || idOf(/^report-(.+)$/.exec(document.querySelector('div.reportBuilder[id^="report-"]')?.id || '')?.[1]);
+      if (first('report-type-picker')) {
+        const cell = near.find((el) => el.tagName === 'TD' && el.getAttribute('role') === 'rowheader' && el.closest('tr.datarow'));
+        return { part: cell && !onButton ? 'reportTypeRow' : 'salesforce' };
+      }
+      if (first('report-header')) {
+        if (onButton) return { part: 'salesforce', reportId };
+        if (first('slds-page-header__title')) return { part: 'reportName', reportId };
+        if (first('slds-page-header__meta-text')) return { part: 'reportDescription', reportId };
+        if (near.some((el) => el.tagName === 'H1')) return { part: 'reportType', reportId };
+        return null;
+      }
+      const th = near.find((el) => el.tagName === 'TH' && el.getAttribute('scope') === 'col' && el.hasAttribute('data-column-name'));
+      if (th && !onButton) return { part: 'column', reportId, column: th.getAttribute('data-column-name').slice(0, 200) };
+      if (first('metricsTitle')) return { part: 'metric', reportId };
+      const chart = first('salesforce-chart');
+      if (chart) return chartTarget(chart, { reportId });
+      return null;
+    }
+    if (location.pathname === '/desktopDashboards/dashboardApp.app') {
+      const dashboardId = param('dashboardId');
+      if (first('dashboardHeader')) {
+        if (onButton) return { part: 'salesforce', dashboardId };
+        if (first('slds-page-header__title')) return { part: 'dashboardTitle', dashboardId };
+        if (first('slds-page-header__info')) return { part: 'dashboardDescription', dashboardId };
+        return null;
+      }
+      const card = near.find((el) => el.tagName === 'ARTICLE' && el.hasAttribute('data-component-id'));
+      if (!card) return null;
+      const componentId = idOf(card.getAttribute('data-component-id'));
+      const part = onButton ? 'salesforce' : first('gridHeader') ? 'componentHeader' : first('gridTitle') ? 'componentTitle' : first('footer') ? 'componentFooter' : null;
+      if (part) return { part, dashboardId, componentId };
+      const chart = first('salesforce-chart');
+      if (chart) return chartTarget(chart, { dashboardId, componentId });
+      return null;
+    }
+    return null;
+
+    // A chart is drawn on a canvas (dev org: an empty div over canvas.chart): its title, axis titles and values are
+    // no elements of their own. Its title is the chart's h2[id$=_title] (for screen readers).
+    function chartTarget(chart, ids) {
+      const chartTitle = (chart.querySelector('h2[id$="_title"]')?.textContent || '').trim().slice(0, 300) || null;
+      return { part: 'chart', ...ids, chartTitle, canvas: !(path[0]?.textContent || '').trim() };
+    }
   }
 
   // The title of the dialog the element is in ("Add Opportunity Team Members", "New Demo Part"): it names
@@ -1559,6 +1640,11 @@
     if (!(await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]))) {
       throw new Error(`Setup Component "${p.componentLabel}" is not in this org's list.`);
     }
+    // Custom Report Type (#138): a second list picks the report type itself, a column or a layout section.
+    if (p.crtEntity) {
+      await waitFor(() => q('crtEntSelect'), 5000).catch(() => null);
+      if (!(await choose(q, 'crtEntSelect', [p.crtEntity]))) warnings.push('Pick "Custom Report Type" in the second list.');
+    }
     // Flow lists that could not be set: the row search below has nothing to find, so the toast says so.
     let flowStop = null;
     if (p.flow) {
@@ -1600,6 +1686,16 @@
       await waitFor(() => q('aspectSelect') && !q('aspectSelect').disabled, 5000).catch(() => null);
       await choose(q, 'aspectSelect', [p.aspect]);
     }
+    // The page can load the previous session's language and aspect after they were set (dev org, a new browser
+    // profile: the grid showed another language's report descriptions, #138). Set them again if a list changed.
+    const filtersShown = () => (!langSet || q('langSelect')?.value === p.lang) && q('setupEntSelect')?.value === p.component && (!p.aspect || !q('aspectSelect') || q('aspectSelect').value === p.aspect);
+    for (let i = 0; i < 2 && !filtersShown(); i++) {
+      await quiet();
+      if (langSet) await choose(q, 'langSelect', [p.lang]);
+      await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]);
+      if (p.crtEntity) await choose(q, 'crtEntSelect', [p.crtEntity]);
+      if (p.aspect) await choose(q, 'aspectSelect', [p.aspect]);
+    }
 
     // Most components show a grid; Picklist Value, Global Value Set and Layout Section show a tree. Known by
     // the component: the page can still show the previous session's grid or tree for a moment (B-15).
@@ -1628,12 +1724,19 @@
       // Remove of a layout section (issue #102): only the copy in that one layout, never another layout's.
       const onlyUnder = !!p.remove && p.component === 'LayoutSection';
       row = await untilFound((last) => findTreeRow(p.parents?.length ? p.parents : p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
-    } else if (p.rows?.length) {
-      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, p.rowId || null);
+    } else if (p.rows?.length || p.rowId) {
+      // By Id alone when the row text is not known (a report read failed in another language, #138).
+      // By Id only while the lists show this row's filters: a stale grid holds the same Id under another aspect.
+      const loaded = await waitFor(() => filtersShown() && !busy() && document.querySelector('.x-grid3-row'), 15000).then(() => quiet(), () => false);
+      if (loaded === false && p.rowId) warnings.push('The language or aspect list changed on its own: check them before you translate.');
+      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
+      // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
+      const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
+      if (sameText > 1) warnings.push(`${sameText} rows on this page show this text: each belongs to another report, and other pages can have more. The first one is marked.`);
     }
     if (!row && noAction) warnings.push(noAction);
     const shown = (r) => {
-      const t = (r.querySelector('.x-grid3-col-masterLabel, .x-tree-node-anchor')?.innerText || p.rows[0]).trim();
+      const t = (r.querySelector('.x-grid3-col-masterLabel, .x-tree-node-anchor')?.innerText || p.rows[0] || '').trim();
       return p.rowMatch === 'richText' ? p.rowLabel || t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : t;
     };
     if (row) {
@@ -1870,23 +1973,19 @@
     };
   }
 
-  /**
-   * The grid row of one record Id on this grid page (Prompt Version rows, issue #139: rows are named by their text,
-   * which repeats, "Got it" in many prompts). Only the page's own script can read the grid's store, so
-   * background.js reads the row's place there. { row }, { absent: true } (not on this page), or null (not read).
-   */
-  async function gridRowById(id, rows) {
-    const res = await ask({ type: 'sftl:wbRowIndex', id }).catch(() => null);
-    const i = res?.index;
-    // The store and the page's rows must be the same grid: else the index could mark another row.
-    if (typeof i !== 'number' || res.count !== rows.length) return null;
-    if (i < 0) return { absent: true };
-    return rows[i] ? { row: rows[i] } : null;
+  // Workbench components whose rows can share a text with no Id the panel knows (#138).
+  const SAME_TEXT_COMPONENTS = new Set(['ReportBucketField', 'ReportAggregate', 'ReportCustomDetailField', 'ReportChart']);
+  function sameTextRows(row) {
+    const t = norm(row.querySelector('.x-grid3-col-masterLabel')?.innerText);
+    return [...document.querySelectorAll('.x-grid3-row')].filter((r) => norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText) === t).length;
   }
 
+  // rowId: the item's Salesforce Id (a report, dashboard or dashboard component, #138). The row is found by it on each
+  // grid page (background.js reads the grid's store); its text is used only when the store cannot be read.
   async function findGridRow(candidates, scorer = null, withCell = null, rowId = null) {
     const want = candidates.filter(Boolean).map(norm);
     await waitFor(() => document.querySelector('.x-grid3-row'), 10000).catch(() => null);
+    let byId = !!rowId;
     const bestBy = (rows) => {
       let top = null;
       let topScore = 0;
@@ -1898,15 +1997,24 @@
     };
     for (let page = 0; page < 40; page++) {
       const rows = [...document.querySelectorAll('.x-grid3-row')];
-      // `rowId`: the row is known by its record Id; the text is used only when the Id could not be read.
-      const byId = rowId ? await gridRowById(rowId, rows) : null;
       // `withCell`: another cell of the row (a flow grid's Screen, Choice or element column), for rows of the same text.
       const other = withCell && norm(withCell);
-      const hit = byId ? byId.row : (
-        (other && rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText)) && [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => norm(c.innerText) === other))) ||
-        rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText))) ||
-        rows.find((r) => [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => want.includes(norm(c.innerText)))) ||
-        (scorer && bestBy(rows)));
+      if (byId) {
+        const res = await ask({ type: 'sftl:gridRowIndex', rowId }).catch(() => null);
+        const index = res?.index;
+        // The store and the page's rows must be the same grid: else the index could mark another row (#139).
+        if (typeof index !== 'number' || res.count !== rows.length) byId = false;
+        else if (index >= 0 && rows[index]) return rows[index];
+      }
+      // No Id search and no text to look for: nothing to page through.
+      if (!byId && !want.length && !scorer) return null;
+      // Found by Id: another row of the same text on this page is never the one (it is another report's).
+      const hit = byId
+        ? null
+        : (other && rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText)) && [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => norm(c.innerText) === other))) ||
+          rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText))) ||
+          rows.find((r) => [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => want.includes(norm(c.innerText)))) ||
+          (scorer && bestBy(rows));
       if (hit) return hit;
       // Workbench pager: <table id="nextBtn" class="x-btn ..."><button>. Verified in a grid of several pages (Nov 2026).
       const nextWrap = document.querySelector('#nextBtn') || document.querySelector('.x-tbar-page-next')?.closest('table');
