@@ -211,6 +211,7 @@
     hints.tags = [...new Set(hints.tags)];
     hints.auraClasses = [...new Set(hints.auraClasses)];
     hints.dialogTitle = dialogTitle(path);
+    Object.assign(hints, promptHints(path));
     // On a field's error message: its text, not a nearby label (dev org: hovering the message gave "Paint Color").
     // Its first line is the field label for screen readers (an assistive span): skipped.
     let text = (errorEl && visibleText(errorEl).split('\n')[0].trim()) || elementText(path);
@@ -270,6 +271,47 @@
   const isAssistive = (el) => /\b(slds-assistive-text|assistiveText)\b/.test(typeof el.className === 'string' ? el.className : '');
   // Text without the assistive spans inside the element, when it has other text (src/pointerTarget.js).
   const visibleText = (el) => (globalThis.sftlPointer?.visibleText ? globalThis.sftlPointer.visibleText(el) : (el.innerText || '').trim());
+
+  /**
+   * In-App Guidance prompt around the target (dev org, checked live Dec 2026, issue #139), in any language:
+   * - floating prompt or walkthrough step: one-floating-panel-content > section.slds-popover_prompt; title
+   *   h2.slds-popover_prompt__heading, body lightning-formatted-rich-text.body, action a.footerAction or
+   *   lightning-button.footerAction (a walkthrough's Next), dismiss lightning-button.dismiss, step count
+   *   div.progress-indicator ("Step 1 of 2");
+   * - docked prompt: div[role=dialog].slds-docked-composer holding force-declarative-docked-content; header
+   *   h2.panelTitle (outside that element), title h3.header, body and action as above.
+   * Returns { prompt: 'floating' | 'docked' | null, promptPart, promptTitle } (the prompt's title tells two prompts
+   * with the same button text apart).
+   */
+  function promptHints(path) {
+    const none = { prompt: null, promptPart: null, promptTitle: null };
+    const cls = (el) => (typeof el.className === 'string' ? el.className : '');
+    const tagOf = (el) => String(el.tagName || '').toLowerCase();
+    const floating = path.find((el) => tagOf(el) === 'one-floating-panel-content');
+    const content = path.find((el) => tagOf(el) === 'force-declarative-docked-content');
+    const composer = path.find((el) => el.getAttribute?.('role') === 'dialog' && /\bslds-docked-composer\b/.test(cls(el)));
+    const docked = !floating && (content || composer?.querySelector('force-declarative-docked-content'));
+    if (floating && !path.some((el) => /\bslds-popover_prompt\b/.test(cls(el)))) return none;
+    if (!floating && !docked) return none;
+    let part = null;
+    for (const el of path.slice(0, 12)) {
+      const c = cls(el);
+      const t = tagOf(el);
+      if (/\bslds-popover_prompt__heading\b/.test(c) || (docked && t === 'h3' && /\bheader\b/.test(c))) part = 'title';
+      else if (t === 'lightning-formatted-rich-text' && /\bbody\b/.test(c)) part = 'body';
+      else if (/\bfooterAction\b/.test(c)) part = 'action';
+      else if (/\bdismiss\b/.test(c) && /^(lightning-button|button)$/.test(t)) part = 'dismiss';
+      else if (/\bprogress-indicator\b/.test(c) || /^floating-panel-content-steps-/.test(el.id || '')) part = 'steps';
+      else if (docked && t === 'h2' && /\bpanelTitle\b/.test(c)) part = 'header';
+      if (part) break;
+    }
+    const findIn = (el, pred) => deepFind(pred, el) || (el.shadowRoot ? deepFind(pred, el.shadowRoot) : null);
+    const heading = floating
+      ? findIn(floating, (e) => /\bslds-popover_prompt__heading\b/.test(cls(e)))
+      : findIn(docked, (e) => tagOf(e) === 'h3' && /\bheader\b/.test(cls(e)));
+    const promptTitle = (heading?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+    return { prompt: floating ? 'floating' : 'docked', promptPart: part, promptTitle };
+  }
 
   function elementText(path) {
     for (const el of path.slice(0, 6)) {
@@ -1587,7 +1629,7 @@
       const onlyUnder = !!p.remove && p.component === 'LayoutSection';
       row = await untilFound((last) => findTreeRow(p.parents?.length ? p.parents : p.parent ? [p.parent] : [], p.rows, last, onlyUnder));
     } else if (p.rows?.length) {
-      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null);
+      row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, p.rowId || null);
     }
     if (!row && noAction) warnings.push(noAction);
     const shown = (r) => {
@@ -1828,7 +1870,20 @@
     };
   }
 
-  async function findGridRow(candidates, scorer = null, withCell = null) {
+  /**
+   * The grid row of one record Id on this grid page (Prompt Version rows, issue #139: rows are named by their text,
+   * which repeats, "Got it" in many prompts). Only the page's own script can read the grid's store, so
+   * background.js reads the row's place there. { row }, { absent: true } (not on this page), or null (not read).
+   */
+  async function gridRowById(id, rows) {
+    const res = await ask({ type: 'sftl:wbRowIndex', id }).catch(() => null);
+    const i = res?.index;
+    if (typeof i !== 'number') return null;
+    if (i < 0) return { absent: true };
+    return rows[i] ? { row: rows[i] } : null;
+  }
+
+  async function findGridRow(candidates, scorer = null, withCell = null, rowId = null) {
     const want = candidates.filter(Boolean).map(norm);
     await waitFor(() => document.querySelector('.x-grid3-row'), 10000).catch(() => null);
     const bestBy = (rows) => {
@@ -1842,13 +1897,15 @@
     };
     for (let page = 0; page < 40; page++) {
       const rows = [...document.querySelectorAll('.x-grid3-row')];
+      // `rowId`: the row is known by its record Id; the text is used only when the Id could not be read.
+      const byId = rowId ? await gridRowById(rowId, rows) : null;
       // `withCell`: another cell of the row (a flow grid's Screen, Choice or element column), for rows of the same text.
       const other = withCell && norm(withCell);
-      const hit =
+      const hit = byId ? byId.row : (
         (other && rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText)) && [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => norm(c.innerText) === other))) ||
         rows.find((r) => want.includes(norm(r.querySelector('.x-grid3-col-masterLabel')?.innerText))) ||
         rows.find((r) => [...r.querySelectorAll('.x-grid3-cell-inner')].some((c) => want.includes(norm(c.innerText)))) ||
-        (scorer && bestBy(rows));
+        (scorer && bestBy(rows)));
       if (hit) return hit;
       // Workbench pager: <table id="nextBtn" class="x-btn ..."><button>. Verified in a grid of several pages (Nov 2026).
       const nextWrap = document.querySelector('#nextBtn') || document.querySelector('.x-tbar-page-next')?.closest('table');

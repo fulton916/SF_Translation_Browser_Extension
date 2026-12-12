@@ -377,6 +377,10 @@ export function detectAreas(hints = {}) {
   // File upload area of the Files related list (checked live): "Upload Files" / "Or drop files" are a span <
   // label < lightning-primitive-file-droppable-zone < lightning-input < div[forceContentFileDroppableZone].
   if (aura.includes('forceContentFileDroppableZone') || has(/^lightning-primitive-file-droppable-zone$/)) areas.add('fileUpload');
+  // In-App Guidance (dev org, Dec 2026, issue #139): content.js sends hints.prompt ('floating': a floating prompt or
+  // walkthrough step, one-floating-panel-content > section.slds-popover_prompt; 'docked': a docked prompt,
+  // force-declarative-docked-content in div.slds-docked-composer) and hints.promptPart (which text of it).
+  if (hints.prompt === 'floating' || hints.prompt === 'docked') areas.add('inAppGuidance');
   const custom = tags.filter((t) => /^c-/.test(t));
   if (custom.length || (hints.auraCustom || []).length) areas.add('customComponent');
   return areas;
@@ -463,8 +467,13 @@ export const WB_COMPONENT = {
   'Path Step Rich Text': 'PathAssistantStepInfo',
   'Pipeline Inspection Metric Configuration': 'PipelineInspMetricConfig',
   'Forecasting Column Definition': 'ForecastingColumnDefinition',
+  'Prompt Version': 'PromptVersion',
 };
-const WB_ASPECT = { 'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description' };
+// Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
+const WB_ASPECT = {
+  'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description',
+  Title: 'title', Body: 'body', 'Action Button Label': 'actionbuttonlabel', 'Dismiss Button Label': 'dismissbuttonlabel', Header: 'header',
+};
 
 // Setup Components offered on Translation Workbench → Override (read from the live page).
 // Picklist Value, Layout Section and App are NOT overridable, so they stay on Translate.
@@ -1926,6 +1935,7 @@ const STANDARD_AREAS = {
   globalHeader: { what: 'the global header (search, reminders, notifications)' },
   pipelineInspection: { what: 'Pipeline Inspection (metric tiles, filters, Metrics menu, tabs and buttons)' },
   forecasts: { what: 'the Forecasts page' },
+  inAppGuidance: { what: 'In-App Guidance prompts' },
   fileUpload: { what: 'the file upload area (Upload Files, Or drop files)' },
   utilityBar: { what: 'the To Do List utility' },
 };
@@ -2149,6 +2159,145 @@ function addForecastColumnResults(org, needle, results, add) {
   add(salesforceTextResult('sfdctext:forecastColumn', read ? 'confirmed' : 'context', {
     subtitle: 'A Forecasts page column Salesforce names (Closed Only, Commit Forecast, Best Case Forecast, Open Pipeline)',
     notes: read ? [] : ['The custom columns were not read. A custom column is translated in Translation Workbench → Forecasting Column Definition.'],
+  }));
+}
+
+// ---------- In-App Guidance (issue #139) ----------
+
+// The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
+// Aspect on Translation Workbench → Prompt Version (dev org, Dec 2026). With an Aspect chosen, a row shows that
+// text itself (the title, the body…), and the row's Id is the PromptVersion Id.
+const PROMPT_PARTS = {
+  title: { field: 'Title', aspect: 'Title', what: 'title' },
+  body: { field: 'Body', aspect: 'Body', what: 'body' },
+  action: { field: 'ActionButtonLabel', aspect: 'Action Button Label', what: 'action button' },
+  dismiss: { field: 'DismissButtonLabel', aspect: 'Dismiss Button Label', what: 'dismiss button' },
+  header: { field: 'Header', aspect: 'Header', what: 'header' },
+};
+
+/** A prompt text as the page shows it: the body is rich text. */
+const promptNorm = (s) => normalize(htmlToText(s));
+
+/** The version shows this text as its title, in the master language or a translation. */
+function versionHasTitle(v, n) {
+  return !!n && [v.Title, ...(v.translations || []).map((t) => t.Value)].some((x) => x && promptNorm(x) === n);
+}
+
+const isWalkthrough = (p, v) => v.StepNumber != null || (p.versions || []).length > 1;
+
+/**
+ * The org's prompt texts equal to the text: [{ p, v, part, language }]. A master text is matched in the part
+ * pointed at (every part when not known); a translation names no field (PromptVersionLocalization has none),
+ * so its part is the one pointed at, or null.
+ */
+function findPromptTexts(org, needle, part) {
+  const parts = PROMPT_PARTS[part] ? [part] : Object.keys(PROMPT_PARTS);
+  const hits = [];
+  for (const p of org.prompts || []) {
+    for (const v of p.versions || []) {
+      const own = parts.filter((k) => v[PROMPT_PARTS[k].field] && promptNorm(v[PROMPT_PARTS[k].field]) === needle);
+      for (const k of own) hits.push({ p, v, part: k, language: null });
+      if (own.length) continue;
+      const t = (v.translations || []).find((x) => x.Value && promptNorm(x.Value) === needle);
+      if (t) hits.push({ p, v, part: PROMPT_PARTS[part] ? part : null, language: t.Language });
+    }
+  }
+  return hits;
+}
+
+/** The card of one text of an org's prompt: its Translation Workbench → Prompt Version row. */
+function promptResult(org, { p, v, part, language }, confidence) {
+  const info = PROMPT_PARTS[part] || null;
+  const master = info ? v[info.field] : null;
+  const shown = master ? htmlToText(master) : '';
+  const name = p.MasterLabel || p.DeveloperName;
+  const walk = isWalkthrough(p, v);
+  const wb = workbench(org, { component: 'Prompt Version', aspect: info?.aspect, row: shown ? truncate(shown, 80) : null, rows: shown ? [shown, master] : [], pkg: p.NamespacePrefix || null });
+  if (!info) wb.steps.push('Aspect: the text you pointed at (Title, Body, Action Button Label, Dismiss Button Label or Header)');
+  // Rows are named by their text, which can repeat ("Got it" in many prompts): Go to translation finds the row by Id.
+  if (info) wb.goto.rowId = v.Id;
+  if (part === 'body') Object.assign(wb.goto, { rowMatch: 'richText', rowLabel: truncate(shown, 80) });
+  const notes = [];
+  const lang = languageName(language);
+  if (language) notes.push(language === org.userLanguage ? `You view Salesforce in ${lang}: the prompt shows this row's ${lang} translation.` : `The text is this row's ${lang} translation.`);
+  if (walk && v.StepNumber != null) notes.push(`Step ${v.StepNumber} of the walkthrough. Each step is its own row.`);
+  const langs = [...new Set((v.translations || []).map((t) => t.Language))];
+  notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : `No translations yet: the ${walk ? 'step' : 'prompt'} shows this text in every language.`);
+  notes.push(`Setup → In-App Guidance → ${name} changes the text itself.`);
+  return {
+    key: `prompt:${v.Id}.${part || 'text'}`,
+    ...wb,
+    confidence,
+    title: walk ? `Walkthrough ${name}${v.StepNumber != null ? `, step ${v.StepNumber}` : ''}` : `In-App Guidance prompt ${name}`,
+    subtitle: info ? `The ${info.what} of this ${walk ? 'walkthrough step' : 'prompt'}` : `A text of this ${walk ? 'walkthrough step' : 'prompt'}`,
+    copy: shown || name,
+    notes,
+  };
+}
+
+/** The prompts were not read: where an org's prompt is translated, as context. */
+function promptContextResult(org, part) {
+  const info = PROMPT_PARTS[part] || null;
+  const wb = workbench(org, { component: 'Prompt Version', aspect: info?.aspect });
+  return {
+    key: 'area:inAppGuidance',
+    ...wb,
+    confidence: 'context',
+    title: 'In-App Guidance prompt',
+    subtitle: "Your org's prompts and walkthroughs are translated in Translation Workbench → Prompt Version",
+    notes: ["The org's prompts were not read. Salesforce translates the prompts it ships; they are not listed there."],
+  };
+}
+
+/**
+ * A text inside an In-App Guidance prompt or walkthrough (issue #139). The org's own prompts (sfApi loadPrompts)
+ * are its Prompt Version rows; a text no org prompt has is Salesforce's: a prompt Salesforce ships (not returned
+ * by the API, not in Translation Workbench), a walkthrough's Next / Back / Done or its step count.
+ */
+function addPromptResults(org, needle, hints, results, add) {
+  demoteLabelsToPartial(results, 'prompt text is typed in Setup → In-App Guidance, not a custom label.');
+  // Field labels, object names… with the same words are coincidences: the marker says this is a prompt.
+  const sameWordsOnly = () => {
+    for (const r of results) {
+      if (r.confidence !== 'exact') continue;
+      r.confidence = 'partial';
+      r.notes = ['Same words only: this is In-App Guidance prompt text.', ...(r.notes || [])];
+    }
+  };
+  const part = hints.promptPart || null;
+  if (part === 'steps') {
+    sameWordsOnly();
+    add(salesforceTextResult('sfdctext:inAppGuidance', 'confirmed', { subtitle: 'The step count of a walkthrough ("Step 1 of 2")' }));
+    return;
+  }
+  if (!needle) return;
+  if (!Array.isArray(org.prompts)) {
+    add(promptContextResult(org, part));
+    return;
+  }
+  let hits = findPromptTexts(org, needle, part);
+  // The same text in several prompts ("Got it"): the prompt's own title says which one is showing.
+  const title = promptNorm(hints.promptTitle || '');
+  if (hits.length > 1 && title) {
+    const own = hits.filter((h) => versionHasTitle(h.v, title));
+    if (own.length) hits = own;
+  }
+  sameWordsOnly();
+  if (hits.length) {
+    for (const h of hits) add(promptResult(org, h, hits.length === 1 ? 'confirmed' : 'exact'));
+    return;
+  }
+  // No org prompt has this text. Its title still shows whether the prompt is the org's (a walkthrough's Next).
+  const orgPrompt = title ? org.prompts.find((p) => (p.versions || []).some((v) => versionHasTitle(v, title))) : null;
+  if (orgPrompt) {
+    add(salesforceTextResult('sfdctext:inAppGuidance', 'confirmed', {
+      subtitle: `Text Salesforce adds to your org's prompt ${orgPrompt.MasterLabel || orgPrompt.DeveloperName} (walkthrough buttons Next, Back, Done)`,
+    }));
+    return;
+  }
+  add(salesforceTextResult('sfdctext:inAppGuidance', 'confirmed', {
+    subtitle: 'A prompt Salesforce ships (In-App Guidance)',
+    notes: ['Salesforce translates the prompts it ships. Translation Workbench does not list them.'],
   }));
 }
 
@@ -2442,6 +2591,10 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
   }
   if (areas.has('forecastColumn') && needle) {
     addForecastColumnResults(org, needle, results, add);
+    return;
+  }
+  if (areas.has('inAppGuidance')) {
+    addPromptResults(org, needle, hints, results, add);
     return;
   }
   if (areas.has('utilityBar')) {
