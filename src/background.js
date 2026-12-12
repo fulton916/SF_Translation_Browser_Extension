@@ -3,7 +3,8 @@
 
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
-import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile } from './locator.js';
+import { loadBot, loadBotList, loadMessagingComponents } from './chatApi.js';
+import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile, botIdsOf } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
@@ -746,6 +747,46 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
+  // Chatbots and messaging (issue #140): the bot open in the builder (its address names it) and the org's messaging
+  // components, with their translations. One Metadata API retrieve each, cached 5 minutes.
+  let bot = null;
+  let botUnread = null;
+  let messagingComponents = null;
+  let messagingUnread = null;
+  if (areas.has('chatbot') && hints?.chatPart !== 'builder') {
+    const ids = botIdsOf(urls);
+    if (!ids) botUnread = 'the page address names no bot.';
+    else {
+      bot = await loadBot(session, ids.botId, ids.versionId, { refresh }).catch((e) => {
+        botUnread = e.message || String(e);
+        warnings.push(`Bot not read: ${botUnread}`);
+        return null;
+      });
+      if (!bot && !botUnread) botUnread = 'this org has no bot with the Id in the page address.';
+    }
+  }
+  // The agent's conversation: the bot is the one named as the sender of the message (its label).
+  let chatBots = null;
+  if (areas.has('conversation') && hints?.chatSender === 'outbound') {
+    chatBots = await loadBotList(session, { refresh }).catch((e) => {
+      warnings.push(`Bots not read: ${e.message || e}`);
+      return null;
+    });
+    const sender = (chatBots || []).find((b) => normalize(b.MasterLabel) === normalize(hints.chatSenderName || ''));
+    if (sender) {
+      bot = await loadBot(session, sender.Id, null, { refresh }).catch((e) => {
+        warnings.push(`Bot not read: ${e.message || e}`);
+        return null;
+      });
+    }
+  }
+  if (areas.has('messagingComponent') || areas.has('conversation')) {
+    messagingComponents = await loadMessagingComponents(session, { refresh }).catch((e) => {
+      messagingUnread = e.message || String(e);
+      warnings.push(`Messaging components not read: ${messagingUnread}`);
+      return null;
+    });
+  }
   // Viewing another language: a renamed metric's tile shows its translation (Translation Workbench), which
   // PipelineInspMetricConfig never holds. Read it only when the org has a renamed metric.
   let pipelineMetricTranslations = null;
@@ -756,7 +797,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, prompts, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, prompts, bot, botUnread, chatBots, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).

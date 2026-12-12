@@ -11,6 +11,7 @@ export const SOURCE = {
   CUSTOM_LABEL: 'Custom Labels',
   RENAME_TABS: 'Rename Tabs and Labels',
   WORKBENCH: 'Translation Workbench',
+  BOT_BUILDER: 'Einstein Bot Builder',
   OVERRIDE: 'Workbench Override (package)',
   DATA: 'Data Translation (record data)',
   CUSTOM_OBJECT: 'Custom translation object',
@@ -27,6 +28,7 @@ const SOURCE_RANK = {
   [SOURCE.RENAME_TABS]: 2,
   [SOURCE.OVERRIDE]: 3,
   [SOURCE.WORKBENCH]: 4,
+  [SOURCE.BOT_BUILDER]: 4,
   [SOURCE.NOT_TRANSLATABLE]: 5,
   [SOURCE.SALESFORCE]: 5,
   [SOURCE.CONTEXT]: 6,
@@ -106,6 +108,10 @@ export function buildGotoUrl(goto, lang, orgDefault) {
   }
   if (goto.page === 'workbench' || goto.page === 'override') {
     return { path: goto.page === 'override' ? SETUP.override : SETUP.workbench, autofill: { ...goto, page: 'workbench', lang: lang || null } };
+  }
+  // A bot's text (#140): the dialog's Dialog Translations tab in the bot builder; content.js picks the language there.
+  if (goto.page === 'botTranslations') {
+    return { path: botTranslationsPath(goto), autofill: { page: 'botTranslations', lang: lang || null, rowIndex: goto.rowIndex, rowType: goto.rowType, text: goto.text, dialogId: goto.dialogId } };
   }
   if (goto.page === 'dataTranslation') {
     return { path: SETUP.record(goto.object, goto.recordId), autofill: { page: 'dataTranslation', lang: lang || null, object: goto.object || null } };
@@ -381,6 +387,11 @@ export function detectAreas(hints = {}) {
   // walkthrough step, one-floating-panel-content > section.slds-popover_prompt; 'docked': a docked prompt,
   // force-declarative-docked-content in div.slds-docked-composer) and hints.promptPart (which text of it).
   if (hints.prompt === 'floating' || hints.prompt === 'docked') areas.add('inAppGuidance');
+  // Chatbots and messaging (issue #140): content.js sends hints.chat ('bot': the Einstein Bot Builder;
+  // 'messagingComponent': a messaging component's page; 'conversation': the agent's conversation panel).
+  if (hints.chat === 'bot') areas.add('chatbot');
+  if (hints.chat === 'messagingComponent') areas.add('messagingComponent');
+  if (hints.chat === 'conversation') areas.add('conversation');
   const custom = tags.filter((t) => /^c-/.test(t));
   if (custom.length || (hints.auraCustom || []).length) areas.add('customComponent');
   return areas;
@@ -477,6 +488,7 @@ export const WB_COMPONENT = {
   'Dashboard Component': 'DashboardComponent',
   'Custom Report Type': 'CustomReportType',
   'Prompt Version': 'PromptVersion',
+  'Messaging Component': 'ConversationMessageDefinition',
 };
 // Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
 const WB_ASPECT = {
@@ -2321,6 +2333,314 @@ function addPromptResults(org, needle, hints, results, add) {
   }));
 }
 
+// ---------- chatbots and messaging (issue #140) ----------
+// content.js (chatHints) names the page and the part: the Einstein Bot Builder (a dialog name, a message, the
+// builder's own text), a messaging component's page, or the agent's conversation. background.js reads the bot
+// (chatApi loadBot) into org.bot and the messaging components (loadMessagingComponents) into org.messagingComponents.
+// Bot text is translated in the bot builder itself; Translation Workbench has no bot component (scratch org with
+// Chatbot + LiveMessage, Dec 2026). Messaging components are translated in Translation Workbench.
+
+const chatNorm = (s) => normalize(htmlToText(s));
+const CHAT_WHY = 'chat text is typed in the bot builder or on a messaging component, not taken from a custom label.';
+
+/** The bot open in the Einstein Bot Builder, from its address (…/chatbots/botBuilder.app#/bot/…?botId=0Xx…&versionId=0X9…). */
+export function botIdsOf(urls = []) {
+  for (const u of urls) {
+    if (!/\/chatbots\/botBuilder\.app/.test(u || '')) continue;
+    const q = new URLSearchParams(String(u).split('#')[1]?.split('?')[1] || '');
+    const ok = (v) => (/^[a-zA-Z0-9]{15,18}$/.test(v || '') ? v : null);
+    if (ok(q.get('botId'))) return { botId: ok(q.get('botId')), versionId: ok(q.get('versionId')), dialogId: ok(q.get('dialogId')) };
+  }
+  return null;
+}
+
+/** The bot builder page that shows a dialog's translations: its Dialog Translations tab. */
+export function botTranslationsPath({ botId, versionId, dialogId }) {
+  const q = `botId=${botId}&versionId=${versionId}${dialogId ? `&dialogId=${dialogId}` : ''}`;
+  return `/chatbots/botBuilder.app#/bot/dialogs/${dialogId ? 'translations' : 'detail'}?${q}`;
+}
+
+/**
+ * The bot's texts equal to the text: [{ d, part: 'name' | 'message', index, message, language }]. A text the bot
+ * shows in another language (the builder's French view, a French conversation) is matched through its translation.
+ * `part`: the part pointed at, when known. `dialogId`: the dialog open in the builder: its own texts first.
+ */
+function findBotTexts(bot, needle, part, dialogId) {
+  const hits = [];
+  for (const d of bot?.dialogs || []) {
+    const langs = Object.entries(d.translations || {});
+    if (part !== 'message') {
+      if (chatNorm(d.label) === needle) hits.push({ d, part: 'name', index: 0, language: null });
+      else {
+        const t = langs.find(([, x]) => x.label && chatNorm(x.label) === needle);
+        if (t) hits.push({ d, part: 'name', index: 0, language: t[0] });
+      }
+    }
+    if (part === 'name') continue;
+    d.messages.forEach((m, i) => {
+      if (chatNorm(m.text) === needle) return hits.push({ d, part: 'message', index: i + 1, message: m, language: null });
+      const t = langs.find(([, x]) => x.messages?.[m.id] && chatNorm(x.messages[m.id]) === needle);
+      if (t) hits.push({ d, part: 'message', index: i + 1, message: m, language: t[0] });
+    });
+  }
+  const own = dialogId ? hits.filter((h) => h.d.id && h.d.id.slice(0, 15) === dialogId.slice(0, 15)) : [];
+  return own.length ? own : hits;
+}
+
+/** The card of one text of a bot: its row on the dialog's Dialog Translations tab in the bot builder. */
+function botTextResult(org, bot, { d, part, index, message, language }, confidence) {
+  const shown = part === 'name' ? d.label : htmlToText(message.text);
+  const row = part === 'name' ? 'Dialog | Dialog Name' : 'Message | Bot Says';
+  const langs = Object.entries(d.translations || {})
+    .filter(([, t]) => (part === 'name' ? t.label : t.messages?.[message.id]))
+    .map(([l]) => l);
+  const notes = [];
+  const lang = languageName(language);
+  if (language) notes.push(language === org.userLanguage ? `You view Salesforce in ${lang}: the bot shows this row's ${lang} translation.` : `The text is this row's ${lang} translation.`);
+  if (part === 'name') notes.push('The bot shows a dialog name as a menu option or button.');
+  notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet: the bot shows this text in every language.');
+  notes.push(`The language list holds the languages of the bot (bot builder → Overview → Languages)${bot.languages.length ? `: ${['the primary language', ...bot.languages.map(languageName)].join(', ')}` : ''}.`);
+  const where = { botId: bot.id, versionId: bot.versionId, dialogId: d.id };
+  return {
+    key: `bot:${bot.name}.${d.name}.${part === 'name' ? 'name' : message.id || index}`,
+    source: SOURCE.BOT_BUILDER,
+    confidence,
+    title: `Bot ${bot.label}: dialog ${d.label}`,
+    subtitle: part === 'name' ? 'The name of this dialog' : `A message of this dialog${d.messages.length > 1 ? ` (message ${index} of ${d.messages.length})` : ''}`,
+    steps: [
+      `Setup → Einstein Bots → ${bot.label} → Open in builder (${bot.version.replace(/^v/, 'Version ')})`,
+      `Dialog: ${d.label}`,
+      'Language list at the top of the builder: the language you translate into',
+      'Dialog Translations tab',
+      `Find the row: ${row}${part === 'message' && d.messages.length > 1 ? ` (message ${index} of ${d.messages.length})` : ''}, "${truncate(shown, 60)}"`,
+    ],
+    url: botTranslationsPath(where),
+    // The rows have no text of their own in the primary language: content.js finds the row by its place.
+    goto: d.id ? { page: 'botTranslations', ...where, rowIndex: index, rowType: part === 'name' ? 'Dialog' : 'Message', text: shown } : null,
+    copy: shown,
+    copyLabel: 'text',
+    notes,
+  };
+}
+
+/** The bot was not read, or the text is not in it: where a bot's text is translated, as context. */
+function botContextResult(org, bot, hints, unread) {
+  const where = bot ? { botId: bot.id, versionId: bot.versionId, dialogId: null } : null;
+  return {
+    key: 'area:chatbot',
+    source: SOURCE.BOT_BUILDER,
+    confidence: 'context',
+    title: bot ? `Bot ${bot.label}` : 'Einstein bot',
+    subtitle: "A bot's dialog names and messages are translated in the bot builder",
+    steps: ['Bot builder → the dialog', 'Language list at the top of the builder: the language you translate into', 'Dialog Translations tab'],
+    url: where ? botTranslationsPath(where) : null,
+    notes: [unread ? `The bot was not read: ${unread}` : 'This text is not a dialog name or message of the bot as saved. Save the bot, then click Refresh.'],
+  };
+}
+
+/**
+ * A text in the Einstein Bot Builder (issue #140). hints.chatPart: 'dialog' (a dialog name, in the dialog list or
+ * the dialog's heading), 'message' (a message on the canvas or in Step Properties), 'translation' (a cell of the
+ * Dialog Translations tab), 'builder' (the builder's own text: Next Step, Step Properties, tabs, buttons).
+ */
+function addBotResults(org, needle, hints, results, add) {
+  demoteLabelsToPartial(results, CHAT_WHY);
+  sameWordsOnly(results, 'Same words only: this is chatbot text.');
+  const part = hints.chatPart || null;
+  if (part === 'builder') {
+    add(salesforceTextResult('sfdctext:botBuilder', 'confirmed', { subtitle: 'Text of the Einstein Bot Builder itself' }));
+    return;
+  }
+  if (!needle) return;
+  const bot = org.bot;
+  if (!bot) {
+    add(botContextResult(org, null, hints, org.botUnread || 'it is not in the page address.'));
+    return;
+  }
+  const hits = findBotTexts(bot, needle, part === 'dialog' ? 'name' : part === 'message' ? 'message' : null, hints.chatDialogId || null);
+  for (const h of hits) add(botTextResult(org, bot, h, hits.length === 1 ? 'confirmed' : 'exact'));
+  if (hits.length) return;
+  // A cell of the Dialog Translations tab that is not the bot's text: its column names (Dialog Step Type…).
+  if (part === 'translation') {
+    add(salesforceTextResult('sfdctext:botBuilder', 'confirmed', { subtitle: 'Text of the Einstein Bot Builder itself (Dialog Translations tab)' }));
+    return;
+  }
+  add(botContextResult(org, bot, hints, null));
+}
+
+/** Field labels, object names… with the same words are coincidences when a page marker says what the text is. */
+function sameWordsOnly(results, why) {
+  for (const r of results) {
+    if (r.confidence !== 'exact' && r.confidence !== 'confirmed') continue;
+    r.confidence = 'partial';
+    r.notes = [why, ...(r.notes || [])];
+  }
+}
+
+// Messaging component texts, by their Translations name (Constants.Title, Constants.Options.ListItem.1.Title),
+// and the second list of Translation Workbench → Messaging Component (scratch org, Dec 2026): Messaging Component
+// Name (the component's name) or Constant Values (each row a constant: Constants.Title, Constants.Options.ListItem.Title).
+const MSG_DEF_PARTS = { name: { value: 'MessageDefinitionLabel', text: 'Messaging Component Name' }, constant: { value: 'ConstantValues', text: 'Constant Values' } };
+
+/** The components' texts equal to the text: [{ c, part: 'name' | 'constant', constant, language }]. */
+function findComponentTexts(comps, needle) {
+  const hits = [];
+  for (const c of comps || []) {
+    const langs = Object.entries(c.translations || {});
+    if (chatNorm(c.label) === needle) hits.push({ c, part: 'name', language: null });
+    else {
+      const t = langs.find(([, x]) => x.label && chatNorm(x.label) === needle);
+      if (t) hits.push({ c, part: 'name', language: t[0] });
+    }
+    for (const k of c.constants || []) {
+      if (chatNorm(k.text) === needle) hits.push({ c, part: 'constant', constant: k, language: null });
+      else {
+        const t = langs.find(([, x]) => x.constants?.[k.name] && chatNorm(x.constants[k.name]) === needle);
+        if (t) hits.push({ c, part: 'constant', constant: k, language: t[0] });
+      }
+    }
+  }
+  return hits;
+}
+
+/** What a constant is, from its Translations name: "title", "option 2". */
+function constantWhat(name) {
+  const opt = /^Constants\.\w+\.ListItem\.(\d+)\./.exec(name);
+  if (opt) return `option ${opt[1]}`;
+  return name === 'Constants.Title' ? 'title' : name.replace(/^Constants\./, '');
+}
+
+/** The card of one text of a messaging component: Translation Workbench → Messaging Component. */
+function messagingComponentResult(org, { c, part, constant, language }, confidence, componentId) {
+  const info = MSG_DEF_PARTS[part];
+  const shown = part === 'name' ? c.label : constant.text;
+  const wb = workbench(org, { component: 'Messaging Component', row: truncate(shown, 80), rows: [shown] });
+  // The lists after Setup Component: Messaging Component (the component), then Object (its name or its constants).
+  wb.steps.splice(3, 0, `Messaging Component: ${c.label}`, `Object: ${info.text}`);
+  Object.assign(wb.goto, { messageDef: componentId || null, messageDefLabel: c.label, messageDefPart: info.value });
+  const langs = Object.entries(c.translations || {})
+    .filter(([, t]) => (part === 'name' ? t.label : t.constants?.[constant.name]))
+    .map(([l]) => l);
+  const notes = [];
+  const lang = languageName(language);
+  if (language) notes.push(language === org.userLanguage ? `You view Salesforce in ${lang}: the component shows this row's ${lang} translation.` : `The text is this row's ${lang} translation.`);
+  const what = part === 'constant' ? constantWhat(constant.name) : null;
+  const whatOf = (of) => (/^option /.test(what || '') ? `${what[0].toUpperCase()}${what.slice(1)} of ${of}` : `The ${what} of ${of}`);
+  if (part === 'constant') notes.push(`${whatOf('the component')} (constant ${constant.name.replace(/\.\d+\./, '.')}).`);
+  notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet: the component sends this text in every language.');
+  notes.push(`Setup → Messaging Components → ${c.label} changes the text itself.`);
+  return {
+    key: `msgcomp:${c.name}.${part === 'name' ? 'name' : constant.name}`,
+    ...wb,
+    confidence,
+    title: `Messaging component ${c.label}`,
+    subtitle: part === 'name' ? 'The name of this messaging component' : whatOf('this messaging component'),
+    copy: shown,
+    copyLabel: 'text',
+    notes,
+  };
+}
+
+/** A text of a messaging component (its page in Setup, or one sent in a conversation). */
+function addComponentResults(org, needle, hints, results, add, { onPage = false } = {}) {
+  const comps = org.messagingComponents;
+  if (!Array.isArray(comps)) return false;
+  let hits = findComponentTexts(comps, needle);
+  // On a component's own page: that component's texts first ("Yes" can be in many).
+  const own = onPage && hints.chatComponent ? hits.filter((h) => normalize(h.c.label) === normalize(hints.chatComponent)) : [];
+  if (own.length) hits = own;
+  for (const h of hits) add(messagingComponentResult(org, h, hits.length === 1 ? 'confirmed' : 'exact', onPage ? hints.chatComponentId || null : null));
+  return hits.length > 0;
+}
+
+/** A messaging component's page in Setup (scrt_setup/messagingComponent.app). */
+function addMessagingComponentPageResults(org, needle, hints, results, add) {
+  demoteLabelsToPartial(results, CHAT_WHY);
+  sameWordsOnly(results, 'Same words only: this is messaging component text.');
+  if (!needle) return;
+  if (addComponentResults(org, needle, hints, results, add, { onPage: true })) return;
+  if (!Array.isArray(org.messagingComponents)) {
+    add({
+      key: 'area:messagingComponent',
+      ...workbench(org, { component: 'Messaging Component' }),
+      confidence: 'context',
+      title: 'Messaging component',
+      subtitle: 'Messaging components are translated in Translation Workbench → Messaging Component',
+      notes: [`The messaging components were not read${org.messagingUnread ? `: ${org.messagingUnread}` : '.'}`],
+    });
+    return;
+  }
+  add(salesforceTextResult('sfdctext:messagingComponentPage', 'confirmed', { subtitle: 'Text of the messaging component page itself (headings, field names, buttons)' }));
+}
+
+/** The agent's conversation: what a person typed is saved with the conversation as record data. */
+function personMessageResult(who) {
+  return {
+    key: 'chat:personMessage',
+    source: SOURCE.NOT_TRANSLATABLE,
+    confidence: 'confirmed',
+    title: `Record data: a message ${who} typed`,
+    subtitle: 'This is data stored with the conversation, not a label',
+    steps: [`${who[0].toUpperCase()}${who.slice(1)} typed this message. Salesforce saves it with the conversation as it was typed.`, 'Translation tools do not change messages people type in a conversation.'],
+    url: null,
+    notes: [],
+  };
+}
+
+/**
+ * A text in the agent's conversation (issue #140): a messaging session's or chat transcript's Conversation tab.
+ * hints.chatSender: 'person' (the customer typed it), 'outbound' (the bot, an automatic message or an agent sent it;
+ * hints.chatSenderName names who), 'system' (Salesforce's notices: "Chat started"…). hints.chatPart 'meta': the
+ * sender's name and the time under a message. org.chatBots: the org's bots ({ Id, DeveloperName, MasterLabel }).
+ */
+function addConversationResults(org, needle, hints, results, add) {
+  demoteLabelsToPartial(results, CHAT_WHY);
+  sameWordsOnly(results, 'Same words only: this is a message in a conversation.');
+  if (hints.chatSender === 'system') {
+    add(salesforceTextResult('sfdctext:conversation', 'confirmed', { subtitle: 'A notice Salesforce adds to the conversation' }));
+    return;
+  }
+  if (hints.chatPart === 'meta') {
+    add({
+      key: 'chat:meta',
+      source: SOURCE.NOT_TRANSLATABLE,
+      confidence: 'confirmed',
+      title: 'Record data: the sender and the time of a message',
+      subtitle: 'This is data stored with the conversation, not a label',
+      steps: ['The name of the bot, agent or customer who sent the message, and when. Salesforce saves them with the conversation.', 'Translation tools do not change them.'],
+      url: null,
+      notes: [],
+    });
+    return;
+  }
+  if (hints.chatSender === 'person') {
+    add(personMessageResult('the customer'));
+    return;
+  }
+  if (!needle) return;
+  const fromBot = (org.chatBots || []).some((b) => normalize(b.MasterLabel) === normalize(hints.chatSenderName || ''));
+  const bot = org.bot;
+  const botHits = bot ? findBotTexts(bot, needle, null, null) : [];
+  for (const h of botHits) add(botTextResult(org, bot, h, botHits.length === 1 ? 'confirmed' : 'exact'));
+  const compFound = addComponentResults(org, needle, hints, results, add);
+  if (botHits.length || compFound) return;
+  // Not the bot's and not a component's: the agent typed it (the sender is no bot).
+  if (Array.isArray(org.chatBots) && hints.chatSenderName && !fromBot) {
+    add(personMessageResult('the agent'));
+    return;
+  }
+  add({
+    key: 'area:conversation',
+    source: SOURCE.CONTEXT,
+    confidence: 'context',
+    title: fromBot ? `A message the bot ${hints.chatSenderName} sent` : 'A message sent to the customer',
+    subtitle: 'Not a dialog name or message of the bot as saved, and not a messaging component',
+    steps: ["A bot's dialog names and messages: the bot builder → the dialog → Dialog Translations tab.", 'A messaging component: Translation Workbench → Messaging Component.'],
+    url: null,
+    notes: [fromBot ? 'A text the bot puts together when it runs (a variable, a record field) is not in its dialogs.' : 'The sender of this message is not known.'],
+  });
+}
+
 function pipelineViewResult() {
   return {
     key: 'sfdctext:pipelineView',
@@ -2615,6 +2935,18 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
   }
   if (areas.has('inAppGuidance')) {
     addPromptResults(org, needle, hints, results, add);
+    return;
+  }
+  if (areas.has('chatbot')) {
+    addBotResults(org, needle, hints, results, add);
+    return;
+  }
+  if (areas.has('messagingComponent')) {
+    addMessagingComponentPageResults(org, needle, hints, results, add);
+    return;
+  }
+  if (areas.has('conversation')) {
+    addConversationResults(org, needle, hints, results, add);
     return;
   }
   if (areas.has('utilityBar')) {
@@ -3124,7 +3456,9 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
 
   // Setup pages show Salesforce's own text. Custom labels are not used there, so a label
   // with the same words is a coincidence (bug: "Export" heading matched the acme__Pkg_Export label).
-  if (isSetupPage(pageUrls)) {
+  // The bot builder and a messaging component's page are Setup pages: their cards say what the text is (#140).
+  const chatPage = ['chatbot', 'messagingComponent'].some((a) => areas.has(a));
+  if (isSetupPage(pageUrls) && !chatPage) {
     for (const r of results) {
       if (r.source !== SOURCE.CUSTOM_LABEL) continue;
       r.confidence = 'partial';
@@ -3442,6 +3776,8 @@ export function needsOrgWideSearch(located, text) {
   if ((located?.areas || []).includes('layoutSection')) return true;
   // In-App Guidance prompt text is never a layout, button or flow text (#139).
   if ((located?.areas || []).includes('inAppGuidance')) return false;
+  // Chat text is never a layout, button or flow text (#140).
+  if ((located?.areas || []).some((a) => ['chatbot', 'messagingComponent', 'conversation'].includes(a))) return false;
   return !(located?.results || []).some((r) => r.confidence === 'confirmed');
 }
 

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Translations xmlns="http://soap.sforce.com/2006/04/metadata">
+    <bots>
+        <botVersions>
+            <botDialogs>
+                <botSteps>
+                    <botMessages>
+                        <message>Bonjour, je suis l&apos;assistant Widget. Comment puis-je vous aider ?</message>
+                        <messageIdentifier>m1a1b2c3</messageIdentifier>
+                    </botMessages>
+                    <stepIdentifier>s11a1b2c3</stepIdentifier>
+                    <type>Message</type>
+                </botSteps>
+                <developerName>Welcome</developerName>
+                <label>Bienvenue</label>
+            </botDialogs>
+            <botDialogs>
+                <botSteps>
+                    <botMessages>
+                        <message>Votre widget est en route et arrivera dans trois jours.</message>
+                        <messageIdentifier>m2a1b2c3</messageIdentifier>
+                    </botMessages>
+                    <stepIdentifier>s14a1b2c3</stepIdentifier>
+                    <type>Message</type>
+                </botSteps>
+                <developerName>Track_Widget</developerName>
+                <label>Suivre mon widget</label>
+            </botDialogs>
+            <fullName>v1</fullName>
+        </botVersions>
+        <fullName>SFTL_Helper</fullName>
+    </bots>
+    <conversationMessageDefinitions>
+        <constantValueTranslations>
+            <name>Constants.Options.ListItem.1.Title</name>
+            <value>Widget bleu</value>
+        </constantValueTranslations>
+        <constantValueTranslations>
+            <name>Constants.Options.ListItem.2.Title</name>
+            <value>Red Widget</value>
+        </constantValueTranslations>
+        <constantValueTranslations>
+            <name>Constants.Title</name>
+            <value>Pour quel widget avez-vous besoin d&apos;aide ?</value>
+        </constantValueTranslations>
+        <label>Sélecteur de widget SFTL</label>
+        <name>SFTL_Widget_Picker</name>
+    </conversationMessageDefinitions>
+    <quickActions>
+        <label><!-- LogACall --></label>
+        <name>LogACall</name>
+    </quickActions>
+</Translations>

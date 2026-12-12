@@ -1,0 +1,279 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Chatbots and messaging (issue #140, scratch org checked live Dec 2026). The fixtures are the scratch org's
+// retrieve: a bot (5 dialogs), a messaging component (a title and 2 options) and the French Translations file cut
+// to those two. Page hints are what content.js sends for the real element paths.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { locate, detectAreas, needsOrgWideSearch, botIdsOf, botTranslationsPath, buildGotoUrl, SOURCE } from '../src/locator.js';
+import { parseBot, parseBotTranslation, buildBot, componentConstants, buildComponents } from '../src/chatApi.js';
+
+const fixture = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
+const BOT_XML = fixture('SFTL_Helper.bot');
+const COMP_XML = fixture('SFTL_Widget_Picker.conversationMessageDefinition');
+const FR_XML = fixture('fr.translation');
+
+const BOT_ID = '0Xx000000000001AAA';
+const VERSION_ID = '0X9000000000001AAA';
+const dialogRows = [
+  { Id: '0Xd000000000001AAA', DeveloperName: 'Welcome' },
+  { Id: '0Xd000000000002AAA', DeveloperName: 'Main_Menu' },
+  { Id: '0Xd000000000003AAA', DeveloperName: 'Track_Widget' },
+  { Id: '0Xd000000000004AAA', DeveloperName: 'Transfer_To_Agent' },
+  { Id: '0Xd000000000005AAA', DeveloperName: 'Confused' },
+];
+const botFiles = new Map([
+  ['bots/SFTL_Helper.bot', BOT_XML],
+  ['translations/fr.translation', FR_XML],
+]);
+const bot = buildBot({ id: BOT_ID, name: 'SFTL_Helper', versionId: VERSION_ID, versionNumber: 1 }, botFiles, dialogRows);
+const components = buildComponents(
+  new Map([
+    ['conversationMessageDefinitions/SFTL_Widget_Picker.conversationMessageDefinition', COMP_XML],
+    ['translations/fr.translation', FR_XML],
+  ])
+);
+const COMP_ID = '1md000000000001AAA';
+
+const baseOrg = {
+  userLanguage: 'en_US',
+  defaultLanguage: 'en_US',
+  labelTranslations: [],
+  objects: [{ name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false }],
+  tabs: [],
+  apps: [],
+  validationRules: [],
+  customLabels: [{ Id: '101D00000000070', Name: 'Demo_Confused', MasterLabel: 'Demo_Confused', NamespacePrefix: null, Value: 'Confused', Language: 'en_US' }],
+};
+const org = { ...baseOrg, bot, messagingComponents: components };
+const run = (text, hints, o = org) => locate({ text, org: o, describes: [], hints });
+const builder = (chatPart, chatDialogId = '0Xd000000000003AAA') => ({ tags: ['lightning-formatted-rich-text', 'builder_service_chatbots-step-preview-message'], chat: 'bot', chatPart, chatDialogId });
+const compPage = { tags: ['span', 'div'], chat: 'messagingComponent', chatComponent: 'SFTL Widget Picker', chatComponentId: COMP_ID };
+const conversation = (chatSender, chatSenderName = null, chatPart = 'message') => ({ tags: ['span', 'div', 'li'], chat: 'conversation', chatPart, chatSender, chatSenderName });
+
+// ---------- chatApi: the retrieve's files ----------
+
+test('parseBot: the label, its version and 5 dialogs with their messages in builder order', () => {
+  const b = parseBot(BOT_XML);
+  assert.equal(b.label, 'SFTL Helper');
+  assert.deepEqual(b.versions.map((v) => v.name), ['v1']);
+  assert.deepEqual(b.versions[0].dialogs.map((d) => d.label), ['Welcome', 'Main Menu', 'Track my widget', 'Talk to a person', 'Confused']);
+  const confused = b.versions[0].dialogs.find((d) => d.name === 'Confused');
+  assert.deepEqual(confused.messages.map((m) => m.id), ['m4a1b2c3', 'm9a1b2c3']);
+  assert.equal(b.versions[0].dialogs.find((d) => d.name === 'Main_Menu').messages.length, 0);
+});
+
+test('parseBotTranslation: one bot of the Translations file; another bot gives null', () => {
+  const t = parseBotTranslation(FR_XML, 'SFTL_Helper');
+  assert.equal(t.versions.v1.Track_Widget.label, 'Suivre mon widget');
+  assert.equal(t.versions.v1.Track_Widget.messages.m2a1b2c3, 'Votre widget est en route et arrivera dans trois jours.');
+  assert.equal(parseBotTranslation(FR_XML, 'Other_Bot'), null);
+});
+
+test('buildBot: dialog Ids from ConversationDefinitionDialog, French per dialog, the bot languages', () => {
+  assert.equal(bot.label, 'SFTL Helper');
+  assert.equal(bot.version, 'v1');
+  assert.deepEqual(bot.languages, ['fr']);
+  const track = bot.dialogs.find((d) => d.name === 'Track_Widget');
+  assert.equal(track.id, '0Xd000000000003AAA');
+  assert.equal(track.translations.fr.label, 'Suivre mon widget');
+  assert.deepEqual(bot.dialogs.find((d) => d.name === 'Transfer_To_Agent').translations, {});
+  assert.equal(buildBot({ id: BOT_ID, name: 'Missing', versionId: VERSION_ID, versionNumber: 1 }, botFiles), null);
+});
+
+test('componentConstants: the title and each option by its Translations name', () => {
+  assert.deepEqual(componentConstants(COMP_XML), [
+    { name: 'Constants.Options.ListItem.1.Title', text: 'Blue Widget' },
+    { name: 'Constants.Options.ListItem.2.Title', text: 'Red Widget' },
+    { name: 'Constants.Title', text: 'Which widget do you need help with?' },
+  ]);
+});
+
+test('buildComponents: an untranslated constant (returned with its primary text) is not a translation', () => {
+  assert.equal(components.length, 1);
+  const c = components[0];
+  assert.equal(c.label, 'SFTL Widget Picker');
+  assert.equal(c.language, 'en_US');
+  assert.equal(c.translations.fr.label, 'Sélecteur de widget SFTL');
+  assert.deepEqual(c.translations.fr.constants, {
+    'Constants.Options.ListItem.1.Title': 'Widget bleu',
+    'Constants.Title': "Pour quel widget avez-vous besoin d'aide ?",
+  });
+});
+
+// ---------- the bot builder ----------
+
+test('botIdsOf: the bot, version and dialog from the builder address; other pages give null', () => {
+  const url = `https://x.my.salesforce-setup.com/chatbots/botBuilder.app?SetupDomainProbePassed=true#/bot/dialogs/detail?botId=${BOT_ID}&versionId=${VERSION_ID}&dialogId=0Xd000000000003AAA`;
+  assert.deepEqual(botIdsOf(['https://x.lightning.force.com/lightning/page/home', url]), { botId: BOT_ID, versionId: VERSION_ID, dialogId: '0Xd000000000003AAA' });
+  assert.equal(botIdsOf(['https://x.lightning.force.com/lightning/page/home']), null);
+  assert.equal(botTranslationsPath({ botId: BOT_ID, versionId: VERSION_ID, dialogId: 'D1' }), `/chatbots/botBuilder.app#/bot/dialogs/translations?botId=${BOT_ID}&versionId=${VERSION_ID}&dialogId=D1`);
+  assert.equal(botTranslationsPath({ botId: BOT_ID, versionId: VERSION_ID }), `/chatbots/botBuilder.app#/bot/dialogs/detail?botId=${BOT_ID}&versionId=${VERSION_ID}`);
+});
+
+test('detectAreas: the chat hints; chat pages need no org-wide search', () => {
+  assert.ok(detectAreas(builder('message')).has('chatbot'));
+  assert.ok(detectAreas(compPage).has('messagingComponent'));
+  assert.ok(detectAreas(conversation('person')).has('conversation'));
+  assert.ok(!detectAreas({ tags: ['span'] }).has('chatbot'));
+  assert.equal(needsOrgWideSearch(run('Your widget is on its way and will arrive in three days.', builder('message')), 'Your widget is on its way and will arrive in three days.'), false);
+});
+
+test('bot message on the canvas: its Dialog Translations row, translated into French', () => {
+  const r = run('Your widget is on its way and will arrive in three days.', builder('message')).results[0];
+  assert.equal(r.key, 'bot:SFTL_Helper.Track_Widget.m2a1b2c3');
+  assert.equal(r.source, SOURCE.BOT_BUILDER);
+  assert.equal(r.confidence, 'confirmed');
+  assert.equal(r.title, 'Bot SFTL Helper: dialog Track my widget');
+  assert.equal(r.subtitle, 'A message of this dialog');
+  assert.deepEqual(r.steps, [
+    'Setup → Einstein Bots → SFTL Helper → Open in builder (Version 1)',
+    'Dialog: Track my widget',
+    'Language list at the top of the builder: the language you translate into',
+    'Dialog Translations tab',
+    'Find the row: Message | Bot Says, "Your widget is on its way and will arrive in three days."',
+  ]);
+  assert.deepEqual(r.goto, { page: 'botTranslations', botId: BOT_ID, versionId: VERSION_ID, dialogId: '0Xd000000000003AAA', rowIndex: 1, rowType: 'Message', text: 'Your widget is on its way and will arrive in three days.' });
+  assert.ok(r.notes.includes('Translated into: French.'));
+});
+
+test('second message of a dialog: row 3 (after the dialog name and message 1), no translations yet', () => {
+  const r = run('You can also type Help at any time.', builder('message', '0Xd000000000005AAA')).results[0];
+  assert.equal(r.subtitle, 'A message of this dialog (message 2 of 2)');
+  assert.match(r.steps[4], /^Find the row: Message \| Bot Says \(message 2 of 2\)/);
+  assert.equal(r.goto.rowIndex, 2);
+  assert.ok(r.notes.includes('No translations yet: the bot shows this text in every language.'));
+});
+
+test('the French text of a message (the builder in French): the same row, named as its French translation', () => {
+  const r = run('Votre widget est en route et arrivera dans trois jours.', builder('translation')).results[0];
+  assert.equal(r.key, 'bot:SFTL_Helper.Track_Widget.m2a1b2c3');
+  assert.ok(r.notes.includes("The text is this row's French translation."));
+  const fr = run('Votre widget est en route et arrivera dans trois jours.', builder('message'), { ...org, userLanguage: 'fr' }).results[0];
+  assert.ok(fr.notes.includes("You view Salesforce in French: the bot shows this row's French translation."));
+});
+
+test('dialog name in the dialog list: the Dialog Name row (row 1); a custom label with the same words is demoted', () => {
+  const res = run('Confused', builder('dialog', null)).results;
+  const r = res[0];
+  assert.equal(r.key, 'bot:SFTL_Helper.Confused.name');
+  assert.equal(r.subtitle, 'The name of this dialog');
+  assert.equal(r.goto.rowIndex, 0);
+  assert.equal(r.goto.rowType, 'Dialog');
+  assert.equal(r.goto.dialogId, '0Xd000000000005AAA');
+  const label = res.find((x) => x.source === SOURCE.CUSTOM_LABEL);
+  assert.ok(!label || label.confidence === 'partial');
+});
+
+test("the builder's own text (Next Step, a column name of Dialog Translations) is Salesforce text", () => {
+  const r = run('Wait for customer input', builder('builder')).results[0];
+  assert.equal(r.key, 'sfdctext:botBuilder');
+  assert.equal(r.source, SOURCE.SALESFORCE);
+  assert.equal(run('Dialog Step Type', builder('translation')).results[0].key, 'sfdctext:botBuilder');
+});
+
+test('a text that is not in the saved bot, or a bot not read: where bot text is translated, as context', () => {
+  const r = run('A message typed but not saved yet', builder('message')).results[0];
+  assert.equal(r.key, 'area:chatbot');
+  assert.equal(r.confidence, 'context');
+  assert.match(r.notes[0], /Save the bot, then click Refresh/);
+  const unread = run('Your widget is on its way and will arrive in three days.', builder('message'), { ...org, bot: null, botUnread: 'INSUFFICIENT_ACCESS' }).results[0];
+  assert.equal(unread.key, 'area:chatbot');
+  assert.equal(unread.notes[0], 'The bot was not read: INSUFFICIENT_ACCESS');
+});
+
+test('Go to translation: the Dialog Translations tab, with the language and the row to mark', () => {
+  const r = run('Your widget is on its way and will arrive in three days.', builder('message')).results[0];
+  const g = buildGotoUrl(r.goto, 'fr', 'en_US');
+  assert.equal(g.path, `/chatbots/botBuilder.app#/bot/dialogs/translations?botId=${BOT_ID}&versionId=${VERSION_ID}&dialogId=0Xd000000000003AAA`);
+  assert.deepEqual(g.autofill, { page: 'botTranslations', lang: 'fr', rowIndex: 1, rowType: 'Message', text: 'Your widget is on its way and will arrive in three days.', dialogId: '0Xd000000000003AAA' });
+});
+
+// ---------- the messaging component page ----------
+
+test('messaging component title: Translation Workbench → Messaging Component → the component → Constant Values', () => {
+  const r = run('Which widget do you need help with?', compPage).results[0];
+  assert.equal(r.key, 'msgcomp:SFTL_Widget_Picker.Constants.Title');
+  assert.equal(r.source, SOURCE.WORKBENCH);
+  assert.equal(r.confidence, 'confirmed');
+  assert.equal(r.title, 'Messaging component SFTL Widget Picker');
+  assert.equal(r.subtitle, 'The title of this messaging component');
+  assert.ok(r.steps.includes('Setup Component: Messaging Component'));
+  assert.ok(r.steps.includes('Messaging Component: SFTL Widget Picker'));
+  assert.ok(r.steps.includes('Object: Constant Values'));
+  assert.equal(r.goto.messageDef, COMP_ID);
+  assert.equal(r.goto.messageDefPart, 'ConstantValues');
+  assert.equal(r.goto.component, 'ConversationMessageDefinition');
+  assert.ok(r.notes.includes('Translated into: French.'));
+});
+
+test('messaging component option: "Option 1 of this messaging component"; option 2 has no translation', () => {
+  const r = run('Blue Widget', compPage).results[0];
+  assert.equal(r.subtitle, 'Option 1 of this messaging component');
+  assert.ok(r.notes.includes('Option 1 of the component (constant Constants.Options.ListItem.Title).'));
+  const red = run('Red Widget', compPage).results[0];
+  assert.ok(red.notes.includes('No translations yet: the component sends this text in every language.'));
+});
+
+test('messaging component name and its French translation: Object Messaging Component Name', () => {
+  const r = run('SFTL Widget Picker', compPage).results[0];
+  assert.equal(r.key, 'msgcomp:SFTL_Widget_Picker.name');
+  assert.ok(r.steps.includes('Object: Messaging Component Name'));
+  assert.equal(r.goto.messageDefPart, 'MessageDefinitionLabel');
+  const fr = run('Sélecteur de widget SFTL', compPage).results[0];
+  assert.equal(fr.key, 'msgcomp:SFTL_Widget_Picker.name');
+  assert.ok(fr.notes.includes("The text is this row's French translation."));
+});
+
+test('messaging component page: its own text is Salesforce text; components not read give the Workbench as context', () => {
+  assert.equal(run('API Name', compPage).results[0].key, 'sfdctext:messagingComponentPage');
+  const r = run('Blue Widget', compPage, { ...org, messagingComponents: null, messagingUnread: 'Retrieve failed' }).results[0];
+  assert.equal(r.key, 'area:messagingComponent');
+  assert.equal(r.confidence, 'context');
+  assert.equal(r.notes[0], 'The messaging components were not read: Retrieve failed');
+});
+
+// ---------- the agent's conversation ----------
+
+const chatBots = [{ Id: BOT_ID, DeveloperName: 'SFTL_Helper', MasterLabel: 'SFTL Helper' }];
+
+test('conversation: a message the customer typed is record data', () => {
+  const r = run('Where is my blue widget?', conversation('person', 'SFTL Test Customer')).results[0];
+  assert.equal(r.key, 'chat:personMessage');
+  assert.equal(r.source, SOURCE.NOT_TRANSLATABLE);
+  assert.equal(r.confidence, 'confirmed');
+  assert.equal(r.title, 'Record data: a message the customer typed');
+});
+
+test('conversation: a message the agent typed is record data (its sender is no bot)', () => {
+  const r = run('Hello, I can help you with your widget.', conversation('outbound', 'Ana Agent'), { ...org, chatBots }).results[0];
+  assert.equal(r.key, 'chat:personMessage');
+  assert.equal(r.title, 'Record data: a message the agent typed');
+});
+
+test("conversation: the bot's message, in English or French, names its Dialog Translations row", () => {
+  const o = { ...org, chatBots };
+  assert.equal(run('Your widget is on its way and will arrive in three days.', conversation('outbound', 'SFTL Helper'), o).results[0].key, 'bot:SFTL_Helper.Track_Widget.m2a1b2c3');
+  const fr = run('Votre widget est en route et arrivera dans trois jours.', conversation('outbound', 'SFTL Helper'), o).results[0];
+  assert.equal(fr.key, 'bot:SFTL_Helper.Track_Widget.m2a1b2c3');
+  assert.equal(fr.goto.page, 'botTranslations');
+});
+
+test('conversation: a messaging component sent by the bot names its Workbench row (no component Id there)', () => {
+  const r = run("Pour quel widget avez-vous besoin d'aide ?", conversation('outbound', 'SFTL Helper'), { ...org, chatBots }).results[0];
+  assert.equal(r.key, 'msgcomp:SFTL_Widget_Picker.Constants.Title');
+  assert.equal(r.goto.messageDef, null);
+  assert.equal(r.goto.messageDefLabel, 'SFTL Widget Picker');
+});
+
+test("conversation: a bot text not in its dialogs, Salesforce's notices, and the sender line", () => {
+  const ctx = run('Your order 00012 ships today.', conversation('outbound', 'SFTL Helper'), { ...org, chatBots }).results[0];
+  assert.equal(ctx.key, 'area:conversation');
+  assert.equal(ctx.title, 'A message the bot SFTL Helper sent');
+  assert.equal(run('Chat started', conversation('system', null)).results[0].key, 'sfdctext:conversation');
+  const meta = run('SFTL Helper • 6:44 AM', conversation('outbound', 'SFTL Helper', 'meta')).results[0];
+  assert.equal(meta.key, 'chat:meta');
+  assert.equal(meta.source, SOURCE.NOT_TRANSLATABLE);
+});
