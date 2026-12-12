@@ -280,17 +280,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       args: [msg.id],
       func: (id) => {
         try {
+          // The grid on the page: its view's body is in the document (a hidden or old grid's is not).
           let grid = null;
           window.Ext.ComponentMgr.all.each((c) => {
-            if (!grid && c.getStore && c.getStore() && c.getView) grid = c;
+            if (!grid && c.getStore && c.getStore() && c.getView && document.contains(c.getView().mainBody?.dom)) grid = c;
           });
-          return grid ? grid.getStore().findBy((r) => String(r.data?.id || '').slice(0, 15) === id.slice(0, 15)) : null;
+          if (!grid) return null;
+          const store = grid.getStore();
+          const idOf = (r) => String(r.data?.id || r.id || '');
+          // No record holds a record Id: the row cannot be found by Id (null: content.js matches the text).
+          if (!store.getRange().some((r) => /^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$/.test(idOf(r)))) return null;
+          return { index: store.findBy((r) => idOf(r).slice(0, 15) === id.slice(0, 15)), count: store.getCount() };
         } catch {
           return null;
         }
       },
     })
-    .then(([r] = []) => sendResponse({ index: typeof r?.result === 'number' ? r.result : null }))
+    .then(([r] = []) => sendResponse(typeof r?.result?.index === 'number' ? r.result : { index: null }))
     .catch(() => sendResponse({ index: null }));
   return true;
 });

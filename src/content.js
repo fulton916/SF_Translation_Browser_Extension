@@ -1878,7 +1878,8 @@
   async function gridRowById(id, rows) {
     const res = await ask({ type: 'sftl:wbRowIndex', id }).catch(() => null);
     const i = res?.index;
-    if (typeof i !== 'number') return null;
+    // The store and the page's rows must be the same grid: else the index could mark another row.
+    if (typeof i !== 'number' || res.count !== rows.length) return null;
     if (i < 0) return { absent: true };
     return rows[i] ? { row: rows[i] } : null;
   }

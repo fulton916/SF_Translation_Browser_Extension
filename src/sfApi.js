@@ -543,9 +543,15 @@ export function loadForecastColumns(session, { refresh = false } = {}) {
  * (dev org, Dec 2026: ParentId = the version, Language, Value only), so its Value is kept per version. Pure.
  */
 export function groupPrompts(prompts, versions, local) {
+  // A republished prompt keeps its older versions: only the newest version of each step is shown.
+  const newest = new Map();
+  for (const v of versions || []) {
+    const k = `${v.ParentId}.${v.StepNumber ?? ''}`;
+    if (!newest.has(k) || (v.VersionNumber ?? 0) > (newest.get(k).VersionNumber ?? 0)) newest.set(k, v);
+  }
   return (prompts || []).map((p) => ({
     ...p,
-    versions: (versions || [])
+    versions: [...newest.values()]
       .filter((v) => v.ParentId === p.Id)
       .map((v) => ({ ...v, translations: (local || []).filter((l) => l.ParentId === v.Id).map((l) => ({ Language: l.Language, Value: l.Value })) })),
   }));
@@ -569,7 +575,7 @@ export function loadPrompts(session, { refresh = false } = {}) {
     const prompts = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none);
     if (!prompts.length) return [];
     const [versions, local] = await Promise.all([
-      queryAll(session, 'SELECT Id, ParentId, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber FROM PromptVersion').catch(none),
+      queryAll(session, 'SELECT Id, ParentId, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber FROM PromptVersion').catch(none),
       queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(none),
     ]);
     return groupPrompts(prompts, versions, local);

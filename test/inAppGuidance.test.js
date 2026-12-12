@@ -5,7 +5,7 @@
 // content.js sends for the real element paths; names and Ids are made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { locate, detectAreas, SOURCE } from '../src/locator.js';
+import { locate, detectAreas, needsOrgWideSearch, SOURCE } from '../src/locator.js';
 import { groupPrompts, loadPrompts } from '../src/sfApi.js';
 
 const version = (Id, ParentId, fields, translations = []) => ({ Id, ParentId, Title: null, Header: null, Body: null, ActionButtonLabel: null, DismissButtonLabel: null, StepNumber: null, ...fields, translations });
@@ -184,4 +184,40 @@ test('groupPrompts and loadPrompts: versions and translations under their prompt
   assert.equal(urls.length, 3);
   globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'Prompt\' is not supported.","errorCode":"INVALID_TYPE"}]' });
   assert.deepEqual(await loadPrompts({ host: 'iag-none.my.salesforce.com', sid: 's' }), []);
+});
+
+test('a title, body or header of the org prompt not read as typed: still that part of the prompt showing', () => {
+  // A rich-text body with a list reads differently on the page than its text: the prompt title says whose it is.
+  const r = run('Check the gadget color first. One. Two.', floating('body')).results[0];
+  assert.equal(r.key, 'prompt:0bt000000000001AAA.body');
+  assert.equal(r.source, SOURCE.WORKBENCH);
+  assert.equal(r.confidence, 'exact');
+  assert.equal(r.goto.rowId, '0bt000000000001AAA');
+  // A button text no prompt has stays Salesforce text (a walkthrough's Next is the action button).
+  assert.equal(run('Next', floating('action')).results[0].source, SOURCE.SALESFORCE);
+});
+
+test('inside a prompt, no card of another kind is confirmed; no org-wide search', () => {
+  // A field on the list's object with the prompt title's words (the prompt shows on the Account list).
+  const describes = [{ name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false, fields: [{ name: 'Gadget_Tip__c', label: 'Gadget tip', type: 'string', custom: true }] }];
+  const located = locate({ text: 'Gadget tip', org, describes, hints: floating('title'), listObject: 'Account' });
+  const confirmed = located.results.filter((r) => r.confidence === 'confirmed').map((r) => r.key);
+  assert.deepEqual(confirmed, ['prompt:0bt000000000001AAA.title']);
+  assert.equal(needsOrgWideSearch({ ...located, results: [] }, 'Gadget tip'), false);
+});
+
+test('groupPrompts: only the newest version of each step; a single-step prompt with two versions is no walkthrough', () => {
+  const rows = [
+    { Id: '0bs000000000009AAA', DeveloperName: 'Tip', MasterLabel: 'Tip', NamespacePrefix: null },
+  ];
+  const versions = [
+    { Id: '0bt000000000091AAA', ParentId: '0bs000000000009AAA', Title: 'Tip title', DismissButtonLabel: 'Got it', StepNumber: null, VersionNumber: 1 },
+    { Id: '0bt000000000092AAA', ParentId: '0bs000000000009AAA', Title: 'Tip title', DismissButtonLabel: 'Got it', StepNumber: null, VersionNumber: 2 },
+  ];
+  const grouped = groupPrompts(rows, versions, []);
+  assert.deepEqual(grouped[0].versions.map((v) => v.Id), ['0bt000000000092AAA']);
+  const r = run('Got it', floating('dismiss', 'Tip title'), { ...org, customLabels: [], prompts: grouped }).results[0];
+  assert.equal(r.confidence, 'confirmed');
+  assert.equal(r.goto.rowId, '0bt000000000092AAA');
+  assert.equal(r.title, 'In-App Guidance prompt Tip');
 });

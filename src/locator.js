@@ -2183,7 +2183,7 @@ function versionHasTitle(v, n) {
   return !!n && [v.Title, ...(v.translations || []).map((t) => t.Value)].some((x) => x && promptNorm(x) === n);
 }
 
-const isWalkthrough = (p, v) => v.StepNumber != null || (p.versions || []).length > 1;
+const isWalkthrough = (p, v) => v.StepNumber != null;
 
 /**
  * The org's prompt texts equal to the text: [{ p, v, part, language }]. A master text is matched in the part
@@ -2261,7 +2261,7 @@ function addPromptResults(org, needle, hints, results, add) {
   // Field labels, object names… with the same words are coincidences: the marker says this is a prompt.
   const sameWordsOnly = () => {
     for (const r of results) {
-      if (r.confidence !== 'exact') continue;
+      if (r.confidence !== 'exact' && r.confidence !== 'confirmed') continue;
       r.confidence = 'partial';
       r.notes = ['Same words only: this is In-App Guidance prompt text.', ...(r.notes || [])];
     }
@@ -2289,8 +2289,15 @@ function addPromptResults(org, needle, hints, results, add) {
     for (const h of hits) add(promptResult(org, h, hits.length === 1 ? 'confirmed' : 'exact'));
     return;
   }
-  // No org prompt has this text. Its title still shows whether the prompt is the org's (a walkthrough's Next).
+  // No org prompt has this text. Its title still shows whether the prompt is the org's.
   const orgPrompt = title ? org.prompts.find((p) => (p.versions || []).some((v) => versionHasTitle(v, title))) : null;
+  // A title, body or header of the org's prompt is the admin's text, even when it is not read as typed (rich text
+  // with a list or link, an edit made after the prompts were read): that part's row of the step showing.
+  if (orgPrompt && ['title', 'body', 'header'].includes(part)) {
+    const v = orgPrompt.versions.find((x) => versionHasTitle(x, title));
+    add(promptResult(org, { p: orgPrompt, v, part, language: null }, 'exact'));
+    return;
+  }
   if (orgPrompt) {
     add(salesforceTextResult('sfdctext:inAppGuidance', 'confirmed', {
       subtitle: `Text Salesforce adds to your org's prompt ${orgPrompt.MasterLabel || orgPrompt.DeveloperName} (walkthrough buttons Next, Back, Done)`,
@@ -3136,6 +3143,8 @@ const MAX_ORG_WIDE = 5;
 export function needsOrgWideSearch(located, text) {
   if (!normalize(text)) return false;
   if ((located?.areas || []).includes('layoutSection')) return true;
+  // In-App Guidance prompt text is never a layout, button or flow text (#139).
+  if ((located?.areas || []).includes('inAppGuidance')) return false;
   return !(located?.results || []).some((r) => r.confidence === 'confirmed');
 }
 
