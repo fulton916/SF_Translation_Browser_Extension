@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
@@ -179,18 +179,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         args: [msg.rowId.slice(0, 15)],
         func: (id) => {
           try {
+            // The grid on the page: its view's body is in the document (a hidden or old grid's is not, #139).
             let grid = null;
             window.Ext?.ComponentMgr?.all?.each((c) => {
-              if (!grid && typeof c.getStore === 'function' && c.getStore() && typeof c.getView === 'function') grid = c;
+              if (!grid && typeof c.getStore === 'function' && c.getStore() && typeof c.getView === 'function' && document.contains(c.getView().mainBody?.dom)) grid = c;
             });
             if (!grid) return null;
-            return grid.getStore().getRange().findIndex((r) => String(r.data?.id || '').slice(0, 15) === id);
+            const range = grid.getStore().getRange();
+            const idOf = (r) => String(r.data?.id || r.id || '');
+            // No record holds a record Id: the row cannot be found by Id (null: content.js matches the text).
+            if (!range.some((r) => /^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/.test(idOf(r)))) return null;
+            return { index: range.findIndex((r) => idOf(r).slice(0, 15) === id), count: range.length };
           } catch {
             return null;
           }
         },
       })
-      .then(([r]) => sendResponse({ index: typeof r?.result === 'number' ? r.result : null }), () => sendResponse({ index: null }));
+      .then(([r]) => sendResponse(typeof r?.result?.index === 'number' ? r.result : { index: null }), () => sendResponse({ index: null }));
     return true;
   }
   // Guided Remove (issue #102): the Translate page at one Workbench translation, with the steps to clear it.
@@ -732,6 +737,15 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
+  // In-App Guidance prompt (issue #139): the org's own prompts and their translations. Not read: the panel says
+  // where an org's prompt is translated, as context, and does not call the text Salesforce's.
+  let prompts = null;
+  if (areas.has('inAppGuidance')) {
+    prompts = await loadPrompts(session, { refresh }).catch((e) => {
+      warnings.push(`In-App Guidance prompts not read: ${e.message || e}`);
+      return null;
+    });
+  }
   // Viewing another language: a renamed metric's tile shows its translation (Translation Workbench), which
   // PipelineInspMetricConfig never holds. Read it only when the org has a renamed metric.
   let pipelineMetricTranslations = null;
@@ -742,7 +756,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, prompts, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).

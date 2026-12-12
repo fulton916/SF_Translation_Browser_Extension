@@ -537,6 +537,52 @@ export function loadForecastColumns(session, { refresh = false } = {}) {
 }
 
 /**
+ * Prompt rows + PromptVersion rows + PromptVersionLocalization rows → the org's In-App Guidance prompts:
+ * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, Title, Header, Body, ActionButtonLabel,
+ * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A localization row names no field
+ * (dev org, Dec 2026: ParentId = the version, Language, Value only), so its Value is kept per version. Pure.
+ */
+export function groupPrompts(prompts, versions, local) {
+  // A republished prompt keeps its older versions: only the newest version of each step is shown.
+  const newest = new Map();
+  for (const v of versions || []) {
+    const k = `${v.ParentId}.${v.StepNumber ?? ''}`;
+    if (!newest.has(k) || (v.VersionNumber ?? 0) > (newest.get(k).VersionNumber ?? 0)) newest.set(k, v);
+  }
+  return (prompts || []).map((p) => ({
+    ...p,
+    versions: [...newest.values()]
+      .filter((v) => v.ParentId === p.Id)
+      .map((v) => ({ ...v, translations: (local || []).filter((l) => l.ParentId === v.Id).map((l) => ({ Language: l.Language, Value: l.Value })) })),
+  }));
+}
+
+const promptCache = new Map();
+
+/**
+ * The org's own In-App Guidance prompts and walkthroughs (Setup → In-App Guidance), with every translation
+ * (Translation Workbench → Prompt Version). REST answers (dev org, Dec 2026, issue #139); the prompts Salesforce
+ * ships (standard__…) are not returned. A walkthrough has one PromptVersion per step (StepNumber 1, 2…). An org
+ * without In-App Guidance has no such object: an empty list.
+ */
+export function loadPrompts(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(promptCache, session.host, refresh, async () => {
+    const prompts = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none);
+    if (!prompts.length) return [];
+    const [versions, local] = await Promise.all([
+      queryAll(session, 'SELECT Id, ParentId, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber FROM PromptVersion').catch(none),
+      queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(none),
+    ]);
+    return groupPrompts(prompts, versions, local);
+  });
+}
+
+/**
  * Identifiers of a record page's tabs that are the Translations tab: the standard title key
  * Standard.Tab.translations, or a title an admin typed as "Translations" (the same text in every language). Pure.
  */

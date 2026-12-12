@@ -211,6 +211,7 @@
     hints.tags = [...new Set(hints.tags)];
     hints.auraClasses = [...new Set(hints.auraClasses)];
     hints.dialogTitle = dialogTitle(path);
+    Object.assign(hints, promptHints(path));
     hints.analytics = analyticsTarget(path);
     // On a field's error message: its text, not a nearby label (dev org: hovering the message gave "Paint Color").
     // Its first line is the field label for screen readers (an assistive span): skipped.
@@ -351,6 +352,47 @@
   const isAssistive = (el) => /\b(slds-assistive-text|assistiveText)\b/.test(typeof el.className === 'string' ? el.className : '');
   // Text without the assistive spans inside the element, when it has other text (src/pointerTarget.js).
   const visibleText = (el) => (globalThis.sftlPointer?.visibleText ? globalThis.sftlPointer.visibleText(el) : (el.innerText || '').trim());
+
+  /**
+   * In-App Guidance prompt around the target (dev org, checked live Dec 2026, issue #139), in any language:
+   * - floating prompt or walkthrough step: one-floating-panel-content > section.slds-popover_prompt; title
+   *   h2.slds-popover_prompt__heading, body lightning-formatted-rich-text.body, action a.footerAction or
+   *   lightning-button.footerAction (a walkthrough's Next), dismiss lightning-button.dismiss, step count
+   *   div.progress-indicator ("Step 1 of 2");
+   * - docked prompt: div[role=dialog].slds-docked-composer holding force-declarative-docked-content; header
+   *   h2.panelTitle (outside that element), title h3.header, body and action as above.
+   * Returns { prompt: 'floating' | 'docked' | null, promptPart, promptTitle } (the prompt's title tells two prompts
+   * with the same button text apart).
+   */
+  function promptHints(path) {
+    const none = { prompt: null, promptPart: null, promptTitle: null };
+    const cls = (el) => (typeof el.className === 'string' ? el.className : '');
+    const tagOf = (el) => String(el.tagName || '').toLowerCase();
+    const floating = path.find((el) => tagOf(el) === 'one-floating-panel-content');
+    const content = path.find((el) => tagOf(el) === 'force-declarative-docked-content');
+    const composer = path.find((el) => el.getAttribute?.('role') === 'dialog' && /\bslds-docked-composer\b/.test(cls(el)));
+    const docked = !floating && (content || composer?.querySelector('force-declarative-docked-content'));
+    if (floating && !path.some((el) => /\bslds-popover_prompt\b/.test(cls(el)))) return none;
+    if (!floating && !docked) return none;
+    let part = null;
+    for (const el of path.slice(0, 12)) {
+      const c = cls(el);
+      const t = tagOf(el);
+      if (/\bslds-popover_prompt__heading\b/.test(c) || (docked && t === 'h3' && /\bheader\b/.test(c))) part = 'title';
+      else if (t === 'lightning-formatted-rich-text' && /\bbody\b/.test(c)) part = 'body';
+      else if (/\bfooterAction\b/.test(c)) part = 'action';
+      else if (/\bdismiss\b/.test(c) && /^(lightning-button|button)$/.test(t)) part = 'dismiss';
+      else if (/\bprogress-indicator\b/.test(c) || /^floating-panel-content-steps-/.test(el.id || '')) part = 'steps';
+      else if (docked && t === 'h2' && /\bpanelTitle\b/.test(c)) part = 'header';
+      if (part) break;
+    }
+    const findIn = (el, pred) => deepFind(pred, el) || (el.shadowRoot ? deepFind(pred, el.shadowRoot) : null);
+    const heading = floating
+      ? findIn(floating, (e) => /\bslds-popover_prompt__heading\b/.test(cls(e)))
+      : findIn(docked, (e) => tagOf(e) === 'h3' && /\bheader\b/.test(cls(e)));
+    const promptTitle = (heading?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+    return { prompt: floating ? 'floating' : 'docked', promptPart: part, promptTitle };
+  }
 
   function elementText(path) {
     for (const el of path.slice(0, 6)) {
@@ -501,7 +543,7 @@
     actions.append(...placeActions(r));
     if (r.copy) {
       actions.append(
-        button(`Copy ${r.copy.length > 28 ? 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
+        button(`Copy ${r.copy.length > 28 ? r.copyLabel || 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
           navigator.clipboard.writeText(r.copy).then(() => (ev.target.textContent = 'Copied'));
         })
       );
@@ -1958,8 +2000,10 @@
       // `withCell`: another cell of the row (a flow grid's Screen, Choice or element column), for rows of the same text.
       const other = withCell && norm(withCell);
       if (byId) {
-        const index = (await ask({ type: 'sftl:gridRowIndex', rowId }).catch(() => null))?.index;
-        if (typeof index !== 'number') byId = false;
+        const res = await ask({ type: 'sftl:gridRowIndex', rowId }).catch(() => null);
+        const index = res?.index;
+        // The store and the page's rows must be the same grid: else the index could mark another row (#139).
+        if (typeof index !== 'number' || res.count !== rows.length) byId = false;
         else if (index >= 0 && rows[index]) return rows[index];
       }
       // No Id search and no text to look for: nothing to page through.
