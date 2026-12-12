@@ -212,12 +212,17 @@
     hints.auraClasses = [...new Set(hints.auraClasses)];
     hints.dialogTitle = dialogTitle(path);
     Object.assign(hints, promptHints(path));
+    Object.assign(hints, chatHints(path));
     hints.analytics = analyticsTarget(path);
     // On a field's error message: its text, not a nearby label (dev org: hovering the message gave "Paint Color").
     // Its first line is the field label for screen readers (an assistive span): skipped.
     let text = (errorEl && visibleText(errorEl).split('\n')[0].trim()) || elementText(path);
     // A chart has no text under the pointer (it is drawn): the lookup is about the chart, named by its title.
     if (hints.analytics?.canvas && hints.analytics.chartTitle) text = hints.analytics.chartTitle;
+    // The bot builder's Step Properties shows a message in a textarea: its text is the value, not page text
+    // (the lookup read the field name "*Message" above it).
+    const box = path[0];
+    if (hints.chat === 'bot' && hints.chatPart === 'message' && box?.tagName === 'TEXTAREA' && box.value.trim()) text = box.value.trim().slice(0, 1000);
     // The (i) icon's own text is the assistive "Help <label>", worded in the language you view ("Aide sur
     // <label>" in French). Send the help text itself and the field label instead (helpIconTexts).
     if (hints.helpIcon) {
@@ -392,6 +397,67 @@
       : findIn(docked, (e) => tagOf(e) === 'h3' && /\bheader\b/.test(cls(e)));
     const promptTitle = (heading?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
     return { prompt: floating ? 'floating' : 'docked', promptPart: part, promptTitle };
+  }
+
+  /**
+   * Chatbots and messaging (issue #140), by page marker, in any language (scratch org with Chatbot + LiveMessage,
+   * checked live Dec 2026):
+   * - Einstein Bot Builder (/chatbots/botBuilder.app, its address names botId, versionId, dialogId): a message on the
+   *   canvas is in builder_service_chatbots-step-preview-message, in Step Properties in
+   *   builder_service_chatbots-message-step-properties (its div.slds-textarea; the field name above it is the
+   *   builder's); a dialog name is a tr.row-is-dialog of the dialog list, or the dialog's heading
+   *   (div.slds-item_detail in the canvas header); the Dialog Translations tab is a grid whose cells
+   *   carry the column name in data-label (the last column is the language). Anything else is the builder's own text.
+   * - A messaging component's page (/scrt_setup/messagingComponent.app?id=1md…): its name is the h1 of
+   *   scrt_setup-messaging-component-builder-header.
+   * - The agent's conversation (a messaging session's or chat transcript's Conversation tab, the console's chat):
+   *   li.slds-chat-listitem in runtime_service_liveagentConversationData; li.slds-chat-listitem_inbound is what the
+   *   customer typed, li.slds-chat-listitem_outbound what the bot, an automatic message or an agent sent (the name
+   *   before "•" in .slds-chat-message__meta says who), li.slds-chat-listitem_bookend and other items are
+   *   Salesforce's notices ("Chat started"). The meta line is the sender's name and the time.
+   * Returns { chat, chatPart, chatDialogId, chatComponent, chatComponentId, chatSender, chatSenderName }.
+   */
+  function chatHints(path) {
+    const none = { chat: null, chatPart: null, chatDialogId: null, chatComponent: null, chatComponentId: null, chatSender: null, chatSenderName: null };
+    const cls = (el) => (typeof el.className === 'string' ? el.className : '');
+    const tagOf = (el) => String(el.tagName || '').toLowerCase();
+    const has = (pred) => path.some(pred);
+    const item = path.find((el) => tagOf(el) === 'li' && /\bslds-chat-listitem\b/.test(cls(el)));
+    if (item && has((el) => /\bruntime_service_liveagentConversationData\b/.test(el.getAttribute?.('data-aura-class') || '') || /\bslds-chat-list\b/.test(cls(el)))) {
+      const c = cls(item);
+      const meta = item.querySelector('.slds-chat-message__meta');
+      const senderName = (meta?.textContent || '').split('•')[0].replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+      const onMeta = has((el) => /\bslds-chat-message__meta\b/.test(cls(el)));
+      const sender = /\bslds-chat-listitem_inbound\b/.test(c) ? 'person' : /\bslds-chat-listitem_outbound\b/.test(c) ? 'outbound' : 'system';
+      return { ...none, chat: 'conversation', chatPart: onMeta ? 'meta' : 'message', chatSender: sender, chatSenderName: sender === 'system' ? null : senderName };
+    }
+    if (location.pathname === '/scrt_setup/messagingComponent.app') {
+      const header = deepFind((e) => tagOf(e) === 'scrt_setup-messaging-component-builder-header');
+      const h1 = header && (deepFind((e) => tagOf(e) === 'h1', header.shadowRoot || header) || deepFind((e) => tagOf(e) === 'h1', header));
+      const id = new URLSearchParams(location.search).get('id');
+      return {
+        ...none,
+        chat: 'messagingComponent',
+        chatComponent: (h1?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null,
+        chatComponentId: /^[a-zA-Z0-9]{15,18}$/.test(id || '') ? id : null,
+      };
+    }
+    if (location.pathname !== '/chatbots/botBuilder.app' && !has((el) => tagOf(el).startsWith('builder_service_chatbots'))) return none;
+    const hash = new URLSearchParams(location.hash.split('?')[1] || '');
+    const dialogId = /^[a-zA-Z0-9]{15,18}$/.test(hash.get('dialogId') || '') ? hash.get('dialogId') : null;
+    let part = 'builder';
+    if (has((el) => tagOf(el) === 'builder_service_chatbots-step-preview-message')) part = 'message';
+    else if (has((el) => tagOf(el) === 'builder_service_chatbots-message-step-properties') && has((el) => /\bslds-textarea\b/.test(cls(el)) || tagOf(el) === 'lightning-formatted-rich-text')) part = 'message';
+    else if (has((el) => tagOf(el) === 'tr' && /\brow-is-dialog\b/.test(cls(el)))) part = 'dialog';
+    else if (has((el) => /\bslds-item_detail\b/.test(cls(el))) && has((el) => /\bslds-card__header\b/.test(cls(el)))) part = 'dialog';
+    else {
+      // A cell of the Dialog Translations tab: the language column holds the bot's text, the others are the builder's.
+      const td = path.find((el) => tagOf(el) === 'td' || (tagOf(el) === 'th' && el.getAttribute('scope') === 'row'));
+      const row = td?.parentElement;
+      if (td && tagOf(row) === 'tr' && !row.closest('table.slds-tree') && [...row.cells].filter((c) => c.getAttribute('data-label')).pop() === td) part = 'translation';
+    }
+    // The dialog list names a dialog by its row: the Id of the dialog pointed at is not on the page, only the open one's.
+    return { ...none, chat: 'bot', chatPart: part, chatDialogId: part === 'dialog' && !has((el) => tagOf(el) === 'tr') ? dialogId : part === 'dialog' ? null : dialogId };
   }
 
   function elementText(path) {
@@ -1212,6 +1278,7 @@
         'Custom Labels': 'b-label',
         'Rename Tabs and Labels': 'b-rename',
         'Translation Workbench': 'b-workbench',
+        'Einstein Bot Builder': 'b-workbench',
         'Workbench Override (package)': 'b-override',
         'Data Translation (record data)': 'b-data',
         'Custom translation object': 'b-data',
@@ -1419,7 +1486,7 @@
 
   // A standard object's rename page, and a custom object's (one page, no Step 2).
   const RENAME_EDIT_PAGES = /^\/(_ui\/common\/i18n\/RenameTabStageManager|_ui\/core\/i18n\/entity\/RenameEntityUi\/e)/;
-  const AUTOFILL_PAGES = /^\/(i18n\/(TranslationWorkbench|LabelWorkbenchOverride)\.apexp|_ui\/common\/i18n\/RenameTabStageManager|_ui\/core\/i18n\/entity\/RenameEntityUi\/e|ui\/setup\/RenameTabPage|01j\w*\/e|lightning\/r\/)/;
+  const AUTOFILL_PAGES = /^\/(chatbots\/botBuilder\.app|i18n\/(TranslationWorkbench|LabelWorkbenchOverride)\.apexp|_ui\/common\/i18n\/RenameTabStageManager|_ui\/core\/i18n\/entity\/RenameEntityUi\/e|ui\/setup\/RenameTabPage|01j\w*\/e|lightning\/r\/)/;
   if (AUTOFILL_PAGES.test(location.pathname)) {
     chrome.runtime.sendMessage({ type: 'sftl:pending' }, (p) => {
       if (chrome.runtime.lastError || !p) return;
@@ -1464,11 +1531,117 @@
   async function runAutofill(p) {
     const path = location.pathname;
     if (p.page === 'workbench' && /^\/i18n\/(TranslationWorkbench|LabelWorkbenchOverride)/.test(path)) return fillWorkbench(p);
+    if (p.page === 'botTranslations' && path === '/chatbots/botBuilder.app' && window.top === window) return fillBotTranslations(p);
     if (p.page === 'dataTranslation' && path.startsWith('/lightning/r/') && window.top === window) return fillDataTranslation(p);
     if (p.page === 'labelNew' && path.startsWith('/01j/e')) return fillLabelNew(p);
     if (p.page === 'labelEdit' && /^\/01j\w+\/e/.test(path)) return fillLabelEdit();
     if (p.page === 'renameHome' && path.startsWith('/ui/setup/RenameTabPage')) return fillRenameHome(p);
     if (RENAME_EDIT_PAGES.test(path)) return fillRenameStage(p);
+  }
+
+  /**
+   * Go to translation of a bot's text (#140): the dialog's Dialog Translations tab is open (its address). Pick the
+   * language in the builder's language list, then mark the row. The list shows the bot's languages, named in the
+   * language you view Salesforce in; its first option is the primary language. The rows are the dialog's name, then
+   * its messages in order (scratch org, Dec 2026). The row is found by its translation when it has one in that
+   * language, else by its place; when the tab has another number of rows than the saved dialog, the toast says so.
+   * Nothing is saved.
+   */
+  async function fillBotTranslations(p) {
+    const tagOf = (e) => String(e?.tagName || '').toLowerCase();
+    const all = (sel, root = document) => deepAll(sel, root);
+    const shown = (e) => e.getClientRects().length > 0;
+    const options = () => all('[role="option"]').filter(shown);
+    const inside = (host, el) => {
+      for (let x = el; x; x = x.parentNode || x.host) if (x === host) return true;
+      return false;
+    };
+    // The language's names in the languages the page may use: its full name ("Portuguese (Brazil)") and, for
+    // a regional code, its base name ("Portuguese"), tried only when no option has the full name.
+    const names = (code, base) => {
+      const out = [];
+      for (const ui of [document.documentElement.lang, navigator.language, 'en']) {
+        try {
+          out.push(new Intl.DisplayNames([ui || 'en'], { type: 'language' }).of(base ? code.split('_')[0] : code.replace('_', '-')));
+        } catch {
+          // An unknown language code: its name is not known.
+        }
+      }
+      return [...new Set(out.filter(Boolean).map(norm))];
+    };
+    const want = p.lang ? names(p.lang, false) : [];
+    let langLabel = p.lang;
+    try {
+      langLabel = new Intl.DisplayNames([document.documentElement.lang || navigator.language || 'en'], { type: 'language' }).of(String(p.lang).replace('_', '-')) || p.lang;
+    } catch {
+      // An unknown language code: shown as the code.
+    }
+    const wantBase = p.lang ? names(p.lang, true) : [];
+    await waitFor(() => all('lightning-combobox').length > 0, 30000);
+    await quiet(1000, 15000);
+    const pickOption = (opts) =>
+      opts.find((o) => want.includes(norm(o.textContent))) ||
+      opts.find((o) => wantBase.some((n) => norm(o.textContent) === n || norm(o.textContent).startsWith(`${n} `)));
+    let picked = false;
+    let primaryOnly = false;
+    if (want.length) {
+      for (const box of all('lightning-combobox')) {
+        const btn = all('[role="combobox"], button, input', box.shadowRoot || box)[0] || all('[role="combobox"], button, input', box)[0];
+        if (!btn || norm(btn.textContent || btn.value).match(/^(detail|dialogs)$/)) continue;
+        // Opened even when it shows the language already: its first option tells the primary language.
+        btn.click();
+        await sleep(600);
+        const opts = options().filter((o) => inside(box, o));
+        const hit = pickOption(opts);
+        if (hit) {
+          // The first option is the primary language: there is nothing to translate in it.
+          if (opts[0] === hit) {
+            primaryOnly = true;
+            btn.click();
+          } else {
+            hit.click();
+            picked = true;
+          }
+          break;
+        }
+        btn.click();
+        await sleep(300);
+      }
+    }
+    if (primaryOnly) {
+      toast(`${langLabel} is the primary language of this bot: change the text itself on the Dialog Details tab.`, true);
+      return finish();
+    }
+    // The tab is the address; a language change can move the builder back to Dialog Details.
+    if (!/\/dialogs\/translations/.test(location.hash)) {
+      const tab = all('a[role="tab"], [role="tab"]').find((t) => /translations/i.test(t.getAttribute('data-tab-value') || t.id || '') || /translation/i.test(t.textContent));
+      tab?.click();
+    }
+    // The grid's rows: cells named by their column (td[data-label]), outside the dialog list (table.slds-tree,
+    // tr.row-is-dialog), whose rows carry column names too.
+    const rows = () =>
+      all('tbody tr').filter((r) => shown(r) && !r.closest('table.slds-tree') && !/\brow-is-dialog\b/.test(r.className) && [...r.cells].some((c) => c.getAttribute('data-label')));
+    await waitFor(() => rows().length > 0, 15000).catch(() => null);
+    await quiet(800, 8000);
+    const list = rows();
+    const langCell = (r) => [...r.cells].filter((c) => c.getAttribute('data-label')).pop();
+    // Its translation names the row for sure; else its place, checked against the saved dialog's row count.
+    const byText = p.translation ? list.find((r) => norm(langCell(r)?.textContent) === norm(p.translation)) : null;
+    const row = byText || list[p.rowIndex] || null;
+    const warnings = [];
+    if (!byText && row && p.rowCount && list.length !== p.rowCount) {
+      warnings.push(`This tab shows ${list.length} rows and the saved dialog has ${p.rowCount}: the row is marked by its place, so compare its Dialog Step Type and text before you type.`);
+    }
+    if (!picked) warnings.push(p.lang ? `${langLabel} is not a language of this bot: add it in the bot's Overview → Languages, or pick another in the language list.` : 'Pick the language you translate into in the language list.');
+    if (row) {
+      mark(row, false, true);
+      const cell = langCell(row);
+      if (cell) pointAt(cell);
+      toast(`Found the ${p.rowType === 'Dialog' ? 'dialog name' : 'message'} "${String(p.text || '').slice(0, 60)}" (marked). Double-click its translation cell, type the translation, then Save.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length > 0);
+    } else {
+      toast(`The Dialog Translations tab is open, but row ${p.rowIndex + 1} is not there. Find "${String(p.text || '').slice(0, 60)}" yourself. ${warnings.join(' ')}`, true);
+    }
+    finish();
   }
 
   async function fillLabelNew(p) {
@@ -1645,6 +1818,14 @@
       await waitFor(() => q('crtEntSelect'), 5000).catch(() => null);
       if (!(await choose(q, 'crtEntSelect', [p.crtEntity]))) warnings.push('Pick "Custom Report Type" in the second list.');
     }
+    // Messaging Component (#140): a second list picks the component (option value: its 1md Id), a third its name
+    // or its Constant Values.
+    if (p.messageDefPart) {
+      await waitFor(() => q('messageDefSelect'), 5000).catch(() => null);
+      if (!(await choose(q, 'messageDefSelect', [p.messageDef].filter(Boolean), [p.messageDefLabel]))) warnings.push(`Pick "${p.messageDefLabel}" in the Messaging Component list.`);
+      await waitFor(() => q('messageDefCompSelect'), 5000).catch(() => null);
+      if (!(await choose(q, 'messageDefCompSelect', [p.messageDefPart]))) warnings.push('Pick the part in the list after the messaging component.');
+    }
     // Flow lists that could not be set: the row search below has nothing to find, so the toast says so.
     let flowStop = null;
     if (p.flow) {
@@ -1694,6 +1875,10 @@
       if (langSet) await choose(q, 'langSelect', [p.lang]);
       await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]);
       if (p.crtEntity) await choose(q, 'crtEntSelect', [p.crtEntity]);
+      if (p.messageDefPart) {
+        await choose(q, 'messageDefSelect', [p.messageDef].filter(Boolean), [p.messageDefLabel]);
+        await choose(q, 'messageDefCompSelect', [p.messageDefPart]);
+      }
       if (p.aspect) await choose(q, 'aspectSelect', [p.aspect]);
     }
 
@@ -1853,6 +2038,15 @@
   }
 
   /** querySelector that also looks inside shadow roots (Lightning components). */
+  /** Every element matching `sel`, inside shadow roots too (the bot builder's lists and grid are in them, #140). */
+  function deepAll(sel, root = document, out = []) {
+    for (const e of root.querySelectorAll('*')) {
+      if (e.matches(sel)) out.push(e);
+      if (e.shadowRoot) deepAll(sel, e.shadowRoot, out);
+    }
+    return out;
+  }
+
   function deepFind(pred, root = document) {
     for (const e of root.querySelectorAll('*')) {
       if (pred(e)) return e;
