@@ -15,13 +15,33 @@ import { retrieveFiles } from './metadataRetrieve.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
-/** The direct value of `tag` in a block, its nested blocks left out (a dialog's <label>, not a step's). */
+/**
+ * The value of the shallowest <tag> in a block: its own <label>, not one of a nested block (a step's, a context
+ * variable's, the ML domain's), whatever nested blocks the type has. Text-only elements; null when there is none.
+ */
 function ownValue(xml, tag) {
-  let s = String(xml || '');
-  for (const nested of ['botMlDomain', 'botSteps', 'botDialogGroups', 'botVersions', 'botDialogs', 'constants', 'compositeValues', 'messageLayouts', 'constantValueTranslations']) {
-    if (nested !== tag) s = s.replace(new RegExp(`<${nested}>[\\s\\S]*</${nested}>`, 'g'), '');
+  const s = String(xml || '');
+  const re = /<(\/?)((?:[\w-]+:)?[\w-]+)(?:\s[^>]*?)?(\/?)>/g;
+  const local = (n) => n.replace(/^[\w-]+:/, '');
+  let depth = 0;
+  let best = null;
+  const open = [];
+  for (let m; (m = re.exec(s)); ) {
+    const [whole, close, name, self] = m;
+    if (self) continue;
+    if (!close) {
+      open.push({ name, depth, start: m.index + whole.length });
+      depth++;
+      continue;
+    }
+    depth--;
+    const o = open.pop();
+    if (o && local(o.name) === tag && (!best || o.depth < best.depth)) {
+      const inner = s.slice(o.start, m.index);
+      if (!inner.includes('<')) best = { depth: o.depth, inner };
+    }
   }
-  return xmlValue(s, tag);
+  return best ? xmlValue(`<${tag}>${best.inner}</${tag}>`, tag) : null;
 }
 
 /**
@@ -111,6 +131,27 @@ export function loadBotList(session, { refresh = false } = {}) {
   return promise;
 }
 
+/** True when a user of the org has this name (an agent's message carries the user's name; an auto-response does not). */
+export async function isUserName(session, name) {
+  const n = String(name || '').trim();
+  if (!n) return false;
+  const q = n.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return (await queryAll(session, `SELECT Id FROM User WHERE Name = '${q}' LIMIT 1`)).length > 0;
+}
+
+/**
+ * The bot version to read (BotVersion rows by VersionNumber): the one in the builder's address; else (a
+ * conversation) the active one, the one customers talk to; else the newest. Pure.
+ */
+export function pickBotVersion(versions, versionId) {
+  return (
+    (versionId && versions.find((v) => v.Id.slice(0, 15) === String(versionId).slice(0, 15))) ||
+    versions.filter((v) => v.Status === 'Active').pop() ||
+    versions[versions.length - 1] ||
+    null
+  );
+}
+
 const botCache = new Map();
 
 /**
@@ -125,8 +166,8 @@ export function loadBot(session, botId, versionId, { refresh = false } = {}) {
     const id = String(botId).replace(/[^A-Za-z0-9]/g, '');
     const [def] = await queryAll(session, `SELECT Id, DeveloperName FROM BotDefinition WHERE Id = '${id}'`);
     if (!def) return null;
-    const versions = await queryAll(session, `SELECT Id, VersionNumber FROM BotVersion WHERE BotDefinitionId = '${def.Id}' ORDER BY VersionNumber`);
-    const shown = versions.find((v) => v.Id.slice(0, 15) === String(versionId || '').slice(0, 15)) || versions[versions.length - 1];
+    const versions = await queryAll(session, `SELECT Id, VersionNumber, Status FROM BotVersion WHERE BotDefinitionId = '${def.Id}' ORDER BY VersionNumber`);
+    const shown = pickBotVersion(versions, versionId);
     if (!shown) return null;
     const [files, dialogRows] = await Promise.all([
       retrieveFiles(session, { Bot: [def.DeveloperName], Translations: ['*'] }),

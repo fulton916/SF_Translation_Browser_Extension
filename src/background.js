@@ -3,7 +3,7 @@
 
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
-import { loadBot, loadBotList, loadMessagingComponents } from './chatApi.js';
+import { loadBot, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile, botIdsOf } from './locator.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
@@ -767,6 +767,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   // The agent's conversation: the bot is the one named as the sender of the message (its label).
   let chatBots = null;
+  let chatSenderIsUser = false;
   if (areas.has('conversation') && hints?.chatSender === 'outbound') {
     chatBots = await loadBotList(session, { refresh }).catch((e) => {
       warnings.push(`Bots not read: ${e.message || e}`);
@@ -778,6 +779,9 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         warnings.push(`Bot not read: ${e.message || e}`);
         return null;
       });
+    } else if (hints.chatSenderName) {
+      // An agent's message carries the user's name; an automatic message (a channel's auto-response) does not.
+      chatSenderIsUser = await isUserName(session, hints.chatSenderName).catch(() => false);
     }
   }
   if (areas.has('messagingComponent') || areas.has('conversation')) {
@@ -797,7 +801,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, prompts, bot, botUnread, chatBots, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, prompts, bot, botUnread, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).

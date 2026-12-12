@@ -111,7 +111,8 @@ export function buildGotoUrl(goto, lang, orgDefault) {
   }
   // A bot's text (#140): the dialog's Dialog Translations tab in the bot builder; content.js picks the language there.
   if (goto.page === 'botTranslations') {
-    return { path: botTranslationsPath(goto), autofill: { page: 'botTranslations', lang: lang || null, rowIndex: goto.rowIndex, rowType: goto.rowType, text: goto.text, dialogId: goto.dialogId } };
+    const translation = (lang && goto.translations?.[lang]) || null;
+    return { path: botTranslationsPath(goto), autofill: { page: 'botTranslations', lang: lang || null, rowIndex: goto.rowIndex, rowCount: goto.rowCount || null, rowType: goto.rowType, text: goto.text, translation, dialogId: goto.dialogId } };
   }
   if (goto.page === 'dataTranslation') {
     return { path: SETUP.record(goto.object, goto.recordId), autofill: { page: 'dataTranslation', lang: lang || null, object: goto.object || null } };
@@ -2416,7 +2417,19 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
     ],
     url: botTranslationsPath(where),
     // The rows have no text of their own in the primary language: content.js finds the row by its place.
-    goto: d.id ? { page: 'botTranslations', ...where, rowIndex: index, rowType: part === 'name' ? 'Dialog' : 'Message', text: shown } : null,
+    // rowCount: the rows the tab has for the dialog as saved; translations: this row's text in each language, to find
+    // the row by it when the tab shows another number of rows.
+    goto: d.id
+      ? {
+          page: 'botTranslations',
+          ...where,
+          rowIndex: index,
+          rowCount: 1 + d.messages.length,
+          rowType: part === 'name' ? 'Dialog' : 'Message',
+          text: shown,
+          translations: Object.fromEntries(Object.entries(d.translations || {}).map(([l, t]) => [l, part === 'name' ? t.label : t.messages?.[message.id]]).filter(([, v]) => v)),
+        }
+      : null,
     copy: shown,
     copyLabel: 'text',
     notes,
@@ -2549,7 +2562,8 @@ function addComponentResults(org, needle, hints, results, add, { onPage = false 
   // On a component's own page: that component's texts first ("Yes" can be in many).
   const own = onPage && hints.chatComponent ? hits.filter((h) => normalize(h.c.label) === normalize(hints.chatComponent)) : [];
   if (own.length) hits = own;
-  for (const h of hits) add(messagingComponentResult(org, h, hits.length === 1 ? 'confirmed' : 'exact', onPage ? hints.chatComponentId || null : null));
+  // The page's component Id names only that component's rows: another component is found by its name.
+  for (const h of hits) add(messagingComponentResult(org, h, hits.length === 1 ? 'confirmed' : 'exact', own.length ? hints.chatComponentId || null : null));
   return hits.length > 0;
 }
 
@@ -2624,8 +2638,9 @@ function addConversationResults(org, needle, hints, results, add) {
   for (const h of botHits) add(botTextResult(org, bot, h, botHits.length === 1 ? 'confirmed' : 'exact'));
   const compFound = addComponentResults(org, needle, hints, results, add);
   if (botHits.length || compFound) return;
-  // Not the bot's and not a component's: the agent typed it (the sender is no bot).
-  if (Array.isArray(org.chatBots) && hints.chatSenderName && !fromBot) {
+  // Not the bot's and not a component's, sent by a Salesforce user (org.chatSenderIsUser): the agent typed it.
+  // An automatic message (a channel's auto-response) has a sender that is no user.
+  if (org.chatSenderIsUser && !fromBot) {
     add(personMessageResult('the agent'));
     return;
   }
@@ -2637,7 +2652,7 @@ function addConversationResults(org, needle, hints, results, add) {
     subtitle: 'Not a dialog name or message of the bot as saved, and not a messaging component',
     steps: ["A bot's dialog names and messages: the bot builder → the dialog → Dialog Translations tab.", 'A messaging component: Translation Workbench → Messaging Component.'],
     url: null,
-    notes: [fromBot ? 'A text the bot puts together when it runs (a variable, a record field) is not in its dialogs.' : 'The sender of this message is not known.'],
+    notes: [fromBot ? 'A text the bot puts together when it runs (a variable, a record field) is not in its dialogs.' : `The sender${hints.chatSenderName ? ` ${hints.chatSenderName}` : ''} is not a bot or a user of this org: an automatic message of the channel is set up in Setup → Messaging Settings → the channel.`],
   });
 }
 

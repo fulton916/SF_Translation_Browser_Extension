@@ -1543,8 +1543,9 @@
    * Go to translation of a bot's text (#140): the dialog's Dialog Translations tab is open (its address). Pick the
    * language in the builder's language list, then mark the row. The list shows the bot's languages, named in the
    * language you view Salesforce in; its first option is the primary language. The rows are the dialog's name, then
-   * its messages in order (scratch org, Dec 2026), so the row is found by its place; its text is checked when the
-   * row shows the primary text. Nothing is saved.
+   * its messages in order (scratch org, Dec 2026). The row is found by its translation when it has one in that
+   * language, else by its place; when the tab has another number of rows than the saved dialog, the toast says so.
+   * Nothing is saved.
    */
   async function fillBotTranslations(p) {
     const tagOf = (e) => String(e?.tagName || '').toLowerCase();
@@ -1555,40 +1556,49 @@
       for (let x = el; x; x = x.parentNode || x.host) if (x === host) return true;
       return false;
     };
-    const names = (code) => {
+    // The language's names in the languages the page may use: its full name ("Portuguese (Brazil)") and, for
+    // a regional code, its base name ("Portuguese"), tried only when no option has the full name.
+    const names = (code, base) => {
       const out = [];
       for (const ui of [document.documentElement.lang, navigator.language, 'en']) {
         try {
-          const dn = new Intl.DisplayNames([ui || 'en'], { type: 'language' });
-          out.push(dn.of(code.replace('_', '-')), dn.of(code.split('_')[0]));
+          out.push(new Intl.DisplayNames([ui || 'en'], { type: 'language' }).of(base ? code.split('_')[0] : code.replace('_', '-')));
         } catch {
           // An unknown language code: its name is not known.
         }
       }
       return [...new Set(out.filter(Boolean).map(norm))];
     };
-    const want = p.lang ? names(p.lang) : [];
-    await waitFor(() => document.querySelector('lightning-combobox'), 30000);
+    const want = p.lang ? names(p.lang, false) : [];
+    let langLabel = p.lang;
+    try {
+      langLabel = new Intl.DisplayNames([document.documentElement.lang || navigator.language || 'en'], { type: 'language' }).of(String(p.lang).replace('_', '-')) || p.lang;
+    } catch {
+      // An unknown language code: shown as the code.
+    }
+    const wantBase = p.lang ? names(p.lang, true) : [];
+    await waitFor(() => all('lightning-combobox').length > 0, 30000);
     await quiet(1000, 15000);
-    const isWanted = (o) => want.some((n) => norm(o.textContent) === n || norm(o.textContent).startsWith(`${n} `));
+    const pickOption = (opts) =>
+      opts.find((o) => want.includes(norm(o.textContent))) ||
+      opts.find((o) => wantBase.some((n) => norm(o.textContent) === n || norm(o.textContent).startsWith(`${n} `)));
     let picked = false;
     let primaryOnly = false;
     if (want.length) {
       for (const box of all('lightning-combobox')) {
         const btn = all('[role="combobox"], button, input', box.shadowRoot || box)[0] || all('[role="combobox"], button, input', box)[0];
         if (!btn || norm(btn.textContent || btn.value).match(/^(detail|dialogs)$/)) continue;
-        if (want.some((n) => norm(btn.textContent || btn.value) === n)) {
-          picked = true;
-          break;
-        }
+        // Opened even when it shows the language already: its first option tells the primary language.
         btn.click();
         await sleep(600);
         const opts = options().filter((o) => inside(box, o));
-        const hit = opts.find(isWanted);
+        const hit = pickOption(opts);
         if (hit) {
           // The first option is the primary language: there is nothing to translate in it.
-          if (opts[0] === hit) primaryOnly = true;
-          else {
+          if (opts[0] === hit) {
+            primaryOnly = true;
+            btn.click();
+          } else {
             hit.click();
             picked = true;
           }
@@ -1599,7 +1609,7 @@
       }
     }
     if (primaryOnly) {
-      toast(`${p.lang} is the primary language of this bot: change the text itself on the Dialog Details tab.`, true);
+      toast(`${langLabel} is the primary language of this bot: change the text itself on the Dialog Details tab.`, true);
       return finish();
     }
     // The tab is the address; a language change can move the builder back to Dialog Details.
@@ -1614,12 +1624,18 @@
     await waitFor(() => rows().length > 0, 15000).catch(() => null);
     await quiet(800, 8000);
     const list = rows();
-    const row = list[p.rowIndex] || null;
+    const langCell = (r) => [...r.cells].filter((c) => c.getAttribute('data-label')).pop();
+    // Its translation names the row for sure; else its place, checked against the saved dialog's row count.
+    const byText = p.translation ? list.find((r) => norm(langCell(r)?.textContent) === norm(p.translation)) : null;
+    const row = byText || list[p.rowIndex] || null;
     const warnings = [];
-    if (!picked) warnings.push(p.lang ? `${p.lang} is not a language of this bot: add it in the bot's Overview → Languages, or pick another in the language list.` : 'Pick the language you translate into in the language list.');
+    if (!byText && row && p.rowCount && list.length !== p.rowCount) {
+      warnings.push(`This tab shows ${list.length} rows and the saved dialog has ${p.rowCount}: the row is marked by its place, so compare its Dialog Step Type and text before you type.`);
+    }
+    if (!picked) warnings.push(p.lang ? `${langLabel} is not a language of this bot: add it in the bot's Overview → Languages, or pick another in the language list.` : 'Pick the language you translate into in the language list.');
     if (row) {
       mark(row, false, true);
-      const cell = [...row.cells].filter((c) => c.getAttribute('data-label')).pop();
+      const cell = langCell(row);
       if (cell) pointAt(cell);
       toast(`Found the ${p.rowType === 'Dialog' ? 'dialog name' : 'message'} "${String(p.text || '').slice(0, 60)}" (marked). Double-click its translation cell, type the translation, then Save.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length > 0);
     } else {

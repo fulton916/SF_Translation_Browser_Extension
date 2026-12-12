@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { locate, detectAreas, needsOrgWideSearch, botIdsOf, botTranslationsPath, buildGotoUrl, SOURCE } from '../src/locator.js';
-import { parseBot, parseBotTranslation, buildBot, componentConstants, buildComponents } from '../src/chatApi.js';
+import { parseBot, parseBotTranslation, buildBot, componentConstants, buildComponents, pickBotVersion } from '../src/chatApi.js';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
 const BOT_XML = fixture('SFTL_Helper.bot');
@@ -135,7 +135,17 @@ test('bot message on the canvas: its Dialog Translations row, translated into Fr
     'Dialog Translations tab',
     'Find the row: Message | Bot Says, "Your widget is on its way and will arrive in three days."',
   ]);
-  assert.deepEqual(r.goto, { page: 'botTranslations', botId: BOT_ID, versionId: VERSION_ID, dialogId: '0Xd000000000003AAA', rowIndex: 1, rowType: 'Message', text: 'Your widget is on its way and will arrive in three days.' });
+  assert.deepEqual(r.goto, {
+    page: 'botTranslations',
+    botId: BOT_ID,
+    versionId: VERSION_ID,
+    dialogId: '0Xd000000000003AAA',
+    rowIndex: 1,
+    rowCount: 2,
+    rowType: 'Message',
+    text: 'Your widget is on its way and will arrive in three days.',
+    translations: { fr: 'Votre widget est en route et arrivera dans trois jours.' },
+  });
   assert.ok(r.notes.includes('Translated into: French.'));
 });
 
@@ -188,7 +198,9 @@ test('Go to translation: the Dialog Translations tab, with the language and the 
   const r = run('Your widget is on its way and will arrive in three days.', builder('message')).results[0];
   const g = buildGotoUrl(r.goto, 'fr', 'en_US');
   assert.equal(g.path, `/chatbots/botBuilder.app#/bot/dialogs/translations?botId=${BOT_ID}&versionId=${VERSION_ID}&dialogId=0Xd000000000003AAA`);
-  assert.deepEqual(g.autofill, { page: 'botTranslations', lang: 'fr', rowIndex: 1, rowType: 'Message', text: 'Your widget is on its way and will arrive in three days.', dialogId: '0Xd000000000003AAA' });
+  assert.deepEqual(g.autofill, { page: 'botTranslations', lang: 'fr', rowIndex: 1, rowCount: 2, rowType: 'Message', text: 'Your widget is on its way and will arrive in three days.', translation: 'Votre widget est en route et arrivera dans trois jours.', dialogId: '0Xd000000000003AAA' });
+  // No translation in that language: the row is found by its place.
+  assert.equal(buildGotoUrl(r.goto, 'de', 'en_US').autofill.translation, null);
 });
 
 // ---------- the messaging component page ----------
@@ -248,9 +260,16 @@ test('conversation: a message the customer typed is record data', () => {
 });
 
 test('conversation: a message the agent typed is record data (its sender is no bot)', () => {
-  const r = run('Hello, I can help you with your widget.', conversation('outbound', 'Ana Agent'), { ...org, chatBots }).results[0];
+  const r = run('Hello, I can help you with your widget.', conversation('outbound', 'Ana Agent'), { ...org, chatBots, chatSenderIsUser: true }).results[0];
   assert.equal(r.key, 'chat:personMessage');
   assert.equal(r.title, 'Record data: a message the agent typed');
+});
+
+test('conversation: an automatic message (its sender is no user and no bot) is not called typed by an agent', () => {
+  const r = run('Thanks for reaching out, we will be right with you.', conversation('outbound', 'Support Channel'), { ...org, chatBots, chatSenderIsUser: false }).results[0];
+  assert.equal(r.key, 'area:conversation');
+  assert.equal(r.confidence, 'context');
+  assert.match(r.notes[0], /Support Channel is not a bot or a user of this org/);
 });
 
 test("conversation: the bot's message, in English or French, names its Dialog Translations row", () => {
@@ -276,4 +295,33 @@ test("conversation: a bot text not in its dialogs, Salesforce's notices, and the
   const meta = run('SFTL Helper • 6:44 AM', conversation('outbound', 'SFTL Helper', 'meta')).results[0];
   assert.equal(meta.key, 'chat:meta');
   assert.equal(meta.source, SOURCE.NOT_TRANSLATABLE);
+});
+
+// ---------- review fixes ----------
+
+test("parseBot: the bot's own label, not a context variable's that comes before it", () => {
+  const xml = BOT_XML.replace('<botMlDomain>', '<contextVariables><contextVariableMappings><fieldName>MessagingSession.Id</fieldName></contextVariableMappings><dataType>Id</dataType><developerName>RoutableId</developerName><label>Routable Id</label></contextVariables>\n    <botMlDomain>');
+  assert.ok(xml.indexOf('Routable Id') < xml.lastIndexOf('<label>SFTL Helper</label>'));
+  assert.equal(parseBot(xml).label, 'SFTL Helper');
+});
+
+test('pickBotVersion: the address version; else the active one; else the newest', () => {
+  const versions = [
+    { Id: '0X9000000000001AAA', VersionNumber: 1, Status: 'Active' },
+    { Id: '0X9000000000002AAA', VersionNumber: 2, Status: 'Inactive' },
+  ];
+  assert.equal(pickBotVersion(versions, '0X9000000000002').Id, '0X9000000000002AAA');
+  assert.equal(pickBotVersion(versions, null).Id, '0X9000000000001AAA');
+  assert.equal(pickBotVersion(versions.map((v) => ({ ...v, Status: 'Inactive' })), null).Id, '0X9000000000002AAA');
+  assert.equal(pickBotVersion([], null), null);
+});
+
+test("messaging component page: a text of another component gets no page Id (it is found by that component's name)", () => {
+  const other = { ...components[0], name: 'Other_Picker', label: 'Other Picker', constants: [{ name: 'Constants.Title', text: 'Pick a gadget' }], translations: {} };
+  const o = { ...org, messagingComponents: [...components, other] };
+  const r = run('Pick a gadget', compPage, o).results[0];
+  assert.equal(r.title, 'Messaging component Other Picker');
+  assert.equal(r.goto.messageDef, null);
+  assert.equal(r.goto.messageDefLabel, 'Other Picker');
+  assert.equal(run('Blue Widget', compPage, o).results[0].goto.messageDef, COMP_ID);
 });
