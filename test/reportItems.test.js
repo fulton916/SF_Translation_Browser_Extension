@@ -364,8 +364,9 @@ test('the whole report only reads (GET queries and readMetadata) and lists the m
     else if (/FROM ExternalString$/.test(url)) rows = [{ Id: '101000000000002AAA', Name: 'Demo_Bye', NamespacePrefix: null, Value: 'Bye', Language: 'en_US' }];
     else if (/FROM TabDefinition/.test(url)) rows = [
       { Name: 'Demo_Gadget__c', Label: 'Gadgets', IsCustom: true, SobjectName: 'Demo_Gadget__c' },
-      { Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: null },
+      { Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: '000000000000000' },
     ];
+    else if (/FROM CustomTab /.test(url)) rows = [{ DeveloperName: 'Demo_Help', NamespacePrefix: null }];
     return { ok: true, json: async () => ({ records: rows, done: true }) };
   };
   const steps = [];

@@ -168,7 +168,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -189,6 +189,11 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     // Flows of the org's own; VersionNumber is the active version's (dev org, Dec 2026). Inactive flows are left out later.
     queryAll(session, 'SELECT ApiName, DurableId, Label, ActiveVersionId, LatestVersionId, ProcessType, VersionNumber FROM FlowDefinitionView WHERE NamespacePrefix = null').catch(soft('Flow text')),
     listMetadataNames(session, 'CustomObjectTranslation').catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`)),
+    // Every tab of no object, hidden ones too: TabDefinition lists only the tabs the user can see (dev org, Dec 2026,
+    // issue #2). Null when not read: the web tabs are then taken from TabDefinition.
+    queryAll(session, "SELECT DeveloperName, NamespacePrefix FROM CustomTab WHERE Type != 'customObject'", { tooling: true })
+      .then((r) => r.map((t) => (t.NamespacePrefix ? `${t.NamespacePrefix}__${t.DeveloperName}` : t.DeveloperName)))
+      .catch(() => null),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -203,7 +208,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }),
-    flowAndTabStage(stages, flowDefs),
+    flowAndTabStage(stages, flowDefs, customTabs),
     valueSetStage(stages, valueSets),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
@@ -286,8 +291,8 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs) {
-  const webTabs = (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName && isOwnItem(t.Name));
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null) {
+  const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t));
   const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
   const trNames = webTabs.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
   const trWhat = [webTabs.length && 'Web tabs', activeFlows.length && 'Flow text'].filter(Boolean).join(' and ').replace(' and Flow', ' and flow');
@@ -297,7 +302,7 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
   const files = await retrieveFiles(
     session,
-    { CustomTab: webTabs.map((t) => t.Name).filter((t) => API_NAME.test(t)), Flow: flowNames, Translations: trNames },
+    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), Flow: flowNames, Translations: trNames },
     { pollMs }
   ).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;

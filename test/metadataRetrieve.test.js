@@ -113,7 +113,7 @@ const flowDef = (ApiName) => ({ ApiName, Label: ApiName, DurableId: '30000000000
 
 let n = 0;
 /** A fake org with a web tab and an active flow. `files`: what the retrieve returns, null when it fails. */
-async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {} } = {}) {
+async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {}, visible = ['Demo_Help'], customTabs = ['Demo_Help'] } = {}) {
   const reads = [];
   globalThis.fetch = async (u, init = {}) => {
     const url = decodeURIComponent(String(u));
@@ -134,7 +134,13 @@ async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session 
     if (/FROM Organization/.test(url)) records = [{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US' }];
     else if (/FROM Translation$/.test(url)) records = ['fr', 'de'].map((Language) => ({ Language, IsActive: true }));
     else if (/FROM FlowDefinitionView/.test(url)) records = defs;
-    else if (/FROM TabDefinition/.test(url)) records = [{ Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: null }];
+    // A web tab: SobjectName '000000000000000', not null (dev org, Dec 2026, issue #2). `visible`: the tabs the
+    // user can see (TabDefinition); `customTabs`: every tab of no object (Tooling CustomTab), null when it fails.
+    else if (/FROM TabDefinition/.test(url)) records = visible.map((Name) => ({ Name, Label: 'Help Desk', IsCustom: true, SobjectName: '000000000000000' }));
+    else if (/FROM CustomTab /.test(url)) {
+      if (!customTabs) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'no CustomTab', errorCode: 'X' }]) };
+      records = customTabs.map((DeveloperName) => ({ DeveloperName, NamespacePrefix: null }));
+    }
     return { ok: true, json: async () => ({ records, done: true }) };
   };
   const s = { host: `retrieve${++n}.my.salesforce.com`, sid: 's', ...session };
@@ -151,6 +157,15 @@ test('flow text and web tabs come from one retrieve, and no file is read on its 
     ['fr', ITEM_TYPE.FLOW, 'Demo_Intake.Ask: Help Text', 'Fill it in', 'Remplir'],
     ['fr', ITEM_TYPE.TAB, 'Demo_Help', 'Help Desk', 'Aide'],
   ]);
+});
+
+test('a web tab hidden from the user (not in TabDefinition) is still checked; without CustomTab, the visible ones are', async () => {
+  const tabRows = (out) => rows(out).filter((r) => r[1] === ITEM_TYPE.TAB);
+  const all = tabRows((await report()).out);
+  assert.equal(all.length, 2);
+  assert.deepEqual(tabRows((await report({ visible: [] })).out), all);
+  assert.deepEqual(tabRows((await report({ customTabs: null })).out), all);
+  assert.deepEqual(tabRows((await report({ visible: [], customTabs: null })).out), []);
 });
 
 test('a failed retrieve: the same rows, read one language at a time, and a note for the log', async () => {
@@ -210,6 +225,6 @@ test('a read with no answer is given up after the time limit: the report names t
 test('progress: how many lists are read, then what is being read', async () => {
   const steps = [];
   await report({ files: null, options: { onProgress: (s) => steps.push(s) } });
-  assert.ok(steps.includes('Reading custom labels, objects and tabs… 0 of 10') && steps.includes('Reading custom labels, objects and tabs… 10 of 10'));
+  assert.ok(steps.includes('Reading custom labels, objects and tabs… 0 of 11') && steps.includes('Reading custom labels, objects and tabs… 11 of 11'));
   assert.ok(steps.some((s) => /tab and flow translations 3 of 3/.test(s)), steps.join(' | '));
 });
