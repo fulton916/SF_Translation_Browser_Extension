@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { locate, detectAreas, needsOrgWideSearch, botIdsOf, botTranslationsPath, buildGotoUrl, SOURCE } from '../src/locator.js';
-import { parseBot, parseBotTranslation, buildBot, componentConstants, buildComponents, pickBotVersion, parseBotPart, parseBotPartTranslation, buildBotPart } from '../src/chatApi.js';
+import { dialogGridRows, parseBot, parseBotTranslation, buildBot, componentConstants, buildComponents, pickBotVersion, parseBotPart, parseBotPartTranslation, buildBotPart } from '../src/chatApi.js';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
 const BOT_XML = fixture('SFTL_Helper.bot');
@@ -153,7 +153,7 @@ test('bot message on the canvas: its Dialog Translations row, translated into Fr
 test('second message of a dialog: row 3 (after the dialog name and message 1), no translations yet', () => {
   const r = run('You can also type Help at any time.', builder('message', '0Xd000000000005AAA')).results[0];
   assert.equal(r.subtitle, 'A message of this dialog (message 2 of 2)');
-  assert.match(r.steps[4], /^Find the row: Message \| Bot Says \(message 2 of 2\)/);
+  assert.match(r.steps[4], /^Find the row: Message \| Bot Says \(row 3 of 3\)/);
   assert.equal(r.goto.rowIndex, 2);
   assert.ok(r.notes.includes('No translations yet: the bot shows this text in every language.'));
 });
@@ -481,3 +481,35 @@ test('bot template or block not read, or a text not in it: context named for the
   assert.equal(u.title, 'Einstein bot block');
   assert.equal(u.notes[0], 'The bot block was not read: this org has no bot block with the Id in the page address.');
 });
+
+// Issue #2: a question's retry messages and static choices are rows on the Dialog Translations tab, after its prompt.
+// Dialog as saved in the scratch org (Pick a color): the tab shows Dialog, Message, Question Bot Asks, Retry #1,
+// Choice #1, Choice #2, Message.
+const PICK_COLOR = `<botDialogs>
+  <botSteps><botMessages><message>Let us pick a widget color.</message><messageIdentifier>q1</messageIdentifier></botMessages><type>Message</type></botSteps>
+  <botSteps><botVariableOperation>
+    <botMessages><message>Which color do you want?</message><messageIdentifier>q2</messageIdentifier></botMessages>
+    <botQuickReplyOptions><literalValue>Blue</literalValue><quickReplyOptionIdentifier>o1</quickReplyOptionIdentifier></botQuickReplyOptions>
+    <botQuickReplyOptions><literalValue>Green</literalValue><quickReplyOptionIdentifier>o2</quickReplyOptionIdentifier></botQuickReplyOptions>
+    <retryMessages><message>Please pick Blue or Green.</message><messageIdentifier>q3</messageIdentifier></retryMessages>
+    <type>Collect</type></botVariableOperation><type>VariableOperation</type></botSteps>
+  <botSteps><botMessages><message>Thanks, your color is saved.</message><messageIdentifier>q4</messageIdentifier></botMessages><type>Message</type></botSteps>
+  <developerName>Pick_Color</developerName><label>Pick a color</label>
+</botDialogs>`;
+
+test('issue #2: dialog rows in the tab order: prompt, retries, then choices', () => {
+  assert.deepEqual(dialogGridRows(PICK_COLOR), ['q1', 'q2', 'q3', 'choice:o1', 'choice:o2', 'q4']);
+  assert.deepEqual(dialogGridRows('<botDialogs><botSteps><botMessages><message>Hi</message><messageIdentifier>m1</messageIdentifier></botMessages></botSteps></botDialogs>'), ['m1']);
+});
+
+test('issue #2: the message after a question goes to its real row, and the row count matches the tab', async () => {
+  const xml = `<Bot><label>Colors</label><botVersions><fullName>v1</fullName>${PICK_COLOR}</botVersions></Bot>`;
+  const bot = buildBot({ id: '0Xx000000000001AAA', name: 'Colors', versionId: '0X9000000000001AAA', versionNumber: 1 }, new Map([['bots/Colors.bot', xml]]), [{ DeveloperName: 'Pick_Color', Id: '0Xd000000000009AAA' }]);
+  const d = bot.dialogs[0];
+  assert.equal(d.rows.length, 6);
+  assert.equal(1 + d.rows.indexOf('q4'), 6);
+  const r = run('Thanks, your color is saved.', builder('message', '0Xd000000000009AAA'), { ...org, bot }).results[0];
+  assert.equal(r.goto.rowIndex, 6);
+  assert.equal(r.goto.rowCount, 7);
+  assert.match(r.steps[4], /\(row 7 of 7\)/);
+});;
