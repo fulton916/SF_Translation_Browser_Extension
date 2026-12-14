@@ -3836,13 +3836,24 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       r.notes = [`You pointed at the error message${shown ? ` shown under the field ${shown}` : ''}.`, ...(r.notes || [])];
       found = true;
     }
+    let filterFound = false;
+    // A lookup filter's error message shows under its lookup field (dev org: "Pick an account that is not
+    // blocked." under Widget Account on Save), in the language you view.
+    for (const r of results) {
+      // Already confirmed by the pass above (its key names the field), or exact.
+      if (r.key !== `lf:${eo}.${ef}.error` || r.confidence === 'partial') continue;
+      r.confidence = 'confirmed';
+      r.notes = [`You pointed at the error message shown under the field ${shown}.`, ...(r.notes || [])];
+      filterFound = true;
+    }
     // Viewing another language, the message is its translation, which ErrorMessage (the master text) never
     // holds (dev org, French): the field's own active rules are the answer. In the default language a message
     // that differs from every rule is Salesforce's own ("Complete this field."), so nothing is added then.
     // ErrorDisplayField holds the field's label in the user's language (dev org: "Couleur de peinture").
     const fieldLabels = ef ? [shown, org.masterDescribes?.[eo]?.fields?.find((f) => f.name === ef)?.label] : [];
     const onField = ef ? errorRulesOfField(org, eo, ef, fieldLabels) : [];
-    if (!found && onField.length && !isDefaultLanguage(org) && !SF_FIELD_ERRORS.includes(needle)) {
+    // A confirmed lookup filter message is the answer: the field's rules are not listed beside it.
+    if (!found && !filterFound && onField.length && !isDefaultLanguage(org) && !SF_FIELD_ERRORS.includes(needle)) {
       const objLabel = describes.find((d) => d.name === eo)?.label;
       // The rule's message in this language (CustomObjectTranslation) equals the text: confirmed. Otherwise
       // the text can also be Salesforce's own required-field message in this language, so the field's rules
@@ -3862,16 +3873,6 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
         add(r);
       }
       found = true;
-    }
-    let filterFound = false;
-    // A lookup filter's error message shows under its lookup field (dev org: "Pick an account that is not
-    // blocked." under Widget Account on Save), in the language you view.
-    for (const r of results) {
-      // Already confirmed by the pass above (its key names the field), or exact.
-      if (r.key !== `lf:${eo}.${ef}.error` || r.confidence === 'partial') continue;
-      r.confidence = 'confirmed';
-      r.notes = [`You pointed at the error message shown under the field ${shown}.`, ...(r.notes || [])];
-      filterFound = true;
     }
     if (found) demoteSameTextLabels(results, 'this is a validation rule message, not a custom label.');
     else if (filterFound) demoteSameTextLabels(results, 'this is a lookup filter message, not a custom label.');

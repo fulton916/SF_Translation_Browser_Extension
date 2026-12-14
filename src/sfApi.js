@@ -1278,6 +1278,8 @@ export function workbenchEntry(target, language, value = '') {
     case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
     case 'lookupFilter': {
       // Issue #17: <fields><lookupFilter><errorMessage/><informationalMessage/></lookupFilter><name/></fields>.
+      // Sending one message keeps the other's translation (dev org, Dec 2026: the French error saved alone, and a
+      // retrieve still held the French informational message).
       need('object', 'field');
       if (!['errorMessage', 'informationalMessage'].includes(t.tag)) throw new Error('Unexpected lookup filter message.');
       return cot(`<s:fields><s:lookupFilter>${val(t.tag)}</s:lookupFilter>${name(t.field)}</s:fields>`, (x) => {

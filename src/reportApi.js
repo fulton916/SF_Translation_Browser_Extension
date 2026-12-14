@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, SfError } from './sfApi.js';
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { layoutName, loadButtons } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
@@ -281,6 +281,10 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
   if (objectXml) {
     for (const o of renamedOnly) objectXml[`${o}-${orgDefault}`] = renameProbe[`${o}-${orgDefault}`];
     const masters = new Map(objects.map((o) => [o, parseObjectTranslation(objectXml[`${o}-${orgDefault}`])]));
+    // Lookup filters that are turned off (issue #17): their messages never show, and the translation file does not
+    // say so. The filter's own metadata does (readMetadata CustomField); a field that cannot be read counts as active.
+    const filtered = objects.flatMap((o) => (masters.get(o)?.fields || []).filter((f) => f.lookupFilter && f.name).map((f) => `${o}.${f.name}`));
+    const inactiveFilters = new Set((filtered.length ? await loadLookupFilters(session, filtered) : []).filter((f) => !f.active).map((f) => `${f.object}.${f.field}`));
     // Renamed standard fields are named by Rename Tabs and Labels' key: their API names come from the describe.
     const fieldNames = new Map();
     await Promise.all(
@@ -297,7 +301,7 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
       const nameLabel = recordNameMaster([...translations.values()]);
       for (const c of codes) {
         const translation = translations.get(c);
-        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, ownLayouts, nameLabel, labelPlural: pluralOf.get(o) }));
+        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, inactiveFilters, ownLayouts, nameLabel, labelPlural: pluralOf.get(o) }));
         items.push(...renamedItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, fieldNames: fieldNames.get(o) }));
       }
     }

@@ -170,3 +170,38 @@ test('report: a filter shows on records being created or edited, like a validati
   assert.equal(itemScope(row, access({}), scope).keep, false);
   assert.equal(itemScope(row, access({ edit: true }), scope).keep, true);
 });
+
+test('viewing French: a confirmed lookup filter error does not also list the field validation rules', () => {
+  const vr = { Id: '03d000000000001AAA', ValidationName: 'Demo_Supplier_Check', ErrorMessage: 'Supplier is wrong.', ErrorDisplayField: 'Demo_Supplier__c', EntityDefinition: { QualifiedApiName: 'Demo_Gadget__c' } };
+  const label = { Id: '101000000000009', Name: 'Supplier_Blocked', MasterLabel: 'Supplier_Blocked', NamespacePrefix: null, Value: ERR, Language: 'en_US', };
+  const fr = org({
+    userLanguage: 'fr', validationRules: [vr], customLabels: [label],
+    labelTranslations: [{ Id: '1x', ExternalStringId: '101000000000009', Language: 'fr', Value: ERR_FR }],
+    lookupFilterTranslations: [{ object: 'Demo_Gadget__c', field: 'Demo_Supplier__c', errorMessage: ERR_FR, infoMessage: null }],
+  });
+  const rs = locate({ text: ERR_FR, org: fr, describes: [gadget], hints: onError }).results;
+  assert.equal(rs[0].key, 'lf:Demo_Gadget__c.Demo_Supplier__c.error');
+  assert.equal(rs.filter((r) => r.key.startsWith('vr:')).length, 0);
+  const l = rs.find((r) => r.key.startsWith('label:'));
+  if (l) assert.ok(l.notes.some((n) => /lookup filter message/.test(n)));
+});
+
+test('report: a lookup filter that is turned off gives no rows', () => {
+  const items = objectItems({
+    object: 'Demo_Gadget__c', language: 'fr', translation: parseObjectTranslation(COT_FR), master: parseObjectTranslation(COT_EN),
+    inactiveFilters: new Set(['Demo_Gadget__c.Demo_Supplier__c']),
+  });
+  assert.equal(items.filter((i) => i.type === ITEM_TYPE.LOOKUP_FILTER).length, 0);
+  assert.ok(items.some((i) => i.type === ITEM_TYPE.FIELD_LABEL), 'the field label row stays');
+});
+
+test('report: a language with only the informational message translated still lists its untranslated error message', () => {
+  // As read in the dev org (German): the untranslated message is left out of the file, not kept as a comment.
+  const de = `<records><fullName>Demo_Gadget__c-de</fullName><fields><label><!-- Supplier --></label><lookupFilter><informationalMessage>Nur freie Lieferanten.</informationalMessage></lookupFilter><name>Demo_Supplier__c</name></fields></records>`;
+  const items = objectItems({ object: 'Demo_Gadget__c', language: 'de', translation: parseObjectTranslation(de), master: parseObjectTranslation(COT_EN) })
+    .filter((i) => i.type === ITEM_TYPE.LOOKUP_FILTER);
+  assert.deepEqual(items.map((i) => [i.name, i.master, i.translated]), [
+    ['Demo_Gadget__c.Demo_Supplier__c: Error message', ERR, false],
+    ['Demo_Gadget__c.Demo_Supplier__c: Informational message', INFO, true],
+  ]);
+});

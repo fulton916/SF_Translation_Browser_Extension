@@ -226,9 +226,9 @@ export const isOwnItem = (apiName) => !namespaceOf(apiName);
  * `actions`: Map of "Object.Name" → label, the quick actions with a label of their own; others show a Salesforce
  * standard label (Case.LogACall), which Translation Workbench does not list. `buttonLabels`: Map of "Object.Name" →
  * label (the file's comment holds the button's API name, not its label). `activeRules`: Set of "Object.Name" (null: not
- * known, every rule counts); the message of an inactive rule never shows. `ownLayouts`: Set of names of the org's own layouts.
+ * known, every rule counts); the message of an inactive rule never shows. `inactiveFilters`: Set of "Object.Field" whose lookup filter is turned off. `ownLayouts`: Set of names of the org's own layouts.
  */
-export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, ownLayouts = new Set(), nameLabel = null, labelPlural = null }) {
+export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, inactiveFilters = new Set(), ownLayouts = new Set(), nameLabel = null, labelPlural = null }) {
   if (!translation) return [];
   const label = objectLabel || object;
   const masterField = (name) => master?.fields?.find((f) => f.name === name) || null;
@@ -271,8 +271,11 @@ export function objectItems({ object, objectLabel = null, language, translation,
     }
     // A lookup filter's messages (issue #17): Translate → Lookup Filter, one row per filter, an aspect per message.
     // The row: the master message and the "Lookup Filter Name", the field's API name without __c (dev org).
-    for (const [prop, aspect, what] of [['errorMessage', 'Error Message', 'Error message'], ['infoMessage', 'Informational Message', 'Informational message']]) {
-      const s = f.lookupFilter?.[prop];
+    // A filter that is turned off never shows its messages (`inactiveFilters`: Set of "Object.Field").
+    for (const [prop, aspect, what] of inactiveFilters.has(`${object}.${f.name}`) ? [] : [['errorMessage', 'Error Message', 'Error message'], ['infoMessage', 'Informational Message', 'Informational message']]) {
+      // A language with one message translated holds only that one: the other is not in its file at all, not even
+      // as a comment (dev org, German, Dec 2026). The org default file still names it, so it is untranslated.
+      const s = f.lookupFilter?.[prop] || (m?.lookupFilter?.[prop] ? { translation: null, master: null } : null);
       const lfMaster = m?.lookupFilter?.[prop]?.master || s?.master || null;
       if (!s || !lfMaster) continue;
       out.push(
