@@ -5,7 +5,7 @@
 // app, Dec 2026), with made-up setup names and Ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { locate, detectAreas, SOURCE } from '../src/locator.js';
+import { locate, detectAreas, needsOrgWideSearch, SOURCE } from '../src/locator.js';
 import { groupTimelines, loadTimelines } from '../src/sfApi.js';
 import { ITEM_TYPE, ITEM_TYPES, summarize, timelineItems } from '../src/report.js';
 import { itemScope } from '../src/accessScope.js';
@@ -48,6 +48,8 @@ test('#31: the timeline title and its picker items are the setup name; the line 
     assert.equal(r.source, SOURCE.SALESFORCE, text);
   }
   assert.ok(!detectAreas({ tags: ['h2', 'div', 'article'] }).has('timelineName'));
+  // The picker's own button names the setup too.
+  assert.ok(detectAreas({ tags: ['button', 'lightning-button-menu', ...after] }).has('timelineName'));
 });
 
 test('#31: a timeline name is its Timeline Object Definition row, first, above a custom label with the same text', () => {
@@ -89,7 +91,10 @@ test('#31: an inactive setup says so; unread setups or an unknown name give a co
   assert.match(unread.notes[0], /were not read/);
   const unknown = run('Some Other Timeline')[0];
   assert.equal(unknown.key, 'timeline:unread');
-  assert.match(unknown.notes[0], /No timeline setup in this org has this name/);
+  assert.match(unknown.notes[0], /No timeline setup that you can read has this name/);
+  // Never the org-wide layout, button and flow search, even with only a context card.
+  assert.equal(needsOrgWideSearch(locate({ text: 'Some Other Timeline', org, hints: title }), 'Some Other Timeline'), false);
+  assert.equal(needsOrgWideSearch(locate({ text: 'All Events', org, hints: subtitle }), 'All Events'), false);
   // Outside the timeline header the same text is not a timeline name.
   assert.ok(!run('Example Care Timeline', { tags: ['span', 'div'] }).some((x) => x.key.startsWith('timeline:')));
 });
@@ -111,12 +116,18 @@ test('#31: groupTimelines and loadTimelines; an org without an Industries cloud 
   assert.equal(urls.length, 2);
   globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'TimelineObjectDefinition\' is not supported.","errorCode":"INVALID_TYPE"}]' });
   assert.deepEqual(await loadTimelines({ host: 'tl-none.my.salesforce.com', sid: 's' }), []);
+  // Setups read, translations refused: an error, not every name untranslated.
+  globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')
+    ? { ok: false, status: 400, text: async () => '[{"message":"sObject type \'TimelineObjectDefinitionLocalization\' is not supported.","errorCode":"INVALID_TYPE"}]' }
+    : { ok: true, json: async () => ({ done: true, records: [{ Id: 'T1', DeveloperName: 'A', MasterLabel: 'A' }] }) };
+  await assert.rejects(loadTimelines({ host: 'tl-nolocal.my.salesforce.com', sid: 's' }));
 });
 
 test('#31: the report lists each timeline name per language, translated or missing; package setups are left out', () => {
   const rows = [...timelines, tl('0sY000000000009AAA', 'Pkg_Timeline', 'Package Timeline', [], { NamespacePrefix: 'acme' })];
   const fr = timelineItems(rows, 'fr');
-  assert.equal(fr.length, 3);
+  // The inactive setup and the package setup are left out.
+  assert.deepEqual(fr.map((i) => i.name).sort(), ['Example_Billing_Timeline', 'Example_Care_Timeline']);
   const care = fr.find((i) => i.name === 'Example_Care_Timeline');
   assert.deepEqual(
     { type: care.type, master: care.master, translated: care.translated, translation: care.translation, objectLabel: care.objectLabel },
@@ -129,8 +140,8 @@ test('#31: the report lists each timeline name per language, translated or missi
   assert.ok(de.every((i) => !i.translated));
   const s = summarize([{ code: 'fr', name: 'French' }, { code: 'de', name: 'German' }], [...fr, ...de]);
   assert.ok(ITEM_TYPES.includes(ITEM_TYPE.TIMELINE));
-  assert.equal(s.languages[0].byType[ITEM_TYPE.TIMELINE], 2);
-  assert.equal(s.languages[1].byType[ITEM_TYPE.TIMELINE], 3);
+  assert.equal(s.languages[0].byType[ITEM_TYPE.TIMELINE], 1);
+  assert.equal(s.languages[1].byType[ITEM_TYPE.TIMELINE], 2);
   // Access does not decide a timeline name row: it is kept, with the reason.
   const scope = itemScope(care, {}, {});
   assert.deepEqual([scope.keep, scope.scoped], [true, false]);

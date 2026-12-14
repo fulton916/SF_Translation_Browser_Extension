@@ -372,11 +372,12 @@ export function tabItems({ language, translation, master }) {
 /**
  * Industries Timeline setup names (issue #31): one TimelineObjectDefinitionLocalization row per translated name and
  * language. `timelines`: sfApi groupTimelines rows { Id, DeveloperName, MasterLabel, NamespacePrefix, translations }.
- * Package setups are left out (isOwnItem).
+ * Package setups and inactive ones are left out.
  */
 export function timelineItems(timelines, language) {
   return (timelines || [])
-    .filter((t) => t?.Id && t.MasterLabel && !t.NamespacePrefix)
+    // Inactive setups show on no Timeline, as inactive flows show nowhere.
+    .filter((t) => t?.Id && t.MasterLabel && !t.NamespacePrefix && t.IsActive !== false)
     .map((t) => {
       const tr = (t.translations || []).find((x) => x.Language === language && x.Value);
       return {

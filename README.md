@@ -142,7 +142,7 @@ the object, Step 1 with Singular marked; for a field, it clicks Next and marks t
 in the panel (see Edit translations): text typed in the row is filled in on that page when Go to translation opens it.
 
 **Timeline name** (type "Timeline name") is the name of each Industries Timeline setup (Setup → Timeline; Health Cloud, Financial
-Services Cloud and the other Industries clouds), one row per setup and language: Translation Workbench → Timeline Object Definition. Its
+Services Cloud and the other Industries clouds), one row per active setup and language: Translation Workbench → Timeline Object Definition. Its
 Object column is "Timeline on <object>". An org without an Industries cloud has no setups and adds no rows. Salesforce's Timeline
 component shows the name as typed in every language (checked in a Health Cloud org, Dec 2026), so a translation there changes nothing on
 the Timeline itself.

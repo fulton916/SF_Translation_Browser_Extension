@@ -560,7 +560,8 @@ const timelineCache = new Map();
 /**
  * The Industries Timeline setups (Setup → Timeline) with every translation of their names (Translation Workbench →
  * Timeline Object Definition). REST answers (Health Cloud org, Dec 2026, issue #31). An org without an Industries
- * cloud has no such object (Developer Edition: not in the object list): an empty list.
+ * cloud has no such object (Developer Edition: not in the object list), and a user who cannot see it gets the same
+ * answer: an empty list.
  */
 export function loadTimelines(session, { refresh = false } = {}) {
   const none = (e) => {
@@ -571,7 +572,8 @@ export function loadTimelines(session, { refresh = false } = {}) {
   return cached(timelineCache, session.host, refresh, async () => {
     const definitions = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, BaseObject, IsActive, NamespacePrefix FROM TimelineObjectDefinition').catch(none);
     if (!definitions.length) return [];
-    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM TimelineObjectDefinitionLocalization').catch(none);
+    // Setups read but their translations refused: an error (the caller warns), not every name untranslated.
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM TimelineObjectDefinitionLocalization');
     return groupTimelines(definitions, local);
   });
 }

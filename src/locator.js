@@ -302,9 +302,9 @@ export function detectAreas(hints = {}) {
   const comp = (re) => comps.some((c) => re.test(c));
   if (comp(/^runtime_sales_activities/)) areas.add('activityTimeline');
   // Industries Timeline (issue #31, Health Cloud org): industries_common-timeline-header holds the setup's name in an
-  // h2 and its picker (lightning-button-menu → lightning-menu-item); the line under it ("All Events • Most Recent
+  // h2 and its picker (lightning-button-menu, its items lightning-menu-item); the line under it ("All Events • Most Recent
   // Event") is a div of Salesforce's.
-  if (has(/^industries_common-timeline-header$/)) areas.add(has(/^(h2|lightning-menu-item)$/) ? 'timelineName' : 'timelineHeader');
+  if (has(/^industries_common-timeline-header$/)) areas.add(has(/^(h2|lightning-menu-item|lightning-button-menu)$/) ? 'timelineName' : 'timelineHeader');
   if (comp(/^runtime_sales_merge/)) areas.add('duplicates');
   if (comp(/^forceChatter_/)) areas.add('feed');
   // A utility item's label (its button, or the open panel's title) sits inside the item's component
@@ -2292,7 +2292,7 @@ function addTimelineResults(org, needle, results, add) {
     confidence: 'context',
     title: 'Timeline name',
     subtitle: 'The name of an Industries Timeline setup (Setup → Timeline)',
-    notes: [Array.isArray(org.timelines) ? 'No timeline setup in this org has this name.' : 'The timeline setups were not read.', 'A setup is renamed in Setup → Timeline and translated in Translation Workbench → Timeline Object Definition.'],
+    notes: [Array.isArray(org.timelines) ? 'No timeline setup that you can read has this name.' : 'The timeline setups were not read.', 'A setup is renamed in Setup → Timeline and translated in Translation Workbench → Timeline Object Definition.'],
   });
 }
 
@@ -3945,6 +3945,8 @@ export function needsOrgWideSearch(located, text) {
   if ((located?.areas || []).includes('layoutSection')) return true;
   // In-App Guidance prompt text is never a layout, button or flow text (#139).
   if ((located?.areas || []).includes('inAppGuidance')) return false;
+  // A Timeline name or the line under it is never a layout, button or flow text (#31).
+  if ((located?.areas || []).some((a) => a === 'timelineName' || a === 'timelineHeader')) return false;
   // Chat text is never a layout, button or flow text (#140).
   if ((located?.areas || []).some((a) => ['chatbot', 'messagingComponent', 'conversation'].includes(a))) return false;
   return !(located?.results || []).some((r) => r.confidence === 'confirmed');
