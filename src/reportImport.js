@@ -1,0 +1,441 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Import a filled-in report CSV (issue #3): read the file in the browser, match each row to a report row, show a
+// preview, then save the translations with the row Save's own saves. Workbench rows go in groups: one Metadata API
+// upsertMetadata call sends up to 10 records, each with many entries (Salesforce merges them like one entry).
+// Parsing, matching and grouping are pure and unit tested; saveImport gets its Salesforce calls passed in.
+
+import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
+import { RENAME_KINDS, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
+import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
+
+export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
+
+export const IMPORT_MESSAGES = {
+  noMatch: 'No row of this report has this language, type, object and API name. Check the API name, or run the report again.',
+  notRun: (code) => `${code} is not in this run. Tick it in Languages to check, run the report, then import again.`,
+  orgDefault: 'This is the org default language: its texts are the master texts, not translations.',
+  masterChanged: 'The master text changed since the export. Check the translation, then export again.',
+  lostCharacters: 'The file lost characters of the master text (shown as ?). Save it in Excel as "CSV UTF-8", then import again.',
+  cannotSave: 'The report cannot save this row. Use Go to translation.',
+  twice: (row) => `The same item is on row ${row} of the file: only that row is used.`,
+  cancelled: 'Cancel was clicked before this row.',
+  notReadBack: 'Saved, but the read-back did not return it. Run again to see it.',
+};
+
+// ---------- reading the file ----------
+
+/**
+ * The file's bytes → its text. Excel's "CSV UTF-8" is UTF-8 with a BOM; its plain "CSV" is the Windows code page
+ * (Windows-1252 in Western Europe and the Americas), where é is one byte that is not valid UTF-8.
+ * Returns { text (no BOM), encoding: 'utf-8' | 'windows-1252' }.
+ */
+export function decodeCsvBytes(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(b), encoding: 'utf-8' };
+  } catch {
+    return { text: new TextDecoder('windows-1252').decode(b), encoding: 'windows-1252' };
+  }
+}
+
+/** The separator of a CSV: Excel's "sep=;" first line, else , or ; whichever the first line (outside quotes) has more of. */
+export function detectSeparator(text) {
+  const sep = /^sep=(.)\r?\n/i.exec(text);
+  if (sep) return { sep: sep[1], skip: sep[0].length };
+  let commas = 0;
+  let semis = 0;
+  let quoted = false;
+  for (const c of text) {
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && (c === '\n' || c === '\r')) break;
+    else if (!quoted && c === ',') commas++;
+    else if (!quoted && c === ';') semis++;
+  }
+  return { sep: semis > commas ? ';' : ',', skip: 0 };
+}
+
+/**
+ * CSV text → rows of cells (RFC 4180: quoted cells may hold the separator, "" and line breaks; CRLF, LF or CR
+ * line ends). A leading BOM is dropped. Empty lines are left out. Pure.
+ */
+export function parseCsv(text) {
+  let s = String(text ?? '');
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+  const { sep, skip } = detectSeparator(s);
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  let i = skip;
+  const endRow = () => {
+    row.push(cell);
+    if (row.length > 1 || row[0] !== '') rows.push(row);
+    row = [];
+    cell = '';
+  };
+  while (i < s.length) {
+    const c = s[i];
+    if (quoted) {
+      if (c === '"') {
+        if (s[i + 1] === '"') {
+          cell += '"';
+          i += 2;
+          continue;
+        }
+        quoted = false;
+      } else cell += c;
+      i++;
+      continue;
+    }
+    if (c === '"' && cell === '') quoted = true;
+    else if (c === sep) {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\r' || c === '\n') {
+      endRow();
+      if (c === '\r' && s[i + 1] === '\n') i++;
+    } else cell += c;
+    i++;
+  }
+  if (cell !== '' || row.length) endRow();
+  return rows;
+}
+
+/** A cell as the report wrote it before report.js csvCell guarded it: "'=x" → "=x" (also +, -, @, tab, CR). */
+export const unguard = (v) => (/^'[=+\-@\t\r]/.test(v) ? v.slice(1) : v);
+
+/** Line breaks inside a text as one kind (\n): Excel writes LF inside a cell, Salesforce may hold CRLF. */
+const lines = (v) => String(v ?? '').replace(/\r\n?/g, '\n');
+
+const COLUMN = { language: 'Language code', type: 'Type', object: 'Object', name: 'API name', master: 'Master text', translation: 'Translation' };
+const REQUIRED = ['language', 'type', 'name', 'translation'];
+
+/**
+ * The rows of an imported file. `text`: the file's text. Returns { records, missing, empty, total }:
+ * records [{ row (the row number Excel shows, header = 1), language, type, object, name, master, translation }]
+ * with a non-empty Translation; missing: the needed column names the header lacks (then records is empty);
+ * empty: rows with no translation; total: the file's rows below the header.
+ */
+export function readImportRows(text) {
+  const [header = [], ...body] = parseCsv(text);
+  const names = header.map((h) => h.trim().toLowerCase());
+  const at = Object.fromEntries(Object.entries(COLUMN).map(([k, n]) => [k, names.indexOf(n.toLowerCase())]));
+  const missing = REQUIRED.filter((k) => at[k] < 0).map((k) => COLUMN[k]);
+  if (missing.length) return { records: [], missing, empty: 0, total: body.length };
+  const get = (cells, k) => (at[k] < 0 ? null : unguard(cells[at[k]] ?? ''));
+  const records = [];
+  let empty = 0;
+  body.forEach((cells, n) => {
+    const translation = get(cells, 'translation').trim();
+    if (!translation) return void empty++;
+    records.push({
+      row: n + 2,
+      language: get(cells, 'language').trim(),
+      type: get(cells, 'type').trim(),
+      object: get(cells, 'object')?.trim() ?? null,
+      name: get(cells, 'name').trim(),
+      master: get(cells, 'master'),
+      translation,
+    });
+  });
+  return { records, missing: [], empty, total: body.length };
+}
+
+// ---------- matching ----------
+
+/** A row as the row Save sees a missing one: a translated row's text can be changed the same way. */
+const asMissing = (item) => (item.translated ? { ...item, translated: false } : item);
+
+/** The master text in the file matches the report's, with ? standing for any one character the file lost. */
+function lostOnly(fileMaster, master) {
+  if (!fileMaster.includes('?') || fileMaster.length !== master.length) return false;
+  return [...fileMaster].every((c, i) => c === master[i] || c === '?');
+}
+
+/**
+ * Each imported record matched to a report row (by language, type, object and API name), with what Save would do.
+ * `report`: { items, languages, orgDefault }; `encoding`: decodeCsvBytes's. Returns [{ ...record, status,
+ * reason (skipped), item, target (reportSave.js saveTarget), old (changed: the text the org has) }].
+ */
+export function matchImport(records, report, { encoding = 'utf-8' } = {}) {
+  const byName = new Map();
+  for (const i of report?.items || []) {
+    const k = `${i.language}\n${i.type}\n${i.name}`;
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(i);
+  }
+  const run = new Set((report?.languages || []).map((l) => l.code));
+  const seen = new Map(); // rowKey → the file row that has it
+  const skip = (r, reason, item = null) => ({ ...r, status: STATUS.SKIPPED, reason, item, target: null });
+  return records.map((r) => {
+    if (r.language && r.language === report?.orgDefault) return skip(r, IMPORT_MESSAGES.orgDefault);
+    if (!run.has(r.language)) return skip(r, IMPORT_MESSAGES.notRun(r.language || 'This language'));
+    const found = byName.get(`${r.language}\n${r.type}\n${r.name}`) || [];
+    // The object label tells rows apart that share a name; a label renamed since the export still finds its one row.
+    const sameObject = r.object == null ? found : found.filter((i) => (i.objectLabel || '') === r.object);
+    const item = sameObject.length === 1 ? sameObject[0] : found.length === 1 ? found[0] : null;
+    if (!item) return skip(r, IMPORT_MESSAGES.noMatch);
+    const key = rowKey(item);
+    if (seen.has(key)) return skip(r, IMPORT_MESSAGES.twice(seen.get(key)), item);
+    seen.set(key, r.row);
+    if (r.master != null && lines(r.master) !== lines(item.master)) {
+      return skip(r, encoding !== 'utf-8' && lostOnly(lines(r.master), lines(item.master)) ? IMPORT_MESSAGES.lostCharacters : IMPORT_MESSAGES.masterChanged, item);
+    }
+    if (item.translated && lines(item.translation).trim() === lines(r.translation)) return { ...r, status: STATUS.SAME, reason: null, item, target: null };
+    const target = saveTarget(asMissing(item));
+    if (!target) return skip(r, IMPORT_MESSAGES.cannotSave, item);
+    // Salesforce takes a name only with the language's gender and article, and an object's name only when its other
+    // number (singular or plural) has one too (issue #32): the row Save's message (report.js nameCheck).
+    if (target.kind === SAVE_KIND.WORKBENCH && RENAME_KINDS.has(target.target.kind)) {
+      const n = item.nameCheck;
+      if (n ? !n.other || n.missing.length : item.grammar?.missing?.length) return skip(r, WORKBENCH_MESSAGES.renameFirst, item);
+    }
+    const bad = checkValue(target, r.translation);
+    if (bad) return skip(r, bad, item);
+    return { ...r, status: item.translated ? STATUS.CHANGED : STATUS.NEW, reason: null, item, target, old: item.translated ? item.translation : null };
+  });
+}
+
+/** How many rows have each status: { new, changed, same, skipped }. */
+export function countStatuses(rows) {
+  const out = { [STATUS.NEW]: 0, [STATUS.CHANGED]: 0, [STATUS.SAME]: 0, [STATUS.SKIPPED]: 0 };
+  for (const r of rows || []) out[r.status]++;
+  return out;
+}
+
+// ---------- saving ----------
+
+const MAX_RECORDS = 10; // upsertMetadata and readMetadata: at most 10 records a call
+const MAX_ENTRIES = 200; // entries in one call, so a call stays small and Cancel comes soon
+
+/** What one entry writes in its record: two entries with the same slot never go in one call (the second could replace the first). */
+function slotOf(t) {
+  switch (t.kind) {
+    case 'fieldLabel':
+    case 'fieldHelp':
+    case 'relationshipLabel':
+    case 'picklistValue':
+    case 'lookupFilter':
+      return `field:${t.field}`;
+    case 'layoutSection':
+      return `layout:${t.layout}`;
+    case 'flowText':
+      return `flow:${t.flow}`;
+    case 'globalValueSetValue':
+    case 'standardValueSetValue':
+      return `value:${t.value}`;
+    default:
+      return `${t.kind}:${t.name}`;
+  }
+}
+
+/** The top element of an entry's XML ("fields", "layouts", "flowDefinitions"): records list them in schema (A to Z) order. */
+const topTag = (xml) => /^<s:(\w+)/.exec(xml)?.[1] || '';
+
+/**
+ * Groups Workbench saves into upsertMetadata calls. `saves`: [{ id, target, language, value }] (not Rename Tabs
+ * names: those read their grammar first). Returns calls [{ type, records: [{ fullName, entries: [{ id, xml, read }] }] }]:
+ * one type a call, at most 10 records and 200 entries, a record at most once a call, and two entries of the same
+ * field, layout or flow in different calls. Pure.
+ */
+export function planBatches(saves) {
+  const rounds = []; // round → Map `${type}\n${fullName}` → { type, fullName, slots: Set, entries }
+  for (const s of saves) {
+    const e = workbenchEntry(s.target, s.language, s.value);
+    const slot = slotOf(s.target);
+    const key = `${e.type}\n${e.fullName}`;
+    let r = 0;
+    while (rounds[r]?.get(key)?.slots.has(slot)) r++;
+    rounds[r] ||= new Map();
+    if (!rounds[r].has(key)) rounds[r].set(key, { type: e.type, fullName: e.fullName, slots: new Set(), entries: [] });
+    const rec = rounds[r].get(key);
+    rec.slots.add(slot);
+    rec.entries.push({ id: s.id, xml: e.xml, read: e.read });
+  }
+  const calls = [];
+  for (const round of rounds) {
+    const byType = new Map();
+    for (const rec of round.values()) {
+      if (!byType.has(rec.type)) byType.set(rec.type, []);
+      // A record with very many entries goes in parts, each in its own call.
+      for (let i = 0; i < rec.entries.length; i += MAX_ENTRIES) byType.get(rec.type).push({ fullName: rec.fullName, entries: rec.entries.slice(i, i + MAX_ENTRIES) });
+    }
+    for (const [type, recs] of byType) {
+      let call = null;
+      for (const rec of recs) {
+        const size = call ? call.records.reduce((n, x) => n + x.entries.length, 0) : 0;
+        if (!call || call.records.length >= MAX_RECORDS || size + rec.entries.length > MAX_ENTRIES || call.records.some((x) => x.fullName === rec.fullName)) calls.push((call = { type, records: [] }));
+        call.records.push(rec);
+      }
+    }
+  }
+  return calls;
+}
+
+/** The upsertMetadata body of one call. Entries in schema order (A to Z by element, stable). */
+export function upsertBody(call) {
+  const records = call.records.map((rec) => {
+    const xml = [...rec.entries].sort((a, b) => (topTag(a.xml) < topTag(b.xml) ? -1 : topTag(a.xml) > topTag(b.xml) ? 1 : 0)).map((e) => e.xml).join('');
+    return `<s:metadata xsi:type="s:${call.type}"><s:fullName>${escapeXml(rec.fullName)}</s:fullName>${xml}</s:metadata>`;
+  });
+  return `<s:upsertMetadata>${records.join('')}</s:upsertMetadata>`;
+}
+
+/** upsertMetadata response → Map fullName → null (saved) or the error (an SfError from checkUpsertResult). */
+export function upsertResults(xml) {
+  const out = new Map();
+  for (const r of xmlBlocks(xml, 'result')) {
+    const name = xmlValue(r.replace(/<(?:\w+:)?errors[\s\S]*?<\/(?:\w+:)?errors>/g, ''), 'fullName');
+    try {
+      checkUpsertResult(`<result>${r}</result>`);
+      out.set(name, null);
+    } catch (e) {
+      out.set(name, e);
+    }
+  }
+  return out;
+}
+
+const isWorkbenchNoAccess = (e) => plainWorkbenchError(e) === WORKBENCH_MESSAGES.noPermission;
+const isLabelNoAccess = (e) => e?.message === LABEL_MESSAGES.noSavePermission || e?.message === LABEL_MESSAGES.noReadPermission;
+
+/**
+ * Saves the New and Changed rows of an import. `rows`: matchImport's (others are left out).
+ * `api`: { soap(kind, body) → XML, saveWorkbench(target, language, value) → { saved, readBack },
+ * saveLabel({ labelId, language, value }) → { saved, editor }, forget() (drop the org's cached reads) }.
+ * `stopped()`: true once Cancel is clicked; checked before each call. `onProgress(done, total)`.
+ * Returns Map row → { ok: true, saved, existing } | { ok: false, reason }.
+ * A missing permission stops the saves of that kind (Workbench or custom label): every one left gets the message.
+ */
+export async function saveImport(rows, api, { stopped = () => false, onProgress = () => {} } = {}) {
+  const todo = (rows || []).filter((r) => r.status === STATUS.NEW || r.status === STATUS.CHANGED);
+  const out = new Map();
+  let done = 0;
+  const finish = (r, result) => {
+    out.set(r.row, result);
+    onProgress(++done, todo.length);
+  };
+  const fail = (r, reason) => finish(r, { ok: false, reason });
+  const workbench = todo.filter((r) => r.target.kind === SAVE_KIND.WORKBENCH);
+  const grouped = workbench.filter((r) => !RENAME_KINDS.has(r.target.target.kind));
+  const oneByOne = workbench.filter((r) => RENAME_KINDS.has(r.target.target.kind));
+  const labels = todo.filter((r) => r.target.kind === SAVE_KIND.LABEL);
+  let workbenchStop = null; // the message every Workbench row left gets
+  let labelStop = null;
+  const byRow = new Map(todo.map((r) => [r.row, r]));
+
+  // One Workbench row on its own, with the row Save's own save (also the way after a group refused as a whole).
+  const saveSingle = async (r) => {
+    if (workbenchStop) return fail(r, workbenchStop);
+    try {
+      const res = await api.saveWorkbench(r.target.target, r.target.language, r.translation);
+      if (!res.readBack) return fail(r, IMPORT_MESSAGES.notReadBack);
+      if (res.saved == null) return fail(r, RENAME_KINDS.has(r.target.target.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
+      finish(r, { ok: true, saved: res.saved, existing: null });
+    } catch (e) {
+      if (e?.status === 401) throw e;
+      if (isWorkbenchNoAccess(e)) workbenchStop = WORKBENCH_MESSAGES.noPermission;
+      fail(r, e.message || String(e));
+    }
+  };
+
+  const calls = planBatches(grouped.map((r) => ({ id: r.row, target: r.target.target, language: r.target.language, value: r.translation })));
+  for (const call of calls) {
+    const entries = call.records.flatMap((rec) => rec.entries);
+    if (stopped()) break;
+    if (workbenchStop) {
+      for (const e of entries) fail(byRow.get(e.id), workbenchStop);
+      continue;
+    }
+    let results;
+    try {
+      results = upsertResults(await api.soap('metadata', upsertBody(call)));
+    } catch (e) {
+      if (e?.status === 401) throw e;
+      if (isWorkbenchNoAccess(e)) {
+        workbenchStop = WORKBENCH_MESSAGES.noPermission;
+        for (const x of entries) fail(byRow.get(x.id), workbenchStop);
+        continue;
+      }
+      results = new Map(call.records.map((rec) => [rec.fullName, e]));
+    }
+    api.forget?.();
+    const saved = call.records.filter((rec) => results.get(rec.fullName) === null);
+    // Read the saved records back, as the row Save does: the text Salesforce kept.
+    let back = null;
+    if (saved.length) {
+      try {
+        const xml = await api.soap('metadata', `<s:readMetadata><s:type>${call.type}</s:type>${saved.map((rec) => `<s:fullNames>${escapeXml(rec.fullName)}</s:fullNames>`).join('')}</s:readMetadata>`);
+        back = new Map(xmlBlocks(xml, 'records').map((x) => [xmlValue(x, 'fullName'), x]));
+      } catch (e) {
+        if (e?.status === 401) throw e;
+      }
+    }
+    for (const rec of call.records) {
+      const err = results.has(rec.fullName) ? results.get(rec.fullName) : new Error('Salesforce did not answer the save.');
+      if (err === null) {
+        for (const e of rec.entries) {
+          const r = byRow.get(e.id);
+          if (!back) {
+            fail(r, IMPORT_MESSAGES.notReadBack);
+            continue;
+          }
+          const record = back.get(rec.fullName);
+          const value = record == null ? undefined : e.read(record);
+          if (value == null) fail(r, WORKBENCH_MESSAGES.notKept);
+          else finish(r, { ok: true, saved: value, existing: null });
+        }
+      } else if (rec.entries.length === 1) {
+        fail(byRow.get(rec.entries[0].id), plainWorkbenchError(err));
+      } else {
+        // The record was refused as a whole: each row alone, so each gets its own answer.
+        for (const e of rec.entries) {
+          if (stopped()) break;
+          await saveSingle(byRow.get(e.id));
+        }
+      }
+    }
+  }
+
+  for (const r of oneByOne) {
+    if (stopped()) break;
+    await saveSingle(r);
+  }
+
+  for (const r of labels) {
+    if (stopped()) break;
+    if (labelStop) {
+      fail(r, labelStop);
+      continue;
+    }
+    try {
+      const res = await api.saveLabel({ labelId: r.target.labelId, language: r.target.language, value: r.translation });
+      if (res.saved == null) {
+        fail(r, IMPORT_MESSAGES.notReadBack);
+        continue;
+      }
+      const id = res.editor?.languages?.find((l) => l.code === r.target.language)?.id;
+      finish(r, { ok: true, saved: res.saved, existing: id ? { [r.target.language]: id } : null });
+    } catch (e) {
+      if (e?.status === 401) throw e;
+      if (isLabelNoAccess(e)) labelStop = e.message;
+      fail(r, e.message || String(e));
+    }
+  }
+
+  for (const r of todo) if (!out.has(r.row)) out.set(r.row, { ok: false, reason: IMPORT_MESSAGES.cancelled, cancelled: true });
+  return out;
+}
+
+/** `items` with the saved rows translated: `saved` Map rowKey → { value, existing }. Same as withSaved, many rows at once. */
+export function withSavedMany(items, saved) {
+  if (!saved.size) return items;
+  return (items || []).map((i) => {
+    const s = saved.get(rowKey(i));
+    if (!s) return i;
+    const goto = s.existing && i.goto ? { ...i.goto, existing: { ...(i.goto.existing || {}), ...s.existing } } : i.goto;
+    return { ...i, translated: true, translation: s.value, saved: true, goto };
+  });
+}
