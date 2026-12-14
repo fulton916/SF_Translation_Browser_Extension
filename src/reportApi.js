@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, SfError } from './sfApi.js';
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { layoutName, loadButtons } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
@@ -16,6 +16,7 @@ import {
   parseTranslations,
   parseValueSetTranslation,
   labelItems,
+  timelineItems,
   objectItems,
   tabItems,
   valueSetItems,
@@ -168,7 +169,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -197,6 +198,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
         if (e?.status === 401 || session.signal?.aborted) throw e;
         return null;
       }),
+    // Industries Timeline setup names (issue #31). An org without an Industries cloud has none: an empty list, no warning.
+    loadTimelines(session, { refresh: true }).catch(soft('Timeline names')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -216,7 +219,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
-  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows);
+  const timelineRows = timelines ? codes.flatMap((c) => timelineItems(timelines, c)) : [];
+  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows, timelineRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 

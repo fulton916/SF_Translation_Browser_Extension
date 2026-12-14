@@ -40,6 +40,7 @@ export const ITEM_TYPE = {
   TAB: 'Tab',
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
+  TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
 
@@ -364,6 +365,31 @@ export function tabItems({ language, translation, master }) {
         translated: !!t.label.translation,
         translation: t.label.translation || null,
         goto: wb({ component: 'Web Tab', row: tabMaster, rows: [tabMaster, t.name] }),
+      };
+    });
+}
+
+/**
+ * Industries Timeline setup names (issue #31): one TimelineObjectDefinitionLocalization row per translated name and
+ * language. `timelines`: sfApi groupTimelines rows { Id, DeveloperName, MasterLabel, NamespacePrefix, translations }.
+ * Package setups and inactive ones are left out.
+ */
+export function timelineItems(timelines, language) {
+  return (timelines || [])
+    // Inactive setups show on no Timeline, as inactive flows show nowhere.
+    .filter((t) => t?.Id && t.MasterLabel && !t.NamespacePrefix && t.IsActive !== false)
+    .map((t) => {
+      const tr = (t.translations || []).find((x) => x.Language === language && x.Value);
+      return {
+        language,
+        type: ITEM_TYPE.TIMELINE,
+        object: null,
+        objectLabel: t.BaseObject ? `Timeline on ${t.BaseObject}` : null,
+        name: t.DeveloperName,
+        master: t.MasterLabel,
+        translated: !!tr,
+        translation: tr ? tr.Value : null,
+        goto: wb({ component: 'Timeline Object Definition', row: t.MasterLabel, rows: [t.MasterLabel, t.DeveloperName] }),
       };
     });
 }
