@@ -1920,7 +1920,7 @@
     // A tree hit counts only while the Object list shows the target object: a section like "System
     // Information" is in every object's layouts, so a hit in the previous object's tree is not the row.
     const objectShown = () => {
-      if (!p.object || !objectListed) return true; // not in the list: already said, nothing to wait for
+      if (!p.object) return true;
       const sel = q('assocEntSelect');
       const o = sel?.selectedOptions?.[0];
       return !!sel && (sel.value === p.object || (!!o && !!p.objectLabel && norm(o.text) === norm(p.objectLabel)));
@@ -1940,7 +1940,7 @@
       // By Id alone when the row text is not known (a report read failed in another language, #138).
       // By Id only while the lists show this row's filters: a stale grid holds the same Id under another aspect.
       const loaded = await waitFor(() => filtersShown() && !busy() && document.querySelector('.x-grid3-row'), 15000).then(() => quiet(), () => false);
-      if (loaded === false && p.rowId) warnings.push('The language or aspect list changed on its own: check them before you translate.');
+      if (loaded === false && p.rowId) warnings.push('A list on this page changed on its own: check the language, object and aspect before you translate.');
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
       // A one-page grid can still show the previous object's rows when it is searched: once more after it settles
       // (issue #2: 1 of 4 French runs missed "Account Widgets" with every list already right).
@@ -1948,7 +1948,7 @@
       if (!row && p.rows?.length && filtersShown() && onePage()) {
         await sleep(1500);
         await quiet();
-        row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, null);
+        row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
       }
       // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
       const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
