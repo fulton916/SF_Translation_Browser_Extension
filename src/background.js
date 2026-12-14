@@ -5,10 +5,10 @@ import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTransl
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, forecastTile, botIdsOf } from './locator.js';
-import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
-import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove } from './workbenchEdit.js';
+import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
 import { ORG_PAGES as SF_PAGES, orgOrigin } from './hosts.js';
@@ -295,7 +295,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   checkResults.clear();
   if (msg.kind !== 'workbench' || typeof msg.host !== 'string') return;
   forgetOrgCaches(msg.host);
-  if (msg.targetKind === 'layoutSection') forgetSectionTranslations(msg.host, msg.language);
+  if (ORG_WIDE_KINDS.has(msg.targetKind)) forgetSectionTranslations(msg.host, msg.language);
 });
 
 // Panel Translation Workbench editor (issue #29): op 'load' reads the item's translations in every active
@@ -900,6 +900,14 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         sectionTranslations = tr.list;
         if (tr.warning) warnings.push(tr.warning);
       }
+      // A field set's label in a custom page shows its translation too (issue #18): read when no master label matches.
+      let fieldSetTranslations = null;
+      const isMasterFieldSet = (orgIndex.fieldSets || []).some((f) => normalize(f.label) === needle);
+      if (orgIndex.fieldSets?.length && !isMasterFieldSet && org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
+        const tr = await loadOrgFieldSetTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Field set translations not searched org-wide: ${e.message || e}` }));
+        fieldSetTranslations = tr.list;
+        if (tr.warning) warnings.push(tr.warning);
+      }
       // Viewing another language, a flow text shows its translation: match the flows' translations too. Only for
       // text in a flow: the Translations file is large in a big org.
       let flows = orgIndex.flows;
@@ -907,7 +915,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         const map = await readFlowTranslations();
         flows = flows.map((f) => withFlowTranslations(f, org.userLanguage, map));
       }
-      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations } } });
+      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations, fieldSetTranslations } } });
     }
   }
   return {
@@ -917,7 +925,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       const edit = workbenchTarget(r);
       return edit ? { ...r, edit } : r;
     }),
-    orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows } : null,
+    orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows, fieldSets: !!orgIndex.fieldSets } : null,
     hints,
     contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,
     warnings,

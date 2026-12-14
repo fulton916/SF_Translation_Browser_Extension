@@ -533,6 +533,8 @@ export const WB_COMPONENT = {
   'Custom Report Type': 'CustomReportType',
   'Prompt Version': 'PromptVersion',
   'Messaging Component': 'ConversationMessageDefinition',
+  // Field set labels (issue #18, dev org): Object lists the objects with a field set; no Aspect; the row is the label.
+  'Field Set': 'FieldSet',
 };
 // Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
 const WB_ASPECT = {
@@ -3979,7 +3981,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   }
 
   const idx = org.orgIndex;
-  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows });
+  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets });
 }
 
 // ---------- reports, dashboards and report types (#138) ----------
@@ -4297,8 +4299,8 @@ function shortList(items, n = 3) {
 }
 
 /**
- * Page layout sections, custom buttons and screen flow text of the whole org that is the text (org.orgIndex,
- * master text). A section card for this page's object stays; one on another object replaces it.
+ * Page layout sections, custom buttons, screen flow text and field set labels of the whole org that is the text
+ * (org.orgIndex, master text; section and field set translations too). A section card for this page's object stays; one on another object replaces it.
  */
 function addOrgWideResults(org, needle, text, describes, results, add, pageFlowName = null) {
   const idx = org.orgIndex;
@@ -4397,6 +4399,32 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
       notes: ['Found by the org-wide search of custom buttons and links.'],
     });
   }
+
+  // Field sets (TW → Field Set lists them by object, one row per master label, issue #18). Viewing another
+  // language, a page shows the label's translation (idx.fieldSetTranslations: background.js reads them).
+  const fsTranslated = new Map((idx.fieldSetTranslations || []).map((t) => [`${t.object}.${t.name}`, t.label]));
+  const fsHits = (idx.fieldSets || [])
+    .map((f) => {
+      const name = f.namespace ? `${f.namespace}__${f.name}` : f.name;
+      const tr = fsTranslated.get(`${f.object}.${name}`) || null;
+      return { ...f, name, tr, byTranslation: normalize(f.label) !== needle && !!tr && normalize(tr) === needle };
+    })
+    .filter((f) => normalize(f.label) === needle || f.byTranslation);
+  for (const f of fsHits.slice(0, MAX_ORG_WIDE)) {
+    add({
+      key: `fs:${f.object}.${f.name}`,
+      confidence: 'exact',
+      title: `Field set: ${f.label}`,
+      subtitle: `A field set on ${objLabel(f.object)} (${f.name})`,
+      ...workbench(org, { component: 'Field Set', object: f.object, objectLabel: objLabel(f.object), row: f.label, rows: [f.label], pkg: f.namespace }),
+      copy: `${f.object}.${f.name}`,
+      notes: [
+        ...(f.byTranslation ? [`"${f.tr}" is the ${languageName(org.userLanguage)} translation of this field set's label "${f.label}".`] : []),
+        "A field set's label shows where a custom page or component puts it. Salesforce's own pages do not show it.",
+        'Found by the org-wide search of field sets.',
+      ],
+    });
+  }
 }
 
 // Managed-package labels with the same words as a field or object are usually a coincidence
@@ -4464,8 +4492,8 @@ function finalize(results, areas, orgWide = {}) {
     return false;
   });
   // Org-wide sources searched (#24) are named as searched, and no longer as places to check.
-  const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows'].filter(Boolean);
-  const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
+  const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets'].filter(Boolean);
+  const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
   const notFoundHelp = unique.length
     ? null
     : [

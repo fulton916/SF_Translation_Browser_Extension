@@ -3,7 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
+import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 
 // Shapes as read from the dev org (Nov 2026): SFTL_Widget__c-Widget Layout, SFTL_Widget_Intake.
 const LAYOUT = `<?xml version="1.0" encoding="UTF-8"?>
@@ -151,7 +151,7 @@ function fakeOrg() {
       if (type === 'Layout' && failOneBatch && names.length === 3) return { ok: false, status: 500, text: async () => '<faultstring>UNKNOWN_EXCEPTION</faultstring>' };
       if (type === 'Layout' && retrieveFails) return { ok: false, status: 500, text: async () => '<faultstring>INSUFFICIENT_ACCESS: no Modify Metadata</faultstring>' };
       if (type === 'CustomObjectTranslation') {
-        const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
+        const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><fieldSets><label>Résumé du widget</label><name>SFTL_Widget_Summary</name></fieldSets><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
         return { ok: true, text: async () => body(names.map((n) => record('CustomObjectTranslation', n, n === 'SFTL_Widget__c-fr' ? tr : '')).join('')) };
       }
       if (type === 'Flow') {
@@ -179,6 +179,22 @@ function fakeOrg() {
       calls.push('buttons');
       return { ok: true, json: async () => ({ done: true, records: [{ Name: 'Ship_It', MasterLabel: 'Ship It', NamespacePrefix: null, PageOrSobjectType: 'SFTL_Widget__c' }] }) };
     }
+    if (u.includes('/tooling/query/') && u.includes('FROM FieldSet')) {
+      calls.push('fieldSets');
+      // Dev org, Dec 2026: a standard object's EntityDefinitionId is its name, a custom object's an Id.
+      return {
+        ok: true,
+        json: async () => ({
+          done: true,
+          records: [
+            { DeveloperName: 'SFTL_Contact_Info', MasterLabel: 'SFTL Contact Info', NamespacePrefix: null, EntityDefinitionId: 'Account', EntityDefinition: { QualifiedApiName: 'Account' } },
+            { DeveloperName: 'SFTL_Widget_Summary', MasterLabel: 'Widget Summary', NamespacePrefix: null, EntityDefinitionId: '01Iaj00000GZTsL', EntityDefinition: { QualifiedApiName: 'SFTL_Widget__c' } },
+            { DeveloperName: 'Map_Fields', MasterLabel: 'Map Fields', NamespacePrefix: 'acme', EntityDefinitionId: 'Contact', EntityDefinition: null },
+            { DeveloperName: 'Orphan', MasterLabel: 'Orphan', NamespacePrefix: null, EntityDefinitionId: '01Iaj00000XXXXX', EntityDefinition: null },
+          ],
+        }),
+      };
+    }
     throw new Error('unexpected ' + u);
   };
 }
@@ -202,7 +218,7 @@ beforeEach(() => {
 
 test('loadOrgIndex reads layouts, flows and buttons once, then serves the cache', async () => {
   const first = await loadOrgIndex(session);
-  assert.deepEqual(calls.sort(), ['buttons', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
+  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
   assert.deepEqual(first.layouts.length, 1);
   assert.deepEqual(
     first.flows.map((f) => [f.name, f.label, f.id, f.version, f.active, f.newest]),
@@ -214,6 +230,12 @@ test('loadOrgIndex reads layouts, flows and buttons once, then serves the cache'
   assert.deepEqual(first.layouts[0].sections, ['Widget Basics', 'Owner & Status']);
   assert.equal(first.flows[0].screens[0].fields[0].name, 'Intro_Text');
   assert.deepEqual(first.buttons, [{ name: 'Ship_It', label: 'Ship It', object: 'SFTL_Widget__c', namespace: null }]);
+  // Field sets (issue #18): one Tooling query; a row whose object is not named (an Id only) is left out.
+  assert.deepEqual(first.fieldSets, [
+    { name: 'SFTL_Contact_Info', label: 'SFTL Contact Info', object: 'Account', namespace: null },
+    { name: 'SFTL_Widget_Summary', label: 'Widget Summary', object: 'SFTL_Widget__c', namespace: null },
+    { name: 'Map_Fields', label: 'Map Fields', object: 'Contact', namespace: 'acme' },
+  ]);
   assert.deepEqual(first.warnings, []);
   assert.ok(Date.now() - first.at < 5000);
 
@@ -232,7 +254,7 @@ test('loadOrgIndex: a new browser session reads the stored copy, refresh reads a
   assert.equal(stored.at, first.at);
 
   const refreshed = await loadOrgIndex(session, { refresh: true });
-  assert.deepEqual(calls.sort(), ['buttons', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
+  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
   assert.equal(refreshed.layouts.length, 1);
 });
 
@@ -378,5 +400,34 @@ test('loadOrgSectionTranslations: an access error is warned once and not read ag
   };
   const second = await loadOrgSectionTranslations(session, index, 'fr');
   assert.deepEqual([second.list, second.warning, reads], [[], null, 0]);
+  globalThis.fetch = realFetch;
+});
+
+test('loadOrgFieldSetTranslations reads the objects with a field set, once per language, apart from the sections (issue #18)', async () => {
+  const index = { at: 3, layouts: [{ object: 'SFTL_Widget__c', layout: 'Widget Layout', sections: ['Widget Basics'], standardSections: [] }], fieldSets: [{ object: 'SFTL_Widget__c', name: 'SFTL_Widget_Summary', label: 'Widget Summary', namespace: null }, { object: 'Account', name: 'SFTL_Contact_Info', label: 'SFTL Contact Info', namespace: null }] };
+  const tr = await loadOrgFieldSetTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:2']);
+  // Account's file holds no translation (empty record): only the widget's field set is translated.
+  assert.deepEqual(tr, { list: [{ object: 'SFTL_Widget__c', name: 'SFTL_Widget_Summary', label: 'Résumé du widget' }], warning: null });
+  calls = [];
+  await loadOrgFieldSetTranslations(session, index, 'fr');
+  assert.deepEqual(calls, [], 'kept in memory');
+  // The section translations are a copy of their own.
+  const sections = await loadOrgSectionTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:1']);
+  assert.equal(sections.list[0].label, 'Bases du widget');
+  // A save drops both copies of that language.
+  forgetSectionTranslations(session.host, 'fr');
+  calls = [];
+  await loadOrgFieldSetTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:2']);
+  assert.deepEqual(await loadOrgFieldSetTranslations(session, { at: 4 }, 'fr'), { list: [], warning: null }, 'no field sets: nothing read');
+});
+
+test('loadOrgFieldSetTranslations: a failed read is warned with its own name (issue #18)', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
+  const first = await loadOrgFieldSetTranslations(session, { at: 5, fieldSets: [{ object: 'Account', name: 'X', label: 'X' }] }, 'fr');
+  assert.match(first.warning, /^Field set translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
   globalThis.fetch = realFetch;
 });

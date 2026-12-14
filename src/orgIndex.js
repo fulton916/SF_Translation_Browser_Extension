@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations } from './sfApi.js';
+import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
@@ -14,8 +14,9 @@ export const ORG_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
 // A read with a missing source (no metadata access, an error) is kept 5 minutes, in memory only.
 const PARTIAL_TTL_MS = 5 * 60 * 1000;
 // The shape of the stored copy: 2 = sections split from standardSections, flow versions and footer buttons;
-// 3 = each flow's active version with every text Translation Workbench translates (reportFlows.js), and its Id.
-const INDEX_VERSION = 3;
+// 3 = each flow's active version with every text Translation Workbench translates (reportFlows.js), and its Id;
+// 4 = field sets (issue #18).
+const INDEX_VERSION = 4;
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 6;
 const STORAGE_PREFIX = 'sftl:orgIndex:';
@@ -208,10 +209,23 @@ export async function loadButtons(session) {
   return rows.filter((r) => r.MasterLabel && r.PageOrSobjectType).map((r) => ({ name: r.Name, label: r.MasterLabel, object: r.PageOrSobjectType, namespace: r.NamespacePrefix || null }));
 }
 
+/**
+ * Field sets (Translation Workbench → Field Set, issue #18), every object: one Tooling FieldSet query (dev org, Dec
+ * 2026: DeveloperName, MasterLabel, EntityDefinition.QualifiedApiName; EntityDefinitionId is the object's name for
+ * a standard object, an Id for a custom one). [{ object, name, label, namespace }].
+ */
+export async function loadFieldSets(session) {
+  const rows = await queryAll(session, 'SELECT DeveloperName, MasterLabel, NamespacePrefix, EntityDefinitionId, EntityDefinition.QualifiedApiName FROM FieldSet', { tooling: true });
+  return rows
+    .map((r) => ({ name: r.DeveloperName, label: r.MasterLabel, object: r.EntityDefinition?.QualifiedApiName || (/^[A-Za-z][A-Za-z0-9_]*$/.test(r.EntityDefinitionId || '') && !/^01I/.test(r.EntityDefinitionId) ? r.EntityDefinitionId : null), namespace: r.NamespacePrefix || null }))
+    .filter((f) => f.name && f.label && f.object);
+}
+
 const SOURCES = [
   ['layouts', 'Page layout sections', loadLayoutSections],
   ['flows', 'Flows', loadScreenFlows],
   ['buttons', 'Buttons', loadButtons],
+  ['fieldSets', 'Field sets', loadFieldSets],
 ];
 
 // Errors that mean this user may not read the source (no Modify Metadata, no View Setup): reading it again
@@ -318,9 +332,26 @@ const translationMemory = new Map();
  * for the first lookup that gets a failed or partial read only, so it shows once.
  */
 export function loadOrgSectionTranslations(session, index, language) {
+  const objects = (index?.layouts || []).filter((l) => l.sections?.length).map((l) => l.object);
+  return orgObjectTranslations(session, index, language, { kind: 'sections', what: 'Page layout section translations', objects, parse: parseSectionTranslations });
+}
+
+/**
+ * Viewing another language, a field set's label shows its translation (issue #18). The field set labels of every
+ * object with a field set (index.fieldSets), in `language`: read and kept as loadOrgSectionTranslations does.
+ * Returns { list: [{ object, name, label (translation) }], warning }.
+ */
+export function loadOrgFieldSetTranslations(session, index, language) {
+  const objects = (index?.fieldSets || []).map((f) => f.object);
+  return orgObjectTranslations(session, index, language, { kind: 'fieldSets', what: 'Field set translations', objects, parse: parseFieldSetTranslations });
+}
+
+/** The CustomObjectTranslation entries of `objects` in `language`, parsed by `parse` (see loadOrgSectionTranslations). */
+function orgObjectTranslations(session, index, language, { kind, what, objects: names, parse }) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ list: [], warning: null });
-  const objects = [...new Set((index?.layouts || []).filter((l) => l.sections?.length && /^[A-Za-z0-9_]+$/.test(l.object)).map((l) => l.object))].sort();
-  const key = `${session.host}|${language}|${index?.at}`;
+  const objects = [...new Set(names.filter((o) => /^[A-Za-z0-9_]+$/.test(o || '')))].sort();
+  // forgetSectionTranslations clears every kind of one language: keys start with host|language|.
+  const key = `${session.host}|${language}|${kind}|${index?.at}`;
   let entry = translationMemory.get(key);
   if (!entry || Date.now() - entry.at >= entry.ttl) {
     const partial = [];
@@ -331,9 +362,9 @@ export function loadOrgSectionTranslations(session, index, language) {
         if (partial.length) e2.ttl = PARTIAL_TTL_MS;
         const list = records.flatMap((r) => {
           const object = (r.fullName || '').slice(0, (r.fullName || '').lastIndexOf('-'));
-          return object ? parseSectionTranslations(r.xml).map((t) => ({ object, ...t })) : [];
+          return object ? parse(r.xml).map((t) => ({ object, ...t })) : [];
         });
-        return { list, warning: partial.length ? `Page layout section translations partly searched org-wide: ${partial.join('; ')}` : null };
+        return { list, warning: partial.length ? `${what} partly searched org-wide: ${partial.join('; ')}` : null };
       },
       (e) => {
         if (e?.status === 401) {
@@ -341,7 +372,7 @@ export function loadOrgSectionTranslations(session, index, language) {
           throw e;
         }
         if (!isAccessError(e)) e2.ttl = PARTIAL_TTL_MS;
-        return { list: [], warning: `Page layout section translations not searched org-wide: ${e?.message || e}` };
+        return { list: [], warning: `${what} not searched org-wide: ${e?.message || e}` };
       }
     );
     translationMemory.set(key, entry);
@@ -397,7 +428,7 @@ export function loadFlowTranslations(session, language, { refresh = false } = {}
  */
 export const withFlowTranslations = (flow, language, map) => (flow && map ? { ...flow, translations: { language, entry: map.get(flow.name) || null } } : flow);
 
-/** Forget one org's section translations in `language`, after a save changed them (issue #29). */
+/** Forget one org's section and field set translations in `language`, after a save changed them (issue #29). */
 export function forgetSectionTranslations(host, language) {
   for (const k of translationMemory.keys()) if (k.startsWith(`${host}|${language}|`)) translationMemory.delete(k);
 }

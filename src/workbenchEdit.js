@@ -14,13 +14,15 @@ import { activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyFie
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CUSTOM_FIELD = /__c$/;
+// Kinds whose translations the org-wide search keeps per language (orgIndex.js): a save drops that copy.
+export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet']);
 
 /**
  * The save target of one locator result, or null when the panel cannot save it (Override page, package
  * items, standard fields, standard apps). Pure, unit tested.
  * Result keys: field:Obj.Field, help:Obj.Field, rellist:Obj.Field (a related list title, issue #90),
  * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection,
- * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message).
+ * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message), fs:Obj.Name (a field set label).
  */
 export function workbenchTarget(r) {
   const g = r?.goto;
@@ -79,6 +81,9 @@ export function workbenchTarget(r) {
       const tag = { error: 'errorMessage', info: 'informationalMessage' }[part];
       return g.componentLabel === 'Lookup Filter' && tag && g.object === object ? ok({ kind: 'lookupFilter', object, field, tag }) : null;
     }
+    case 'fs':
+      // A field set label (issue #18). A package's field set keeps Go to translation only.
+      return g.componentLabel === 'Field Set' && g.object === object && !after.includes('__') ? ok({ kind: 'fieldSet', object, name: after }) : null;
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
@@ -186,7 +191,7 @@ export async function loadWorkbenchEditor(session, target) {
 /** Saves one language's translation, then reads the editor back. Returns { editor, language, saved, readBack }. */
 export async function saveWorkbenchEdit(session, target, language, value) {
   const res = await saveWorkbenchTranslation(session, target, language, value);
-  if (target.kind === 'layoutSection') forgetSectionTranslations(session.host, language);
+  if (ORG_WIDE_KINDS.has(target.kind)) forgetSectionTranslations(session.host, language);
   const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
   return { ...res, editor };
 }
@@ -214,6 +219,6 @@ export function workbenchRemoveLink(goto, language, layout = null) {
 /** After a guided Remove: forgets what was read of the org's texts, then reads the editor again. */
 export async function rereadAfterRemove(session, target, language) {
   forgetOrgCaches(session.host);
-  if (target?.kind === 'layoutSection' && LANGUAGE.test(language || '')) forgetSectionTranslations(session.host, language);
+  if (ORG_WIDE_KINDS.has(target?.kind) && LANGUAGE.test(language || '')) forgetSectionTranslations(session.host, language);
   return loadWorkbenchEditor(session, target);
 }

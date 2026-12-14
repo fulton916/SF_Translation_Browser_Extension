@@ -6,7 +6,7 @@
 
 import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
-import { layoutName, loadButtons } from './orgIndex.js';
+import { layoutName, loadButtons, loadFieldSets } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
 import {
   ITEM_TYPE,
@@ -173,7 +173,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines, verificationFields, specTypes, explanationTemplates] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines, verificationFields, specTypes, explanationTemplates, fieldSets] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -210,6 +210,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     loadSpecTypes(session, { refresh: true }).catch(soft('Product specification types')),
     // Decision Explainer message templates (issue #25). An org without Business Rules Engine has none: an empty list, no warning.
     loadExplanationTemplates(session, { refresh: true }).catch(soft('Explanation message templates')),
+    // Field sets (issue #18): their objects. A custom object's file is read anyway; a standard object's only with one.
+    loadFieldSets(session).catch(soft(`Field set labels ${NO_FIELDS}`)),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -223,7 +225,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   };
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows] = await Promise.all([
-    objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }),
+    objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets }),
     flowAndTabStage(stages, flowDefs, customTabs),
     valueSetStage(stages, valueSets),
   ]);
@@ -238,7 +240,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
 }
 
 /** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
-async function objectStage({ session, org, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }) {
+async function objectStage({ session, org, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets }) {
   const items = [];
   part('objects', 'the list of objects to check');
   // Objects: "<object>-<language>" per language, and "<object>-<org default>" for the master texts.
@@ -249,7 +251,7 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
   const actions = new Map((quickActions || []).map((a) => [`${a.SobjectType}.${a.DeveloperName}`, a.MasterLabel]));
   const buttonLabels = new Map(ownButtons.map((b) => [`${b.object}.${b.name}`, b.label]));
   const ownLayouts = new Set((layouts || []).map((l) => l.Name));
-  const withItems = reportObjects(org.objects, fieldObjects, rtObjects, ruleObjects, (quickActions || []).map((a) => a.SobjectType), ownButtons.map((b) => b.object));
+  const withItems = reportObjects(org.objects, fieldObjects, rtObjects, ruleObjects, (quickActions || []).map((a) => a.SobjectType), ownButtons.map((b) => b.object), (fieldSets || []).filter((f) => !f.namespace).map((f) => f.object));
   // Objects that can only have a layout section: the org default file first, so each language is read only for
   // those that have one (few objects, even in a large org).
   const layoutOnly = reportObjects(org.objects, editedLayoutObjects(layouts)).filter((o) => !withItems.includes(o));
@@ -276,7 +278,7 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
   // The org default file of a rename-only object was read by the probe already.
   const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
   const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => part('objects', `object translations ${d} of ${n}`)).catch(
-    soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, object tabs, and renamed standard objects and fields')
+    soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, field sets, object tabs, and renamed standard objects and fields')
   );
   if (objectXml) {
     for (const o of renamedOnly) objectXml[`${o}-${orgDefault}`] = renameProbe[`${o}-${orgDefault}`];
