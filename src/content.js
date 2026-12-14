@@ -496,7 +496,9 @@
     if (p.state === 'pageCheck' && p.phase === 'collect') checkClosed = false;
     if (p.state === 'pageCheck' && checkClosed) return;
     if (p.state !== 'pageCheck') checkClosed = false;
-    if (!host) {
+    // A host taken out of the page by something else (a page script, another extension, a test) is made again:
+    // drawn into a detached host, the panel never showed (issue #2: "did not open within 60 s").
+    if (!host || !host.isConnected) {
       // Remove a panel left by a disconnected (pre-reload) copy: its buttons no longer work.
       document.querySelectorAll('#sftl-panel-host').forEach((h) => h.remove());
       host = document.createElement('div');
