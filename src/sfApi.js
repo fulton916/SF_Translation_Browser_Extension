@@ -1009,6 +1009,7 @@ export const WORKBENCH_MESSAGES = {
   empty: 'Type a translation before saving.',
   notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',
   notKept: 'Salesforce accepted the save but did not keep it: this item is translated in another place. Use Go to translation.',
+  renameFirst: 'This language has no gender, article or other number (singular or plural) saved for this name yet, and Salesforce needs them with it. Use Go to translation: it opens Rename Tabs and Labels with your text filled in. Pick the rest there, then click Save.',
 };
 
 /**
@@ -1081,6 +1082,8 @@ export function workbenchEntry(target, language, value = '') {
     case 'globalValueSetValue': return valueSetValue('GlobalValueSetTranslation');
     case 'standardValueSetValue': return valueSetValue('StandardValueSetTranslation');
     case 'flowText': return flowTextEntry(t, val, tr);
+    case 'renamedObject':
+    case 'renamedField': return renameEntry(t, language, val, cot);
     default: throw new Error('This kind of translation cannot be saved from the panel.');
   }
 }
@@ -1148,6 +1151,73 @@ function flowTextEntry(t, val, tr) {
   }
 }
 
+// Rename Tabs and Labels names (issue #32): an object's name forms (`<caseValues>`) at the top of its
+// CustomObjectTranslation, a renamed standard field's in a `<fields>` entry named by its Rename Tabs key
+// (account_number). upsertMetadata merges them like other entries: only the form sent changes (dev org, Dec 2026).
+// Salesforce refuses a form without the language's grammar: "Gender is required for language GERMAN", and in
+// French also "StartsWith is required for language FRENCH". So a save sends the gender and article (startsWith)
+// already saved for that language, read just before (renameGrammar). German forms name their case (Nominative).
+// An object saved with one number only shows that one in place of the other (French list page: the singular as
+// its title), so an object whose other number has no text is not saved here. Nothing clears a name by API:
+// an empty value changes nothing, deleteMetadata is refused ("is standard and cannot be deleted"); only the
+// Reset link on Rename Tabs and Labels does.
+
+export const RENAME_KINDS = new Set(['renamedObject', 'renamedField']);
+const RENAME_KEY = /^[a-z][a-z0-9_]*$/;
+
+/** The name forms of a Rename Tabs target in a record: the object's own (top level), or its field entry's. */
+function renameBlock(xml, t) {
+  if (t.kind === 'renamedObject') return dropBlocks(xml, ['fields', 'layouts', 'recordTypes', 'validationRules', 'webLinks', 'quickActions', 'fieldSets', 'sharingReasons', 'standardFields', 'workflowTasks']);
+  return xmlBlocks(xml, 'fields').find((b) => xmlValue(dropBlocks(b, ['picklistValues', 'caseValues']), 'name') === t.renameKey);
+}
+
+/** The text of one name form (`plural`, Nominative or no case), null when it has none. */
+const formText = (block, plural) => {
+  const form = xmlBlocks(block, 'caseValues').find((c) => xmlValue(c, 'plural') === String(plural) && [null, 'Nominative'].includes(xmlValue(c, 'caseType')));
+  const v = form == null ? null : xmlValue(form, 'value');
+  return v && v.trim() ? v : null;
+};
+
+/**
+ * The grammar a Rename Tabs save of `t` sends, from the language's record before the save:
+ * { gender, startsWith (null when none is saved), caseType (the forms name their case), other (the other number
+ * of an object's name has text) }. Pure, unit tested.
+ */
+export function renameGrammar(recordXml, t) {
+  const block = renameBlock(recordXml, t);
+  if (block == null) return { gender: null, startsWith: null, caseType: false, other: false };
+  const own = dropBlocks(block, ['caseValues', 'picklistValues']);
+  return {
+    gender: xmlValue(own, 'gender'),
+    startsWith: xmlValue(own, 'startsWith'),
+    caseType: xmlBlocks(block, 'caseValues').some((c) => xmlValue(c, 'caseType') != null),
+    other: formText(block, t.form !== 'plural') != null,
+  };
+}
+
+/**
+ * The upsert entry of a Rename Tabs name. `t`: renamedObject { object, form: 'singular' | 'plural' },
+ * renamedField { object, renameKey } (the singular), with `grammar` (renameGrammar) for a save.
+ */
+function renameEntry(t, language, val, cot) {
+  if (typeof t.object !== 'string' || !API_NAME.test(t.object)) throw new Error('Unexpected object for a Rename Tabs and Labels name.');
+  if (t.kind === 'renamedObject' && !['singular', 'plural'].includes(t.form)) throw new Error('Unexpected name form for a Rename Tabs and Labels name.');
+  if (t.kind === 'renamedField' && !RENAME_KEY.test(t.renameKey || '')) throw new Error('Unexpected field for a Rename Tabs and Labels name.');
+  const plural = t.kind === 'renamedObject' && t.form === 'plural';
+  const g = t.grammar || {};
+  const tag = (n, v) => (v ? `<s:${n}>${escapeXml(v)}</s:${n}>` : '');
+  const form = `<s:caseValues>${g.caseType ? '<s:caseType>Nominative</s:caseType>' : ''}<s:plural>${plural}</s:plural>${val('value')}</s:caseValues>`;
+  // Schema order: caseValues, gender, (fields: name), startsWith.
+  const xml =
+    t.kind === 'renamedObject'
+      ? form + tag('gender', g.gender) + tag('startsWith', g.startsWith)
+      : `<s:fields>${form}${tag('gender', g.gender)}<s:name>${escapeXml(t.renameKey)}</s:name>${tag('startsWith', g.startsWith)}</s:fields>`;
+  return cot(xml, (x) => {
+    const block = renameBlock(x, t);
+    return block == null ? null : formText(block, plural);
+  });
+}
+
 /** upsertMetadata response → nothing when it saved; throws an SfError (code: Salesforce's statusCode) when not. */
 export function checkUpsertResult(xml) {
   const result = xmlBlocks(xml, 'result')[0];
@@ -1173,12 +1243,19 @@ export function plainWorkbenchError(e) {
   // "Invalid picklist value: X in picklist value set translations: Set-fr", "The value set Set-fr doesn't exist
   // and can't be translated." (dev org, value set translations).
   if (code === 'FIELD_INTEGRITY_EXCEPTION' && /value set/i.test(e?.message || '')) return WORKBENCH_MESSAGES.notFound;
+  // A Rename Tabs name without its language's grammar (issue #32, dev org): "Gender is required for language
+  // GERMAN", "StartsWith is required for language FRENCH".
+  if (code === RENAME_FIRST || (code === 'FIELD_INTEGRITY_EXCEPTION' && /^(Gender|StartsWith) is required/i.test(e?.message || ''))) return WORKBENCH_MESSAGES.renameFirst;
   return e?.message || String(e);
 }
 
+/** The code of a Rename Tabs save that Salesforce takes only with the rest picked on Rename Tabs and Labels. */
+export const RENAME_FIRST = 'RENAME_FIRST';
+
 const asWorkbenchError = (e) => {
   if (e?.status === 401) return e;
-  return new SfError(e?.status || 400, plainWorkbenchError(e), e?.code || null);
+  const plain = plainWorkbenchError(e);
+  return new SfError(e?.status || 400, plain, plain === WORKBENCH_MESSAGES.renameFirst ? RENAME_FIRST : e?.code || null);
 };
 
 /**
@@ -1210,11 +1287,22 @@ export async function loadWorkbenchTranslations(session, target, languages) {
 export async function saveWorkbenchTranslation(session, target, language, value) {
   const text = String(value ?? '').trim();
   if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
-  const e = workbenchEntry(target, language, text);
+  workbenchEntry(target, language, text); // an unexpected target is refused before any call
   // Each kind has its own limit (workbenchLimits.js); object translations over it would be stored as is.
   const limit = workbenchLimit(target);
   if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
   if (text.length > limit.max) throw new Error(limit.message);
+  if (RENAME_KINDS.has(target?.kind)) {
+    // The language's gender and article go with the name (renameGrammar), read fresh.
+    const probe = workbenchEntry(target, language);
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${probe.type}</s:type><s:fullNames>${escapeXml(probe.fullName)}</s:fullNames></s:readMetadata>`).catch((err) => {
+      throw asWorkbenchError(err);
+    });
+    const grammar = renameGrammar(xmlBlocks(xml, 'records')[0] || '', target);
+    if (target.kind === 'renamedObject' && !grammar.other) throw new SfError(400, WORKBENCH_MESSAGES.renameFirst, RENAME_FIRST);
+    target = { ...target, grammar };
+  }
+  const e = workbenchEntry(target, language, text);
   try {
     checkUpsertResult(await soapCall(session, 'metadata', '', `<s:upsertMetadata><s:metadata xsi:type="s:${e.type}"><s:fullName>${escapeXml(e.fullName)}</s:fullName>${e.xml}</s:metadata></s:upsertMetadata>`));
   } catch (err) {

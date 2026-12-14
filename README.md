@@ -138,7 +138,8 @@ master text, and a language is missing it when that language has no name for it 
 language's Rename Tabs and Labels names from the Metadata API (CustomObjectTranslation): Salesforce keeps a standard object's or field's
 name there only when it was changed. A name saved unchanged (the same as the API name in words, such as "Account") is left out. A row is
 named `<Object>` or `<Object>.<Field API name>`. **Go to translation** opens Rename Tabs and Labels for the object and language: for
-the object, Step 1 with Singular marked; for a field, it clicks Next and marks the field on Step 2.
+the object, Step 1 with Singular marked; for a field, it clicks Next and marks the field on Step 2. A missing row has **Save**, as
+in the panel (see Edit translations): text typed in the row is filled in on that page when Go to translation opens it.
 
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
@@ -231,8 +232,18 @@ To test a language, switch to it first (**Switch my language**), then check the 
    with the language, Setup Component, object and aspect set and the row marked, and the panel lists the steps:
    double-click the translation cell, delete all the text, click **Save**. Back on the panel's tab, the editor
    reads the value again: **No translation yet** and "Removed" once it is gone. **Check again** reads it on demand.
-5. Not offered for package items that are translated on the Override page, standard fields (Rename Tabs and Labels),
-   package global value sets, standard apps, and buttons and links: use **Go to translation** for those.
+5. Not offered for package items that are translated on the Override page, standard fields Salesforce named (not
+   renamed in Rename Tabs and Labels), package global value sets, standard apps, and buttons and links: use
+   **Go to translation** for those.
+6. **Rename Tabs and Labels names** (object names, a custom object's tab, and standard fields renamed in the org
+   default language) save the same way, with **Edit translations** on their card and **Save** on their report row
+   (a custom object's tab is its plural name, a standard object its singular). Salesforce takes a name only with
+   its language's gender and article (French, German and other languages with grammatical gender), so the save
+   sends the ones that language already has. When it has none yet, or an object has no name for the other number
+   (singular or plural), the message says so and **Go to translation** opens Rename Tabs and Labels with the
+   typed text filled in: pick the gender and the rest there, then click **Save**. German names save the nominative
+   case; the other cases keep their text. There is no **Remove**: only the **Reset** link on Rename Tabs and Labels
+   clears a name, and it clears all of that object's names in that language.
 
 Length limits of Workbench translations. The panel and the report's **Save** use the same table. Each limit is
 the one on Salesforce's own Translate page; for flow texts it is the one the Metadata API enforces. The Metadata
@@ -242,7 +253,7 @@ first.
 | Kind | Most characters |
 |---|---|
 | Field label, web tab label, app label, global value set value | 40 |
-| Related list label, record type, layout section, action label | 80 |
+| Related list label, record type, layout section, action label, Rename Tabs and Labels name | 80 |
 | Picklist value (custom field or standard picklist), flow version name, flow stage label, flow custom error message | 255 |
 | Button and link label | 240 |
 | Help text | 510 |

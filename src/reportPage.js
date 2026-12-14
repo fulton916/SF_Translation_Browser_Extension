@@ -718,7 +718,9 @@ async function goTo(item, button) {
   try {
     const me = await chrome.tabs.getCurrent();
     const tab = await chrome.tabs.create({ url: origin + built.path, ...(me ? { index: me.index + 1, openerTabId: me.id } : {}) });
-    if (built.autofill) await chrome.storage.session.set({ [PENDING_PREFIX + tab.id]: { ...built.autofill, created: Date.now() } });
+    // A Rename Tabs row (issue #32): the text typed in the row goes into the page's box, for the gender and the rest.
+    const typed = item.goto.page === 'rename' && !item.translated ? String(drafts.get(rowKey(item)) || '').trim().slice(0, 80) : '';
+    if (built.autofill) await chrome.storage.session.set({ [PENDING_PREFIX + tab.id]: { ...built.autofill, ...(typed ? { value: typed } : {}), created: Date.now() } });
     log('info', `Report: opened ${built.path.split('?')[0]}${built.autofill ? ` (auto-fill: ${built.autofill.page})` : ''}`, { type: item.type, name: item.name, lang: item.language });
   } catch (e) {
     notice('error', `Go to translation: ${e.message || e}`);

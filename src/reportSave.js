@@ -21,11 +21,12 @@ const CUSTOM_FIELD = /__c$/;
  * The Workbench save target (sfApi.js workbenchEntry) of one report row, or null. The report names a row
  * "<Object>.<API name>" (picklist values "<Object>.<Field>: <value>", layout sections "<Object>.<layout>: <section>").
  * A global value set's value is named "<value set>: <value>" (no object). Standard fields and their values are
- * Salesforce's text; custom object tabs (Rename Tabs and Labels) and renamed standard objects and fields keep
- * Go to translation only.
+ * Salesforce's text. Rename Tabs and Labels rows (issue #32): a custom object's tab (its plural name) and a renamed
+ * standard object (its singular) or field (by its Rename Tabs key) save through renameSaveTarget.
  */
 export function workbenchSaveTarget(item) {
   const g = item.goto;
+  if (g?.page === 'rename') return renameSaveTarget(item);
   if (g?.page !== 'workbench') return null;
   const object = item.object;
   const after = object && String(item.name).startsWith(`${object}.`) ? String(item.name).slice(object.length + 1) : null;
@@ -68,6 +69,21 @@ export function workbenchSaveTarget(item) {
     default:
       return null;
   }
+}
+
+/**
+ * The save target (sfApi.js renameEntry) of a Rename Tabs and Labels row, or null. Tab rows (report.js objectItems)
+ * are a custom object's tab: its plural. Renamed rows (report.js renamedItems) are a standard object, named by
+ * the object (its singular), or a field "<Object>.<Field>" with its Rename Tabs key in goto.renameKey.
+ */
+export function renameSaveTarget(item) {
+  const g = item.goto;
+  const object = item.object;
+  if (typeof object !== 'string' || !API.test(object) || !isOwnItem(object) || g?.object !== object) return null;
+  if (item.type === ITEM_TYPE.TAB) return g.custom && g.plural && item.name === object ? { kind: 'renamedObject', object, form: 'plural' } : null;
+  if (item.type !== ITEM_TYPE.RENAMED || g.custom) return null;
+  if (!g.renameKey) return item.name === object ? { kind: 'renamedObject', object, form: 'singular' } : null;
+  return /^[a-z][a-z0-9_]*$/.test(g.renameKey) && String(item.name).startsWith(`${object}.`) ? { kind: 'renamedField', object, renameKey: g.renameKey } : null;
 }
 
 // Flow text: the row's kind (after ": " in its name, reportFlows.js flowTexts) → the element's tag in the
