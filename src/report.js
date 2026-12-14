@@ -42,6 +42,7 @@ export const ITEM_TYPE = {
   FLOW: 'Flow text', // reportFlows.js
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
   SPEC_TYPE: 'Product specification type', // Product Catalog Management (issue #27)
+  EXPLANATION: 'Explanation message', // Decision Explainer message templates (issue #25)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
@@ -440,6 +441,30 @@ export function specTypeItems(specTypes, language) {
         translated: !!tr,
         translation: tr ? tr.Value : null,
         goto: wb({ component: 'Product Specification Type', row: t.MasterLabel, rows: [t.MasterLabel, t.DeveloperName] }),
+      };
+    });
+}
+
+/**
+ * Decision Explainer message templates (issue #25): one row per template and language, the row text is the message
+ * (Translation Workbench → Explainability Message Template). `templates`: sfApi groupExplanationTemplates rows.
+ * Package templates are left out.
+ */
+export function explanationItems(templates, language) {
+  return (templates || [])
+    .filter((t) => t?.Id && t.Message && !t.NamespacePrefix)
+    .map((t) => {
+      const tr = (t.translations || []).find((x) => x.Language === language && x.Value);
+      return {
+        language,
+        type: ITEM_TYPE.EXPLANATION,
+        object: null,
+        objectLabel: 'Decision Explainer',
+        name: t.DeveloperName,
+        master: t.Message,
+        translated: !!tr,
+        translation: tr ? tr.Value : null,
+        goto: wb({ component: 'Explainability Message Template', row: t.Message }),
       };
     });
 }

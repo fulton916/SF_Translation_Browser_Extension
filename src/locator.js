@@ -517,6 +517,8 @@ export const WB_COMPONENT = {
   'Forecasting Column Definition': 'ForecastingColumnDefinition',
   'Timeline Object Definition': 'TimelineObjectDefinition',
   'Product Specification Type': 'ProductSpecificationType',
+  // Decision Explainer message templates (issue #25): one row per template, the row text is the message.
+  'Explainability Message Template': 'ExplainabilityMsgTemplate',
   'Identity Verification Process Custom Field Label': 'IdentityVerificationProcFld',
   // Reports and dashboards (#138, dev org).
   Report: 'Report',
@@ -2451,6 +2453,89 @@ function addSpecTypeResults(org, needle, pageUrls, add) {
   }
 }
 
+// ---------- Decision Explainer message templates (issue #25) ----------
+
+// A token in a message: {Age}. Each must be an Expression Set Message Token (Setup → Expression Set Message Token):
+// saving a message with an unknown one fails (Health Cloud org, Dec 2026). An expression set's result fills it in.
+const EXPLANATION_TOKEN = /\{!?[A-Za-z][A-Za-z0-9_]*\}/g;
+
+const RESULT_WORDS = { Passed: 'passed', Failed: 'failed', NoResult: 'no result' };
+
+/**
+ * How a message template gives the text: 'typed' (the message as typed, tokens and all: the Setup list and the
+ * Workbench grid show it so), 'filled' (an explanation whose tokens hold values) or null. A message whose words
+ * outside its tokens are fewer than 8 letters is matched as typed only: "{Reason}" alone would match any text.
+ */
+export function explanationMatch(message, text) {
+  // Not normalize(): it drops a trailing "(18)" as a record count, and a message can end in "({MinimumAge})".
+  const norm = (s) => String(s ?? '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+  const m = norm(message);
+  const t = norm(text);
+  if (!m || !t) return null;
+  if (m === t) return 'typed';
+  const parts = m.split(EXPLANATION_TOKEN);
+  if (parts.length < 2 || parts.join('').replace(/[\s\p{P}]/gu, '').length < 8) return null;
+  const re = new RegExp(`^${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+?')}$`, 's');
+  return re.test(t) ? 'filled' : null;
+}
+
+/** Calculation, DecisionTableLookup… → "calculation", "decision table lookup". */
+const stepWords = (s) => String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+
+/** A message template's card: its Translation Workbench row (Explainability Message Template, row = the message). */
+function explanationResult(org, t, { language, how }, confidence) {
+  const tokens = [...new Set(String(t.Message || '').match(EXPLANATION_TOKEN) || [])];
+  const notes = [];
+  if (language) notes.push(`The text is this row's ${languageName(language)} translation.`);
+  if (how === 'filled') notes.push(`The page shows ${shortList(tokens)} filled in. The row shows the message with its tokens.`);
+  if (tokens.length) notes.push(`Keep ${shortList(tokens)} as typed in each translation: they are filled in when the message shows.`);
+  const langs = (t.translations || []).filter((x) => x.Value).map((x) => x.Language);
+  notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.');
+  if (t.IsDefault) notes.push('This is the default message for its step type and result.');
+  notes.push(`Setup → Explainability Message Template → ${t.MasterLabel || t.DeveloperName} changes the message itself.`);
+  const result = RESULT_WORDS[t.ResultType] || stepWords(t.ResultType);
+  const step = stepWords(t.ExpressionSetStepType);
+  return {
+    key: `emt:${t.Id}`,
+    ...workbench(org, { component: 'Explainability Message Template', row: truncate(t.Message, 100), rows: [t.Message], pkg: t.NamespacePrefix || null }),
+    confidence,
+    title: `Explanation message: ${t.MasterLabel || t.DeveloperName}`,
+    subtitle: `A Decision Explainer message template${step ? ` for a ${step} step` : ''}${result ? `, result ${result}` : ''}`,
+    copy: t.Message,
+    copyLabel: 'text',
+    notes,
+  };
+}
+
+/**
+ * Decision Explainer message templates whose message, or a translation of it, is the text: as typed (Setup →
+ * Explainability Message Template, the Workbench grid) or with its tokens filled in (an explanation). Returns
+ * whether one matched.
+ */
+function addExplanationResults(org, text, results, add) {
+  const hits = [];
+  for (const t of org.explanationTemplates || []) {
+    const how = explanationMatch(t.Message, text);
+    if (how) {
+      hits.push([t, { language: null, how }]);
+      continue;
+    }
+    for (const tr of t.translations || []) {
+      const trHow = tr.Value && explanationMatch(tr.Value, text);
+      if (trHow) {
+        hits.push([t, { language: tr.Language, how: trHow }]);
+        break;
+      }
+    }
+  }
+  if (!hits.length) return false;
+  demoteLabelsToPartial(results, 'explanation messages come from Decision Explainer message templates, not custom labels.');
+  // The message as typed first: a filled-in match of another template is the less sure one.
+  hits.sort((a, b) => (a[1].how === 'filled') - (b[1].how === 'filled'));
+  for (const [t, m] of hits) add(explanationResult(org, t, m, hits.length === 1 || (m.how === 'typed' && hits[1]?.[1].how === 'filled') ? 'confirmed' : 'exact'));
+  return true;
+}
+
 // ---------- In-App Guidance (issue #139) ----------
 
 // The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
@@ -3804,7 +3889,10 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   // with the same words is a coincidence (bug: "Export" heading matched the acme__Pkg_Export label).
   // The bot builder and a messaging component's page are Setup pages: their cards say what the text is (#140).
   const chatPage = ['chatbot', 'messagingComponent'].some((a) => areas.has(a));
-  if (isSetupPage(pageUrls) && !chatPage) {
+  // A Decision Explainer message template (#25): read when on its Setup page or when nothing else was confirmed.
+  // On its Setup page the message is the admin's text, not Salesforce's.
+  const explanationHit = !!needle && Array.isArray(org.explanationTemplates) && addExplanationResults(org, text, results, add);
+  if (isSetupPage(pageUrls) && !chatPage && !explanationHit) {
     for (const r of results) {
       if (r.source !== SOURCE.CUSTOM_LABEL) continue;
       r.confidence = 'partial';

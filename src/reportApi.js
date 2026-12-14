@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, SfError } from './sfApi.js';
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { layoutName, loadButtons } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
@@ -18,6 +18,7 @@ import {
   labelItems,
   timelineItems,
   specTypeItems,
+  explanationItems,
   verificationItems,
   objectItems,
   tabItems,
@@ -171,7 +172,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines, verificationFields, specTypes] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines, verificationFields, specTypes, explanationTemplates] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -206,6 +207,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     loadVerificationFields(session, { refresh: true }).catch(soft('Identity verification fields')),
     // Product specification type names (issue #27). An org without Product Catalog Management has none: an empty list, no warning.
     loadSpecTypes(session, { refresh: true }).catch(soft('Product specification types')),
+    // Decision Explainer message templates (issue #25). An org without Business Rules Engine has none: an empty list, no warning.
+    loadExplanationTemplates(session, { refresh: true }).catch(soft('Explanation message templates')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -228,7 +231,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const timelineRows = timelines ? codes.flatMap((c) => timelineItems(timelines, c)) : [];
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows);
+  const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
+  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
