@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -756,6 +756,14 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   if (isSpecTypeSetupPage(urls)) specTypes = await readSpecTypes();
+  // Setup → Explainability Message Template lists the Decision Explainer messages (a classic page, key prefix 8U8;
+  // issue #25): the templates and the translations of their messages.
+  const readExplanationTemplates = () =>
+    loadExplanationTemplates(session, { refresh }).catch((e) => {
+      warnings.push(`Explanation message templates not read: ${e.message || e}`);
+      return null;
+    });
+  let explanationTemplates = (urls || []).some((u) => /\/lightning\/setup\/ExplainabilityMsgTemplate\/|\/8U8(\/|\?|$)/.test(u || '')) ? await readExplanationTemplates() : null;
   // Identity verification screen (issue #26): the org's verification fields and the translations of their labels.
   let verificationFields = null;
   if (areas.has('identityVerification')) {
@@ -832,7 +840,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, verificationFields, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).
@@ -845,6 +853,15 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     specTypes = await loadSpecTypes(session, { refresh }).catch(() => null);
     if (specTypes?.length) {
       input.org = { ...input.org, specTypes };
+      located = locate(input);
+    }
+  }
+  // Nothing confirmed: a Decision Explainer message is searched too (issue #25). An explanation can show on any page
+  // an Industries app builds, its tokens filled in. One cached read per org.
+  if (orgWide && !explanationTemplates && needle) {
+    explanationTemplates = await readExplanationTemplates();
+    if (explanationTemplates?.length) {
+      input.org = { ...input.org, explanationTemplates };
       located = locate(input);
     }
   }

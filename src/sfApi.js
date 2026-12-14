@@ -657,6 +657,42 @@ export function loadVerificationFields(session, { refresh = false } = {}) {
 }
 
 /**
+ * ExplainabilityMsgTemplate rows + ExplainabilityMsgTemplateLocalization rows → [{ Id, DeveloperName, MasterLabel,
+ * Message, ResultType, ExpressionSetStepType, EmtUsageType, IsDefault, NamespacePrefix, translations: [{ Language,
+ * Value }] }]. A localization row names no field (Health Cloud org, Dec 2026: ParentId, Language, Value): it
+ * translates the message. Pure.
+ */
+export function groupExplanationTemplates(templates, local) {
+  return (templates || []).map((t) => ({ ...t, translations: (local || []).filter((l) => l.ParentId === t.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
+}
+
+const explanationCache = new Map();
+
+/**
+ * The Decision Explainer message templates (Setup → Explainability Message Template, issue #25) with every
+ * translation of their messages (Translation Workbench → Explainability Message Template). REST answers (Health
+ * Cloud org, Dec 2026). An org without Business Rules Engine has no such object (Developer Edition: INVALID_TYPE),
+ * and a user who cannot see it gets the same answer: an empty list.
+ */
+export function loadExplanationTemplates(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(explanationCache, session.host, refresh, async () => {
+    const templates = await queryAll(
+      session,
+      'SELECT Id, DeveloperName, MasterLabel, Message, ResultType, ExpressionSetStepType, EmtUsageType, IsDefault, NamespacePrefix FROM ExplainabilityMsgTemplate'
+    ).catch(none);
+    if (!templates.length) return [];
+    // Templates read but their translations refused: an error (the caller warns), not every message untranslated.
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ExplainabilityMsgTemplateLocalization');
+    return groupExplanationTemplates(templates, local);
+  });
+}
+
+/**
  * Prompt rows + PromptVersion rows + PromptVersionLocalization rows → the org's In-App Guidance prompts:
  * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, Title, Header, Body, ActionButtonLabel,
  * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A localization row names no field
