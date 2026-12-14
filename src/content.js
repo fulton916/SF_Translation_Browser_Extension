@@ -1568,7 +1568,9 @@
       const out = [];
       for (const ui of [document.documentElement.lang, navigator.language, 'en']) {
         try {
-          out.push(new Intl.DisplayNames([ui || 'en'], { type: 'language' }).of(base ? code.split('_')[0] : code.replace('_', '-')));
+          // The builder says "Spanish (Mexico)" (standard); Chrome's default says "Mexican Spanish" (dialect, issue #2).
+          const tag = base ? code.split('_')[0] : code.replace('_', '-');
+          for (const languageDisplay of ['standard', 'dialect']) out.push(new Intl.DisplayNames([ui || 'en'], { type: 'language', languageDisplay }).of(tag));
         } catch {
           // An unknown language code: its name is not known.
         }
@@ -1578,7 +1580,7 @@
     const want = p.lang ? names(p.lang, false) : [];
     let langLabel = p.lang;
     try {
-      langLabel = new Intl.DisplayNames([document.documentElement.lang || navigator.language || 'en'], { type: 'language' }).of(String(p.lang).replace('_', '-')) || p.lang;
+      langLabel = new Intl.DisplayNames([document.documentElement.lang || navigator.language || 'en'], { type: 'language', languageDisplay: 'standard' }).of(String(p.lang).replace('_', '-')) || p.lang;
     } catch {
       // An unknown language code: shown as the code.
     }
@@ -1588,9 +1590,15 @@
     // The page menu (Dialogs) and the view mode (Detail) are comboboxes too; a one-language template has no other.
     await waitFor(() => all('lightning-combobox').length > 0, 30000).catch(() => null);
     await quiet(1000, 15000);
-    const pickOption = (opts) =>
-      opts.find((o) => want.includes(norm(o.textContent))) ||
-      opts.find((o) => wantBase.some((n) => norm(o.textContent) === n || norm(o.textContent).startsWith(`${n} `)));
+    // Not the exact language: "Spanish" for es_MX, or "Spanish (Mexico)" for es. Said in the toast (issue #2).
+    let near = null;
+    const pickOption = (opts) => {
+      const exact = opts.find((o) => want.includes(norm(o.textContent)));
+      if (exact) return exact;
+      const hit = opts.find((o) => wantBase.some((n) => norm(o.textContent) === n || norm(o.textContent).startsWith(`${n} `)));
+      near = hit ? String(hit.textContent).trim() : null;
+      return hit;
+    };
     let picked = false;
     let primaryOnly = false;
     if (want.length) {
@@ -1637,14 +1645,27 @@
     await waitFor(() => rows().length > 0, 15000).catch(() => null);
     await quiet(800, 8000);
     const list = rows();
-    const langCell = (r) => [...r.cells].filter((c) => c.getAttribute('data-label')).pop();
-    // Its translation names the row for sure; else its place, checked against the saved dialog's row count.
-    const byText = p.translation ? list.find((r) => norm(langCell(r)?.textContent) === norm(p.translation)) : null;
+    const textCells = (r) => [...r.cells].filter((c) => c.getAttribute('data-label'));
+    const langCell = (r) => textCells(r).pop();
+    // A cell's text is in the shadow root of its cell factory (textContent is empty, issue #2), followed by its
+    // Edit button's hidden text ("Edit Spanish"), which is left out.
+    const cellText = (c) => {
+      if (!c) return '';
+      const skip = new Set(all('.slds-assistive-text, button', c).map((e) => norm(e.textContent)).filter(Boolean));
+      return norm(String(c.innerText || c.textContent || '').split('\n').filter((l) => !skip.has(norm(l))).join(' '));
+    };
+    // Its translation names the row for sure, else its text in the primary language when one row alone has it;
+    // else its place, checked against the saved dialog's row count (a Question's retries and choices are rows
+    // the saved dialog does not count).
+    const byTranslation = p.translation ? list.find((r) => cellText(langCell(r)) === norm(p.translation)) : null;
+    const sameMaster = p.text ? list.filter((r) => textCells(r).slice(0, -1).some((c) => cellText(c) === norm(p.text))) : [];
+    const byText = byTranslation || (sameMaster.length === 1 ? sameMaster[0] : null);
     const row = byText || list[p.rowIndex] || null;
     const warnings = [];
     if (!byText && row && p.rowCount && list.length !== p.rowCount) {
       warnings.push(`This tab shows ${list.length} rows and the saved dialog has ${p.rowCount}: the row is marked by its place, so compare its Dialog Step Type and text before you type.`);
     }
+    if (picked && near) warnings.push(`${langLabel} is not a language of this ${what}: "${near}" is picked, check that it is the one you want.`);
     if (!picked) warnings.push(p.lang ? `${langLabel} is not a language of this ${what}: add it in the builder's Overview → ${p.kind === 'bot' || !p.kind ? 'Languages' : 'Conversation Languages'}, or pick another in the language list.` : 'Pick the language you translate into in the language list.');
     if (row) {
       mark(row, false, true);

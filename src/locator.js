@@ -2484,8 +2484,9 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
       ? {
           page: 'botTranslations',
           ...where,
-          rowIndex: index,
-          rowCount: 1 + d.messages.length,
+          // d.rows (issue #2): a question's retries and choices are rows too. Older cached data has none.
+          rowIndex: part === 'message' && d.rows?.includes(message.id) ? 1 + d.rows.indexOf(message.id) : index,
+          rowCount: 1 + (d.rows?.length || d.messages.length),
           rowType: part === 'name' ? 'Dialog' : 'Message',
           text: shown,
           translations: Object.fromEntries(Object.entries(d.translations || {}).map(([l, t]) => [l, part === 'name' ? t.label : t.messages?.[message.id]]).filter(([, v]) => v)),
