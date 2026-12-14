@@ -196,6 +196,11 @@ test('app names (issue #4): the retrieve names the apps, an app no longer in the
   assert.deepEqual(rows(only.out).map((r) => r[1]), [ITEM_TYPE.APP, ITEM_TYPE.APP]);
   assert.doesNotMatch(only.retrieves[0], /CustomTab|<s:name>Flow</);
 
+  // An app the org has that a file leaves out: no row, and a warning names it.
+  const lost = await report({ files, apps: ['Demo_Ops', 'Demo_Lost'] });
+  assert.deepEqual(rows(lost.out).filter((r) => r[1] === ITEM_TYPE.APP).length, 2);
+  assert.deepEqual(lost.out.warnings, ['App names of Demo_Lost not checked: Salesforce left it out of the translation files it sent.']);
+
   const failed = await report({ files, apps: null });
   assert.deepEqual(rows(failed.out).filter((r) => r[1] === ITEM_TYPE.APP), []);
   assert.match(failed.out.warnings.join('\n'), /^App names not checked: /m);

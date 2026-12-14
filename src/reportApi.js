@@ -365,6 +365,11 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
     // Only the apps the org has now: a Translations file read with readMetadata lists them all anyway.
     if (ownApps.length) appRows.push(...appItems({ language: c, translation, master }).filter((r) => ownApps.includes(r.name)));
   }
+  // An app the org has that a language's file leaves out has no row: name it, as flows left out are named.
+  const appsIn = (t) => new Set((t?.customApplications || []).map((a) => a.name));
+  const filesRead = codes.filter((c) => xml[c] != null).map((c) => appsIn(parseTranslations(xml[c])));
+  const appsAbsent = filesRead.length ? ownApps.filter((a) => filesRead.some((names) => !names.has(a))) : [];
+  if (appsAbsent.length) warnings.push(`App names of ${appsAbsent.join(', ')} not checked: Salesforce left ${appsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
   part('files', '');
   return { tabs, apps: appRows, flows };
