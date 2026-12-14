@@ -560,7 +560,7 @@
       panel.append(nf);
     }
     // How old the org-wide data is (page layouts, buttons and screen flows, read once per org).
-    const parts = [p.orgIndex?.layouts && 'page layouts', p.orgIndex?.buttons && 'buttons', p.orgIndex?.flows && 'screen flows'].filter(Boolean);
+    const parts = [p.orgIndex?.layouts && 'page layouts', p.orgIndex?.buttons && 'buttons', p.orgIndex?.flows && 'screen flows', p.orgIndex?.fieldSets && 'field sets'].filter(Boolean);
     const searched = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
     if (p.orgIndex?.at && searched) panel.append(el('div', 'muted', `Searched the ${searched} of the whole org (org data read ${ageText(p.orgIndex.at)}).`));
     for (const w of p.warnings || []) panel.append(el('div', 'warn', w));
@@ -1868,6 +1868,11 @@
   async function fillWorkbench(p) {
     const q = (sfx) => document.querySelector(`select[id$="${sfx}"]`);
     await waitFor(() => q('setupEntSelect'), 10000);
+    // A list changed before the page has loaded and built its grid is lost: the page kept its first component
+    // (Action) while the list showed Field Set (dev org, French, Dec 2026, issue #18). This script starts at
+    // document_idle, which can be earlier. Both pages open on Action, whose grid shows within a second (dev org).
+    await waitFor(() => document.readyState === 'complete' && document.querySelector('.x-grid3-hd-row'), 5000).catch(() => null);
+    await quiet();
     const warnings = [];
 
     // Override page only: package options look like "acme:Acme App" (namespace:Package Name)
@@ -1889,9 +1894,15 @@
     if (p.lang && !langSet) {
       warnings.push(`You are not a translator for ${p.lang}. Add it in Translation Language Settings, or pick another language.`);
     }
+    const objectListBefore = q('assocEntSelect');
+    const componentBefore = q('setupEntSelect')?.value;
     if (!(await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]))) {
       throw new Error(`Setup Component "${p.componentLabel}" is not in this org's list.`);
     }
+    // The new component's Object list replaces the old one about 0.6 s after the change (dev org, Dec 2026, issue
+    // #18), sometimes after quiet() is done: the old list (Action: Global, Widget) was then picked from, and the page
+    // said the object was not listed. Wait until the list is replaced.
+    if (objectListBefore && q('setupEntSelect')?.value !== componentBefore) await waitFor(() => q('assocEntSelect') !== objectListBefore, 8000).catch(() => null);
     // Custom Report Type (#138): a second list picks the report type itself, a column or a layout section.
     if (p.crtEntity) {
       await waitFor(() => q('crtEntSelect'), 5000).catch(() => null);

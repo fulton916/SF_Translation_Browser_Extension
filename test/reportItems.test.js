@@ -170,14 +170,17 @@ test('a standard object with only one new type is read; a layout-only one withou
       const section = '<layouts><layout>L</layout><sections><label><!-- Facts --></label><section>Facts</section></sections></layouts>';
       const customLinks = section.replace(/Facts/g, 'Custom Links');
       const link = '<webLinks><label><!-- Docs --></label><name>Docs</name></webLinks>';
-      return { ok: true, text: async () => envelope(names.map((n) => record('X', `<fullName>${n}</fullName>${/^Solution/.test(n) ? section : /^Campaign/.test(n) ? link : /^Event/.test(n) ? customLinks : ''}`))) };
+      const fieldSet = '<fieldSets><label><!-- Order Card --></label><name>Demo_Order_Card</name></fieldSets>'; // issue #18
+      return { ok: true, text: async () => envelope(names.map((n) => record('X', `<fullName>${n}</fullName>${/^Solution/.test(n) ? section : /^Campaign/.test(n) ? link : /^Event/.test(n) ? customLinks : /^Order/.test(n) ? fieldSet : ''}`))) };
     }
-    if (/\/sobjects$/.test(url)) return { ok: true, json: async () => ({ sobjects: ['Campaign', 'Solution', 'Event', 'Task', 'Contract', 'Idea'].map((n) => ({ name: n, label: n })) }) };
+    if (/\/sobjects$/.test(url)) return { ok: true, json: async () => ({ sobjects: ['Campaign', 'Solution', 'Event', 'Task', 'Contract', 'Idea', 'Order'].map((n) => ({ name: n, label: n })) }) };
     if (/userinfo/.test(url)) return { ok: true, json: async () => ({ language: 'en_US' }) };
     let rows = [];
     if (/FROM Organization/.test(url)) rows = [{ LanguageLocaleKey: 'en_US' }];
     else if (/FROM Translation/.test(url)) rows = [{ Language: 'fr', IsActive: true }];
     else if (/FROM WebLink/.test(url)) rows = [{ Name: 'Docs', MasterLabel: 'Open Docs', PageOrSobjectType: 'Campaign', NamespacePrefix: null }];
+    // A field set (issue #18) brings its standard object in; a package's does not.
+    else if (/FROM FieldSet/.test(url)) rows = [{ DeveloperName: 'Demo_Order_Card', MasterLabel: 'Order Card', NamespacePrefix: null, EntityDefinitionId: 'Order', EntityDefinition: { QualifiedApiName: 'Order' } }, { DeveloperName: 'Map', MasterLabel: 'Map', NamespacePrefix: 'acme', EntityDefinitionId: 'Idea', EntityDefinition: { QualifiedApiName: 'Idea' } }];
     else if (/FROM QuickActionDefinition/.test(url)) rows = [{ DeveloperName: 'Demo_Do', MasterLabel: 'Do', SobjectType: 'Task' }];
     else if (/FROM ValidationRule/.test(url)) rows = [{ ValidationName: 'R', ErrorMessage: 'No', NamespacePrefix: null, EntityDefinition: { QualifiedApiName: 'Contract' } }];
     else if (/FROM Layout /.test(url)) rows = ['Solution', 'Event', 'Idea'].map((n) => ({ TableEnumOrId: n, EntityDefinition: { QualifiedApiName: n }, CreatedDate: '1', LastModifiedDate: n === 'Idea' ? '1' : '2' }));
@@ -188,8 +191,9 @@ test('a standard object with only one new type is read; a layout-only one withou
   assert.deepEqual(out.missing.map((i) => [i.type, i.name, i.master]), [
     [ITEM_TYPE.LAYOUT_SECTION, 'Solution.L: Facts', 'Facts'],
     [ITEM_TYPE.BUTTON_LINK, 'Campaign.Docs', 'Open Docs'],
+    [ITEM_TYPE.FIELD_SET, 'Order.Demo_Order_Card', 'Order Card'],
   ]);
-  assert.deepEqual(read.filter((n) => /-fr$/.test(n)).sort(), ['Campaign-fr', 'Contract-fr', 'Solution-fr', 'Task-fr']);
+  assert.deepEqual(read.filter((n) => /-fr$/.test(n)).sort(), ['Campaign-fr', 'Contract-fr', 'Order-fr', 'Solution-fr', 'Task-fr']);
   assert.ok(read.includes('Event-en_US') && !read.includes('Idea-en_US'));
   assert.deepEqual(editedLayoutObjects([{ TableEnumOrId: 'CommunityMemberLayout', EntityDefinition: null, CreatedDate: '1', LastModifiedDate: '2' }]), ['User']);
 });

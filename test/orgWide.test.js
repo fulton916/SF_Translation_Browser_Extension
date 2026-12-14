@@ -48,6 +48,12 @@ const orgIndex = {
     { name: 'Ship_It', label: 'Ship It', object: 'SFTL_Widget__c', namespace: null },
     { name: 'Show_It', label: 'Show It', object: 'Account', namespace: 'acme' },
   ],
+  // Shape of loadFieldSets (dev org, issue #18).
+  fieldSets: [
+    { name: 'SFTL_Contact_Info', label: 'SFTL Contact Info', object: 'Account', namespace: null },
+    { name: 'SFTL_Widget_Summary', label: 'Widget Summary', object: 'SFTL_Widget__c', namespace: null },
+    { name: 'Map_Fields', label: 'Map Fields', object: 'Account', namespace: 'acme' },
+  ],
 };
 const org = {
   userLanguage: 'en_US',
@@ -135,7 +141,7 @@ test('no org-wide data: no org-wide cards, and the help names Layout Section and
 test('org-wide data searched and nothing found: the help says so', () => {
   const out = run('zzqx nothing here');
   assert.equal(out.results.length, 0);
-  assert.match(out.notFoundHelp[0], /path guidance, or the page layout sections, custom buttons and screen flows of the whole org\.$/);
+  assert.match(out.notFoundHelp[0], /path guidance, or the page layout sections, custom buttons, screen flows and field sets of the whole org\.$/);
   assert.equal(out.notFoundHelp[1], 'Other places to check in Translation Workbench: Lookup Filter, Report, Dashboard.');
 });
 
@@ -288,4 +294,44 @@ test('a standard section name you pointed at makes same-text custom labels parti
   assert.equal(out.results[0].key, 'sfsection:Account.account information');
   const label = [...out.results, ...out.more].find((x) => x.source === SOURCE.CUSTOM_LABEL);
   assert.equal(label.confidence, 'partial');
+});
+
+// ---------- field set labels (issue #18) ----------
+
+test('a field set label gets its Translate → Field Set row, by object and master label', () => {
+  const out = run('Widget Summary');
+  const r = out.results.find((x) => x.key === 'fs:SFTL_Widget__c.SFTL_Widget_Summary');
+  assert.ok(r, out.results.map((x) => x.key).join(', '));
+  assert.equal(r.confidence, 'exact');
+  assert.equal(r.source, SOURCE.WORKBENCH);
+  assert.equal(r.title, 'Field set: Widget Summary');
+  assert.equal(r.subtitle, 'A field set on Widget (SFTL_Widget_Summary)');
+  assert.deepEqual([r.goto.page, r.goto.component, r.goto.componentLabel, r.goto.object, r.goto.objectLabel, r.goto.aspect, r.goto.rows], ['workbench', 'FieldSet', 'Field Set', 'SFTL_Widget__c', 'Widget', null, ['Widget Summary']]);
+  assert.ok(r.steps.includes('Setup Component: Field Set') && r.steps.includes('Object: Widget') && r.steps.includes('Find the row: Widget Summary'));
+  assert.equal(r.copy, 'SFTL_Widget__c.SFTL_Widget_Summary');
+  assert.equal(r.notes.at(-1), 'Found by the org-wide search of field sets.');
+});
+
+test('a field set label in another language matches its translation and names the master label', () => {
+  const fr = { ...org, userLanguage: 'fr', orgIndex: { ...orgIndex, fieldSetTranslations: [{ object: 'Account', name: 'SFTL_Contact_Info', label: 'Coordonnées SFTL' }] } };
+  const r = run('Coordonnées SFTL', {}, fr).results.find((x) => x.key === 'fs:Account.SFTL_Contact_Info');
+  assert.ok(r);
+  assert.deepEqual(r.goto.rows, ['SFTL Contact Info'], 'the Translate page lists the master label');
+  assert.equal(r.notes[0], '"Coordonnées SFTL" is the French translation of this field set\'s label "SFTL Contact Info".');
+  // The master label still matches when viewing French, with no translation note.
+  const m = run('SFTL Contact Info', {}, fr).results.find((x) => x.key === 'fs:Account.SFTL_Contact_Info');
+  assert.ok(m && !/translation of this field set/.test(m.notes[0]));
+});
+
+test('a package field set: its namespaced name, and Translate with the package note', () => {
+  const r = run('Map Fields').results.find((x) => x.key === 'fs:Account.acme__Map_Fields');
+  assert.ok(r);
+  assert.equal(r.copy, 'Account.acme__Map_Fields');
+  assert.ok(r.notes.some((n) => /"acme" package/.test(n)));
+});
+
+test('field sets not read: not named as searched, and Field Set is a place to check', () => {
+  const out = run('zzqx nothing here', {}, { ...org, orgIndex: { ...orgIndex, fieldSets: null } });
+  assert.match(out.notFoundHelp[0], /custom buttons and screen flows of the whole org\.$/);
+  assert.equal(out.notFoundHelp[1], 'Other places to check in Translation Workbench: Lookup Filter, Field Set, Report, Dashboard.');
 });

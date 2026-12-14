@@ -1049,6 +1049,16 @@ export function parseSectionTranslations(xml) {
   });
 }
 
+/**
+ * Field set labels in a CustomObjectTranslation (issue #18): [{ name, label }], the translated ones only. Untranslated,
+ * the label holds the master label as a comment (dev org: `<fieldSets><label><!-- SFTL Contact Info --></label>`).
+ */
+export function parseFieldSetTranslations(xml) {
+  return xmlBlocks(xml, 'fieldSets')
+    .map((b) => ({ name: xmlValue(b, 'name'), label: (xmlValue(b, 'label') || '').trim() || null }))
+    .filter((f) => f.name && f.label);
+}
+
 /** Validation rule messages in a CustomObjectTranslation: [{ name, errorMessage }]. */
 export function parseValidationTranslations(xml) {
   return xmlBlocks(xml, 'validationRules')
@@ -1129,17 +1139,17 @@ export function loadSectionTranslations(session, objectName, language) {
 
 /**
  * One object's CustomObjectTranslation in `language` (Metadata API readMetadata, cached): its layout
- * section names, validation rule messages and lookup filter messages. Both are empty when it cannot be read (needs Modify Metadata
+ * section names, validation rule messages, lookup filter messages and field set labels. All are empty when it cannot be read (needs Modify Metadata
  * or Modify All Data).
  */
 export function loadObjectTranslation(session, objectName, language) {
-  const none = { sections: [], validationRules: [], lookupFilters: [] };
+  const none = { sections: [], validationRules: [], lookupFilters: [], fieldSets: [] };
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(none);
   const key = `${session.host}|${language}|${objectName}`;
   const hit = sectionCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
   const promise = soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${objectName}-${language}</s:fullNames></s:readMetadata>`)
-    .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml), lookupFilters: parseLookupFilterTranslations(xml) }))
+    .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml), lookupFilters: parseLookupFilterTranslations(xml), fieldSets: parseFieldSetTranslations(xml) }))
     .catch(() => none);
   sectionCache.set(key, { at: Date.now(), promise });
   return promise;
@@ -1223,7 +1233,7 @@ export const WORKBENCH_MESSAGES = {
 /**
  * Where one translation lives. `kind` and its names:
  * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
- * recordType / quickAction / validationRule / webLink { object, name }, layoutSection { object, layout, section },
+ * recordType / quickAction / validationRule / webLink / fieldSet { object, name }, layoutSection { object, layout, section },
  * lookupFilter { object, field, tag: errorMessage | informationalMessage },
  * globalQuickAction / customTab / customApplication { name } (these live in the Translations record),
  * globalValueSetValue / standardValueSetValue { valueSet (API name), value (master label) }.
@@ -1275,6 +1285,7 @@ export function workbenchEntry(target, language, value = '') {
     case 'recordType': return need('object', 'name'), item('recordTypes', 'label');
     case 'quickAction': return need('object', 'name'), item('quickActions', 'label');
     case 'webLink': return need('object', 'name'), item('webLinks', 'label');
+    case 'fieldSet': return need('object', 'name'), item('fieldSets', 'label');
     case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
     case 'lookupFilter': {
       // Issue #17: <fields><lookupFilter><errorMessage/><informationalMessage/></lookupFilter><name/></fields>.

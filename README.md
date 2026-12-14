@@ -56,7 +56,7 @@ Log in to Salesforce. Your user needs:
   without one of these two. Salesforce requires View Setup and Configuration and View Roles and Role Hierarchy with
   Modify Metadata. It is needed:
   - To save a Translation Workbench translation in the panel (field labels, help text, picklist values, record types,
-    actions, validation messages, lookup filter messages, page layout sections, custom tabs, apps). Field items also need read access to that
+    actions, validation messages, lookup filter messages, field set labels, page layout sections, custom tabs, apps). Field items also need read access to that
     field (field-level security). Without the permission, the panel says which one is missing and nothing is saved.
     Tested on a Developer Edition org with a Minimum Access user.
   - To search page layouts and screen flows org-wide.
@@ -115,7 +115,7 @@ passed. **Cancel** stops the report. One read that gets no answer for 5 minutes 
 To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
-messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, tabs, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, field set labels, tabs, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
@@ -174,7 +174,7 @@ The language list also has the org default language (for example English): it li
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
 the org's own: custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, lookup filter messages, layout
-sections, quick actions, buttons and links, web tabs, and flow text. Save writes that one translation with the panel's own save
+sections, quick actions, buttons and links, field set labels, web tabs, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
@@ -198,7 +198,7 @@ the object. Record types and renamed standard objects need Read on the object, a
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
 value set values, list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
-actions that a Lightning record page of the object lists (Dynamic Actions), flow text, Timeline names, identity verification field labels and explanation messages stay, marked "not scoped". Flow text is not
+actions that a Lightning record page of the object lists (Dynamic Actions), flow text, field set labels (custom pages and components show them), Timeline names, identity verification field labels and explanation messages stay, marked "not scoped". Flow text is not
 scoped because who sees a flow depends on more than user settings: the Run Flows permission, the flow's own access setting, and the
 pages, buttons and actions that start it.
 A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access
@@ -242,7 +242,7 @@ To test a language, switch to it first (**Switch my language**), then check the 
 ### Edit a Translation Workbench translation in the panel
 
 1. On a Translation Workbench card (custom field label or help text, related list title, picklist value, record type,
-   action, validation message, lookup filter message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
+   action, validation message, lookup filter message, field set label, page layout section, custom tab, app), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
    Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
@@ -281,7 +281,7 @@ first.
 | Kind | Most characters |
 |---|---|
 | Field label, web tab label, app label, global value set value | 40 |
-| Related list label, record type, layout section, action label, Rename Tabs and Labels name | 80 |
+| Related list label, record type, layout section, action label, field set label, Rename Tabs and Labels name | 80 |
 | Picklist value (custom field or standard picklist), lookup filter message, flow version name, flow stage label, flow custom error message | 255 |
 | Button and link label | 240 |
 | Help text | 510 |
@@ -361,6 +361,7 @@ This is the core rule set, coded in [src/locator.js](src/locator.js).
 | App name | **Translation Workbench** → App | Yes |
 | Web / Visualforce / Lightning tab | **Translation Workbench** → Web Tab | Yes |
 | Custom button / link | **Translation Workbench** → Button and Link Label | From page metadata. Org-wide: a button or link label of any object (one `WebLink` query) is an exact match |
+| Field set label | **Translation Workbench** → Field Set → Object; the row is the field set's master label | Org-wide: the label of any field set (one Tooling `FieldSet` query) is an exact match. Salesforce's own pages never show a field set's label; a Visualforce page or a component shows it when its code does (`FieldSet.getLabel()`, in the user's language). Viewing another language, the translated label (each object's CustomObjectTranslation) finds it too |
 | Page layout section header | **Translation Workbench** → Layout Section | From page metadata. Also detected on Aura classic record layouts: a `forcePageBlockSection` header (an `h1`–`h6` or `legend` in the path), not a `forcePageBlockItem` field; a custom label with the same text then drops to similar text. Auto-fill opens every layout and lists each copy of the section. Org-wide: the section names of every page layout are searched too, so a header that belongs to another object's layout (a Related Record component) gets that object. Only the names an admin typed are listed there; Salesforce's standard section names ("Account Information", `customLabel` false in the layout) are Salesforce text. Layouts named after a pseudo-object are listed under their object (Close Case Layout under Case, Community Member Layout under User). Viewing another language, a translated header is matched to its master name |
 | Flow text (a screen component's label, display text, help text or error message; a screen's help text, paused message or own footer button label; a choice's label, input label or error message; a stage label; a Custom Error message; the version label) | **Translation Workbench** → Flow → Flow Type → the flow → Flow Component ("Screen Component", "Screen Info", "Choice", "Stage", "Custom Error Message" or "Version Name") → the active Flow Version → Screen → Screen Component → Aspect (an input's label is "Field Label", display text "Description") | The card is named as the report's "Flow text" row (`<flow API name>.<element>: <what>`), names the flow and its active version, and **Go to translation** opens the same Workbench list and row as the report. On a Lightning page, the Flow component names the flow, and its active version is read (Tooling `Flow.Metadata`). Org-wide: the active version of each of the org's own screen flows, for a flow that is not on a Lightning page. Viewing another language, a translated flow text is found by its translation too. Without a custom footer label, the navigation buttons are Salesforce text |
 | Path guidance ("Guidance for Success") | **Translation Workbench** → Path Step Rich Text (find the row by its raw HTML; the whole block is one translation) | Yes (all paths; a whole list line is enough). Confirmed when you point inside the guidance of the record's own path. A custom object's step names the object by its Id (01I…), cut at 80 characters: the step is matched to its path by record type Id, or by object Id and field |
@@ -473,7 +474,7 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
   for custom labels. For Workbench items such a user needs Modify Metadata (see Requirements).
 - Fields, picklists, record types, and actions are searched for the object on the current page only. In a
   related list's rows, the child object's field labels are searched too.
-- Page layout sections, custom buttons and links, and screen flows are searched org-wide when the current
+- Page layout sections, custom buttons and links, screen flows and field set labels are searched org-wide when the current
   object gives no confirmed answer, or for a section header. That data is read once per org (layouts and flows
   through the Metadata API, which needs Modify Metadata or Modify All Data) and kept 24 hours. The panel says
   how old it is, and **Refresh org data** reads it again. Not included: managed-package layouts and flows
@@ -485,7 +486,8 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
   translations (Metadata API, read once per org and language). Flow text is matched on its translation too
   (the language's Translations metadata, read for text in a flow and kept 5 minutes); buttons on their master
   text only. A Salesforce standard section name ("Account Information") has no translation
-  there: its translated header is not recognised as Salesforce text, and the panel names Layout Section.
+  there: its translated header is not recognised as Salesforce text, and the panel names Layout Section. Field set
+  labels are matched on their translation too (each object's CustomObjectTranslation, read once per org and language).
 - Flow text is read from each flow's active version (a flow with no active version: its newest one). Salesforce's
   Translations metadata holds only a flow's newest version, so a flow with a version newer than its active one is
   matched on its master text only.
@@ -600,7 +602,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
 | `src/reportSave.js` | Report: which rows Save can write and what it writes, one save at a time (pure logic, unit tested) |
-| `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons (unit tested) |
+| `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons, field sets (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
 | `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (`version.mjs` is unit tested) |
 | `src/logStore.js`, `src/log.html`, `src/log.js` | Test log storage and viewer |

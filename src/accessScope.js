@@ -141,6 +141,8 @@ const field = (item) => {
 
 const NOT_SCOPED = {
   [ITEM_TYPE.CUSTOM_LABEL]: 'Code and flows decide where a custom label shows',
+  // A field set's label shows only where custom code puts it (a Visualforce page, a component), issue #18.
+  [ITEM_TYPE.FIELD_SET]: 'The custom pages and components that show a field set decide who sees its label',
   // Who runs a flow: the Run Flows permission, the flow's own access setting, and the pages and buttons that start it.
   [ITEM_TYPE.FLOW]: 'Flow access, the Run Flows permission and the pages that start a flow decide who sees its text',
   // The record pages that hold an Industries Timeline component, and their assignments, decide who sees its name (issue #31).
