@@ -63,10 +63,17 @@ test('#27: on its Setup page a type name is its Product Specification Type row, 
 });
 
 test('#27: French: a translation names its row; on Setup the name as typed with a translation says the page does not use it', () => {
-  const fr = run('Service de soins exemple', setupUrls, { userLanguage: 'fr' })[0];
+  // Elsewhere a French user who points at the French translation: the same words as that row.
+  const fr = run('Service de soins exemple', recordUrls, { userLanguage: 'fr' })[0];
   assert.equal(fr.key, 'spectype:7zi000000000001AAA');
-  assert.equal(fr.confidence, 'confirmed');
-  assert.match(fr.notes[0], /^The text is this row's French translation/);
+  assert.equal(fr.confidence, 'exact');
+  assert.ok(fr.notes.some((n) => /^The text is this row's French translation/.test(n)));
+  // Setup shows names as typed: a translation there is a coincidence, and Setup's own card stays.
+  const onSetup = run('Service de soins exemple', setupUrls, { userLanguage: 'fr' });
+  assert.ok(onSetup.some((x) => x.key === 'setup:builtin'));
+  assert.ok(!onSetup.some((x) => x.key.startsWith('spectype:') && x.confidence !== 'partial'));
+  // A German user and a French translation: a coincidence too, also when German is not the org default.
+  assert.equal(run('Service de soins exemple', recordUrls, { userLanguage: 'de' }).find((x) => x.key.startsWith('spectype:')).confidence, 'partial');
   // Checked live: Setup showed a French user the name as typed.
   const typed = run('Example Care Service', setupUrls, { userLanguage: 'fr' })[0];
   assert.match(typed.notes[0], /not its French translation "Service de soins exemple"/);

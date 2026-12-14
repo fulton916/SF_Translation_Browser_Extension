@@ -2443,9 +2443,11 @@ function addSpecTypeResults(org, needle, pageUrls, add) {
   }
   for (const t of list) {
     const tr = (t.translations || []).find((x) => x.Value && normalize(x.Value) === needle);
-    // A user viewing the org's default language sees names as typed: another language's translation is a coincidence.
-    const coincidence = tr && org.userLanguage && org.userLanguage === org.defaultLanguage && tr.Language !== org.userLanguage;
-    if (tr) add(specTypeResult(org, t, tr.Language, coincidence ? 'partial' : confidence, onSetupPage));
+    if (!tr) continue;
+    // Another language's translation is a coincidence: a user sees only their own language. The Setup page shows
+    // names as typed in every language (checked live in French), so a translation there is one too.
+    const coincidence = onSetupPage || (org.userLanguage && tr.Language !== org.userLanguage);
+    add(specTypeResult(org, t, tr.Language, coincidence ? 'partial' : confidence, onSetupPage));
   }
 }
 

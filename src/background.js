@@ -839,9 +839,10 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let orgIndex = null;
   const orgWide = needsOrgWideSearch(located, text);
   // Nothing confirmed: a product specification type's name is searched too (issue #27). An org without Product
-  // Catalog Management answers with an empty list, kept 5 minutes.
+  // Catalog Management answers with an empty list, kept 5 minutes; a failed read is tried again on the next lookup.
   if (orgWide && !specTypes && needle) {
-    specTypes = await readSpecTypes();
+    // Not warned here: on an unrelated page a failed read only means no type card.
+    specTypes = await loadSpecTypes(session, { refresh }).catch(() => null);
     if (specTypes?.length) {
       input.org = { ...input.org, specTypes };
       located = locate(input);
