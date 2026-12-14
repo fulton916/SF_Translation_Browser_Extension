@@ -150,8 +150,8 @@ test('Change column: sorts by change and fills the CSV column', () => {
   const items = [{ ...row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'A', true) }, { ...row('fr', ITEM_TYPE.CUSTOM_LABEL, null, 'B', false), change: CHANGE.NEW_MISSING }, goneRow('CUSTOM_LABEL||C', 'fr')];
   assert.deepEqual(sortItems(items, 'change', 'asc').map((i) => i.name), ['C', 'B', 'A'], 'Gone, New missing, then rows without a change');
   const lines = toCsv(items, { languageNames: { fr: 'French' } }).slice(1).split('\r\n');
-  assert.match(lines[0], /,Change$/);
-  assert.equal(lines[1], 'fr,French,Custom label,,A,A,A (t),,');
-  assert.equal(lines[2], 'fr,French,Custom label,,B,B,,,"New, missing"');
-  assert.equal(lines[3], 'fr,French,Custom label,,C,,,,Gone');
+  assert.match(lines[0], /,Change,Grammar$/);
+  assert.equal(lines[1], 'fr,French,Custom label,,A,A,A (t),,,');
+  assert.equal(lines[2], 'fr,French,Custom label,,B,B,,,"New, missing",');
+  assert.equal(lines[3], 'fr,French,Custom label,,C,,,,Gone,');
 });

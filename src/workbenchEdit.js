@@ -10,7 +10,7 @@ import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
 import { forgetSectionTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
-import { activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField } from './report.js';
+import { activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField, grammarLine } from './report.js';
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CUSTOM_FIELD = /__c$/;
@@ -164,10 +164,14 @@ export async function loadWorkbenchEditor(session, target) {
   const codes = languages.map((l) => l.code);
   const items = [];
   for (const t of targets) {
-    const values = await loadWorkbenchTranslations(session, t, codes);
+    const grammar = {};
+    const values = await loadWorkbenchTranslations(session, t, codes, grammar);
     const limit = workbenchLimit(t);
     if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
-    items.push({ layout: t.layout || null, target: t, max: limit.max, tooLong: limit.message, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) });
+    const item = { layout: t.layout || null, target: t, max: limit.max, tooLong: limit.message, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) };
+    // A Rename Tabs name (issue #21): each translated language's gender and starts-with (grammarLine).
+    if (Object.keys(grammar).length) item.grammar = Object.fromEntries(codes.filter((c) => item.values[c] != null).map((c) => [c, grammarLine(c, grammar[c])]));
+    items.push(item);
   }
   return { languages, items };
 }

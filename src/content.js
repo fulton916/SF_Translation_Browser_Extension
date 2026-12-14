@@ -921,10 +921,14 @@
    * `onRemove(status, button)`: Remove does that instead of writing (Workbench, issue #102: one click, as it only
    * opens the Translate page).
    */
-  function translationRow({ lang, current, max, tooLong, removable, send, onError, onRemove }) {
+  function translationRow({ lang, current, max, tooLong, removable, send, onError, onRemove, grammar }) {
     const row = el('div', 'edit-row');
     const head = el('div', 'edit-head');
     head.append(el('span', 'edit-lang', `${lang.name} (${lang.code})`), el('span', 'muted', current != null ? 'Translated' : 'No translation yet'));
+    // A Rename Tabs name (issue #21): the gender and starts-with saved with it in this language (grammarLine).
+    const grammarRow = grammar?.text
+      ? el('div', grammar.missing.length ? 'warn grammar' : 'muted grammar', grammar.missing.length ? `${grammar.text}. Salesforce builds articles (le/la, der/die/das) from the ${grammar.missing.join(' and ')}: pick it on Rename Tabs and Labels (Go to translation).` : grammar.text)
+      : null;
     const ta = el('textarea', 'edit-text');
     ta.rows = 2;
     ta.value = current ?? '';
@@ -993,7 +997,7 @@
     }
 
     row.dataset.lang = lang.code;
-    row.append(head, ta, acts, status);
+    row.append(head, ...(grammarRow ? [grammarRow] : []), ta, acts, status);
     return row;
   }
 
@@ -1070,6 +1074,7 @@
           tooLong: item.tooLong,
           // Rename Tabs names (issue #32): only the page's Reset clears one, and it clears the object's every name.
           removable: item.values[lang.code] != null && !RENAME_EDIT_KINDS.has(item.target.kind),
+          grammar: item.grammar?.[lang.code] || null,
           onRemove: (status, b) => guidedRemove(box, r, item, i, lang, status, b),
           send: (op, text) =>
             ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {

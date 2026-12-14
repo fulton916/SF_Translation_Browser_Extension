@@ -96,15 +96,52 @@ export function metadataRecords(xml) {
 /** Name forms (`<caseValues>`): [{ plural, caseType, value }], value a slot. */
 const caseValues = (xml) => blocks(xml, 'caseValues').map((b) => ({ plural: text(b, 'plural') === 'true', caseType: text(b, 'caseType'), value: slot(b, 'value') }));
 
+// ---------- Rename Tabs and Labels grammar (issue #21) ----------
+// A name on Rename Tabs and Labels has, in some languages, a gender (le/la, der/die/das) and a starts-with sound
+// (French le/l', Italian il/l'/lo, English a/an). Salesforce builds the articles of its own sentences from them.
+// The page shows a Gender box or a Starts with box only for the languages below (dev org, Dec 2026: the edit page
+// opened for Account in 62 language codes). A regional code (fr_CA, de_AT, es_MX, ro_MD, ar_EG) follows its base.
+const GENDER_LANGUAGES = new Set(['ar', 'bg', 'bs', 'ca', 'cs', 'cy', 'da', 'de', 'el', 'es', 'fr', 'ga', 'hi', 'hr', 'is', 'it', 'iw', 'lb', 'lt', 'lv', 'mk', 'mt', 'nl', 'no', 'pl', 'pt', 'ro', 'ru', 'sh', 'sk', 'sl', 'sq', 'sr', 'sv', 'ta', 'uk', 'ur']);
+const STARTS_WITH_LANGUAGES = new Set(['ca', 'en', 'fr', 'hu', 'it']);
+const baseLanguage = (code) => String(code || '').split('_')[0].toLowerCase();
+
+/** What Rename Tabs and Labels asks with a name in language `code`: { gender, startsWith } (booleans). Pure. */
+export const grammarAsked = (code) => ({ gender: GENDER_LANGUAGES.has(baseLanguage(code)), startsWith: STARTS_WITH_LANGUAGES.has(baseLanguage(code)) });
+
+// Metadata API values (Gender, StartsWith) → words. Others (ClassI…) are shown split into words.
+const STARTS_WITH_WORDS = { Consonant: 'starts with a consonant', Vowel: 'starts with a vowel', Special: 'starts with a special sound' };
+const words = (v) => String(v).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+
+/**
+ * The grammar line of a Rename Tabs name in language `code`: `grammar` { gender, startsWith } as saved (null when
+ * none is). Returns { text, missing }: text "Gender: feminine · starts with a vowel" (null when the language asks
+ * for neither and none is saved); missing: the names of what the language asks for and has none saved
+ * (['gender', 'starts-with']). Pure, unit tested.
+ */
+export function grammarLine(code, grammar) {
+  const asked = grammarAsked(code);
+  const gender = grammar?.gender || null;
+  const startsWith = grammar?.startsWith || null;
+  const missing = [asked.gender && !gender && 'gender', asked.startsWith && !startsWith && 'starts-with'].filter(Boolean);
+  const parts = [];
+  if (gender || asked.gender) parts.push(`Gender: ${gender ? words(gender) : 'none saved'}`);
+  if (startsWith || asked.startsWith) parts.push(startsWith ? STARTS_WITH_WORDS[startsWith] || `starts with: ${words(startsWith)}` : 'starts-with: none saved');
+  return { text: parts.length ? parts.join(' · ') : null, missing };
+}
+
 /** One CustomObjectTranslation record → the parts the report checks. */
 export function parseObjectTranslation(body) {
   if (!body) return null;
+  const top = dropBlocks(body, ['fields', 'layouts', 'recordTypes', 'validationRules', 'webLinks', 'quickActions', 'fieldSets', 'sharingReasons', 'standardFields', 'workflowTasks', 'caseValues']);
   return {
     caseValues: caseValues(dropBlocks(body, ['fields'])),
+    // The object's name grammar (issue #21): null when none is saved.
+    grammar: { gender: text(top, 'gender'), startsWith: text(top, 'startsWith') },
     fields: blocks(body, 'fields').map((b) => {
       const own = dropBlocks(b, ['picklistValues', 'caseValues']);
       return {
         name: text(own, 'name'),
+        grammar: { gender: text(own, 'gender'), startsWith: text(own, 'startsWith') },
         // A standard field renamed in Rename Tabs and Labels: name forms instead of a label (dev org, Dec 2026).
         caseValues: caseValues(b),
         label: slot(own, 'label'),
@@ -286,7 +323,8 @@ export function objectItems({ object, objectLabel = null, language, translation,
     const plural = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
     const tabMaster = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || label;
     const tabText = plural(translation.caseValues)?.translation || translation.caseValues.find((c) => c.value?.translation)?.value.translation || null;
-    out.push(item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true }));
+    const tab = item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true });
+    out.push(tabText ? { ...tab, grammar: grammarLine(language, translation.grammar) } : tab);
   }
   return out;
 }
@@ -333,18 +371,22 @@ export function renamedFieldKeys(master) {
 export function renamedItems({ object, objectLabel = null, language, translation, master, fieldNames = new Map() }) {
   if (!translation || !master || !object || /__/.test(object)) return [];
   const label = objectLabel || object;
-  const row = (name, masterText, found, goto) => ({ language, type: ITEM_TYPE.RENAMED, object, objectLabel: label, name, master: masterText, translated: !!found, translation: found || null, goto });
+  // Each row carries its grammar line (issue #21): gender and starts-with as saved for this language. Salesforce
+  // takes no name without them (dev org: "Gender is required for language FRENCH"), so a missing one goes with a
+  // missing name: the language then shows Salesforce's own name, with its own gender.
+  const row = (name, masterText, found, goto, grammar) => ({ language, type: ITEM_TYPE.RENAMED, object, objectLabel: label, name, master: masterText, translated: !!found, translation: found || null, goto, grammar: grammarLine(language, grammar) });
   const out = [];
   const objectName = shownName(master.caseValues);
   if (objectName && nameWords(objectName) !== nameWords(object)) {
-    out.push(row(object, objectName, shownName(translation.caseValues), { page: 'rename', object, custom: false, tabLabel: label, plural: false }));
+    out.push(row(object, objectName, shownName(translation.caseValues), { page: 'rename', object, custom: false, tabLabel: label, plural: false }, translation.grammar));
   }
   for (const key of renamedFieldKeys(master)) {
     const fieldName = shownName(master.fields.find((f) => f.name === key).caseValues);
     if (nameWords(fieldName) === nameWords(key)) continue;
     const api = fieldNames.get(key) || null;
-    const found = shownName((translation.fields || []).find((f) => f.name === key)?.caseValues);
-    out.push(row(`${object}.${api || key}`, fieldName, found, { page: 'rename', object, custom: false, tabLabel: label, fieldLabel: fieldName, fieldName: api, renameKey: key }));
+    const entry = (translation.fields || []).find((f) => f.name === key);
+    const found = shownName(entry?.caseValues);
+    out.push(row(`${object}.${api || key}`, fieldName, found, { page: 'rename', object, custom: false, tabLabel: label, fieldLabel: fieldName, fieldName: api, renameKey: key }, entry?.grammar));
   }
   return out;
 }
@@ -523,7 +565,7 @@ export function masterItems(items, orgDefault) {
   for (const i of items || []) {
     if (i.goto?.page === 'label' && i.goto.masterLanguage && i.goto.masterLanguage !== orgDefault) continue;
     const key = `${i.type}|${i.name}`;
-    if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null });
+    if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null, grammar: null }); // a row's grammar is its own language's (issue #21)
   }
   return [...seen.values()].sort(byTypeObjectName);
 }
@@ -559,7 +601,7 @@ export function sortItems(items, key, dir = 'asc', languageNames = {}) {
 
 // ---------- CSV export ----------
 
-export const CSV_COLUMNS = ['Language code', 'Language', 'Type', 'Object', 'API name', 'Master text', 'Translation', 'Translation page', 'Change'];
+export const CSV_COLUMNS = ['Language code', 'Language', 'Type', 'Object', 'API name', 'Master text', 'Translation', 'Translation page', 'Change', 'Grammar'];
 
 /** One CSV cell: quoted when needed, and text a spreadsheet would run as a formula (=, +, -, @) starts with '. */
 export function csvCell(value) {
@@ -572,9 +614,10 @@ export function csvCell(value) {
  * Items as CSV (RFC 4180, CRLF line ends, UTF-8 BOM so Excel reads accents).
  * `pageOf(item)`: the item's translation page URL, or '' (reportPage.js passes buildGotoUrl with the org origin).
  * Change: what changed since the last run (reportCompare.js CHANGE), or '' when nothing did or no run was compared.
+ * Grammar: a Rename Tabs and Labels name's gender and starts-with (grammarLine, issue #21), or ''.
  */
 export function toCsv(items, { languageNames = {}, pageOf = () => '' } = {}) {
-  const lines = [CSV_COLUMNS, ...(items || []).map((i) => [i.language, languageNames[i.language] || languageName(i.language) || i.language, i.type, i.objectLabel || '', i.name, i.master, i.translation ?? '', pageOf(i) || '', i.change || ''])];
+  const lines = [CSV_COLUMNS, ...(items || []).map((i) => [i.language, languageNames[i.language] || languageName(i.language) || i.language, i.type, i.objectLabel || '', i.name, i.master, i.translation ?? '', pageOf(i) || '', i.change || '', i.grammar?.text || ''])];
   return '\uFEFF' + lines.map((cells) => cells.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 

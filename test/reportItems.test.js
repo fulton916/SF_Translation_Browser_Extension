@@ -405,8 +405,8 @@ test('CSV: header, one row per item, quoting, formula guard, BOM and CRLF', asyn
   assert.ok(csv.startsWith('\uFEFF'));
   const lines = csv.slice(1).split('\r\n');
   assert.equal(lines[0], CSV_COLUMNS.join(','));
-  assert.equal(lines[1], 'fr,French,Field label,Gadget,Demo_Gadget__c.Demo_Color__c,"Coat, Color",Couleur,https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home,');
-  assert.equal(lines[2], 'de,German,Custom label,,Demo_Bye,Tschüss,,,"New, missing"');
+  assert.equal(lines[1], 'fr,French,Field label,Gadget,Demo_Gadget__c.Demo_Color__c,"Coat, Color",Couleur,https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home,,');
+  assert.equal(lines[2], 'de,German,Custom label,,Demo_Bye,Tschüss,,,"New, missing",');
   assert.equal(lines[3], '');
 });
 
