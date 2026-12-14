@@ -2463,6 +2463,9 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
     notes.push(`The language list holds the languages of the bot (bot builder → Overview → Languages)${bot.languages.length ? `: ${['the primary language', ...bot.languages.map(languageName)].join(', ')}` : ''}.`);
   }
   const where = botWhere(bot, d.id);
+  // The tab's own row number (issue #2): a question's prompt, retries and choices are rows too. Older cached data
+  // has no d.rows: its message number then.
+  const tabRow = part === 'message' && d.rows?.length > 1 && d.rows.includes(message.id) ? 2 + d.rows.indexOf(message.id) : null;
   return {
     key: `${bot.kind || 'bot'}:${bot.name}.${d.name}.${part === 'name' ? 'name' : message.id || index}`,
     source: SOURCE.BOT_BUILDER,
@@ -2474,7 +2477,7 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
       `Dialog: ${d.label}`,
       'Language list at the top of the builder: the language you translate into',
       'Dialog Translations tab',
-      `Find the row: ${row}${part === 'message' && d.messages.length > 1 ? ` (message ${index} of ${d.messages.length})` : ''}, "${truncate(shown, 60)}"`,
+      `Find the row: ${row}${tabRow ? ` (row ${tabRow} of ${1 + d.rows.length})` : part === 'message' && d.messages.length > 1 ? ` (message ${index} of ${d.messages.length})` : ''}, "${truncate(shown, 60)}"`,
     ],
     url: botTranslationsPath(where),
     // The rows have no text of their own in the primary language: content.js finds the row by its place.

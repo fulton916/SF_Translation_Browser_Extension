@@ -153,7 +153,7 @@ test('bot message on the canvas: its Dialog Translations row, translated into Fr
 test('second message of a dialog: row 3 (after the dialog name and message 1), no translations yet', () => {
   const r = run('You can also type Help at any time.', builder('message', '0Xd000000000005AAA')).results[0];
   assert.equal(r.subtitle, 'A message of this dialog (message 2 of 2)');
-  assert.match(r.steps[4], /^Find the row: Message \| Bot Says \(message 2 of 2\)/);
+  assert.match(r.steps[4], /^Find the row: Message \| Bot Says \(row 3 of 3\)/);
   assert.equal(r.goto.rowIndex, 2);
   assert.ok(r.notes.includes('No translations yet: the bot shows this text in every language.'));
 });
@@ -508,4 +508,8 @@ test('issue #2: the message after a question goes to its real row, and the row c
   const d = bot.dialogs[0];
   assert.equal(d.rows.length, 6);
   assert.equal(1 + d.rows.indexOf('q4'), 6);
-});
+  const r = run('Thanks, your color is saved.', builder('message', '0Xd000000000009AAA'), { ...org, bot }).results[0];
+  assert.equal(r.goto.rowIndex, 6);
+  assert.equal(r.goto.rowCount, 7);
+  assert.match(r.steps[4], /\(row 7 of 7\)/);
+});;

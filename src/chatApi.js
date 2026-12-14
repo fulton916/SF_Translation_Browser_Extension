@@ -69,7 +69,7 @@ export function dialogGridRows(dialogXml) {
     const choice = m[1] === 'botQuickReplyOptions';
     if (!xmlValue(m[2], choice ? 'literalValue' : 'message')) continue;
     const op = ops.find(([a, b]) => m.index > a && m.index < b);
-    rows.push({ id: choice ? `choice:${xmlValue(m[2], 'quickReplyOptionIdentifier')}` : xmlValue(m[2], 'messageIdentifier'), key: op ? [op[0], GROUP[m[1]], m.index] : [m.index, 0, 0] });
+    rows.push({ id: choice ? `choice:${xmlValue(m[2], 'quickReplyOptionIdentifier') || m.index}` : xmlValue(m[2], 'messageIdentifier'), key: op ? [op[0], GROUP[m[1]], m.index] : [m.index, 0, 0] });
   }
   rows.sort((x, y) => x.key[0] - y.key[0] || x.key[1] - y.key[1] || x.key[2] - y.key[2]);
   return rows.map((r) => r.id);
