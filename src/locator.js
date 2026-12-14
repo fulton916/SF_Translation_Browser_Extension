@@ -301,6 +301,10 @@ export function detectAreas(hints = {}) {
   const comps = [...(hints.componentIds || []), ...(hints.sfComponents || [])];
   const comp = (re) => comps.some((c) => re.test(c));
   if (comp(/^runtime_sales_activities/)) areas.add('activityTimeline');
+  // Industries Timeline (issue #31, Health Cloud org): industries_common-timeline-header holds the setup's name in an
+  // h2 and its picker (lightning-button-menu → lightning-menu-item); the line under it ("All Events • Most Recent
+  // Event") is a div of Salesforce's.
+  if (has(/^industries_common-timeline-header$/)) areas.add(has(/^(h2|lightning-menu-item)$/) ? 'timelineName' : 'timelineHeader');
   if (comp(/^runtime_sales_merge/)) areas.add('duplicates');
   if (comp(/^forceChatter_/)) areas.add('feed');
   // A utility item's label (its button, or the open panel's title) sits inside the item's component
@@ -503,6 +507,7 @@ export const WB_COMPONENT = {
   'Path Step Rich Text': 'PathAssistantStepInfo',
   'Pipeline Inspection Metric Configuration': 'PipelineInspMetricConfig',
   'Forecasting Column Definition': 'ForecastingColumnDefinition',
+  'Timeline Object Definition': 'TimelineObjectDefinition',
   // Reports and dashboards (#138, dev org).
   Report: 'Report',
   'Report Bucket Field': 'ReportBucketField',
@@ -2237,6 +2242,60 @@ function addForecastColumnResults(org, needle, results, add) {
   }));
 }
 
+// ---------- Industries Timeline (issue #31) ----------
+
+/**
+ * An Industries Timeline setup's name (Setup → Timeline): its Workbench row (Timeline Object Definition, one
+ * column: the name). `shown`: the language whose translation is on screen, or null for the name as typed.
+ */
+function timelineResult(org, t, shown) {
+  const wb = workbench(org, { component: 'Timeline Object Definition', row: t.MasterLabel, rows: [t.MasterLabel, t.DeveloperName], pkg: t.NamespacePrefix || null });
+  const langs = (t.translations || []).filter((x) => x.Value).map((x) => x.Language);
+  const notes = [langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.'];
+  const mine = org.userLanguage && (t.translations || []).find((x) => x.Language === org.userLanguage && x.Value);
+  if (shown) notes.unshift(`The text is this row's ${languageName(shown)} translation.`);
+  // Health Cloud org, Dec 2026: the Timeline component showed the name as typed to a French user whose language had
+  // a translation (TimelineController.getTimelineMetadata sends masterLabel only).
+  else if (mine && normalize(mine.Value) !== normalize(t.MasterLabel)) {
+    notes.unshift(`This page shows the name as typed in Setup, not its ${languageName(org.userLanguage)} translation "${mine.Value}": the Timeline component does not use the translation.`);
+  }
+  if (t.IsActive === false) notes.push('This timeline setup is inactive.');
+  return {
+    key: `timeline:${t.Id}`,
+    ...wb,
+    confidence: 'confirmed',
+    title: `Timeline name: ${t.MasterLabel}`,
+    subtitle: `An Industries Timeline setup${t.BaseObject ? ` on ${t.BaseObject}` : ''} (Setup → Timeline)`,
+    copy: t.MasterLabel,
+    notes,
+  };
+}
+
+/** The name at the top of an Industries Timeline, or in its picker: the setup it names. */
+function addTimelineResults(org, needle, results, add) {
+  demoteLabelsToPartial(results, 'the Timeline shows the name of its setup, not a custom label.');
+  const list = org.timelines || [];
+  const byName = list.filter((t) => t.MasterLabel && normalize(t.MasterLabel) === needle);
+  if (byName.length) {
+    for (const t of byName) add(timelineResult(org, t, null));
+    return;
+  }
+  for (const t of list) {
+    const tr = (t.translations || []).find((x) => x.Value && normalize(x.Value) === needle);
+    if (tr) add(timelineResult(org, t, tr.Language));
+  }
+  if (results.some((r) => r.key.startsWith('timeline:'))) return;
+  // Setups not read (or none has this name): where a timeline's name is set and translated, as context.
+  add({
+    key: 'timeline:unread',
+    ...workbench(org, { component: 'Timeline Object Definition' }),
+    confidence: 'context',
+    title: 'Timeline name',
+    subtitle: 'The name of an Industries Timeline setup (Setup → Timeline)',
+    notes: [Array.isArray(org.timelines) ? 'No timeline setup in this org has this name.' : 'The timeline setups were not read.', 'A setup is renamed in Setup → Timeline and translated in Translation Workbench → Timeline Object Definition.'],
+  });
+}
+
 // ---------- In-App Guidance (issue #139) ----------
 
 // The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
@@ -3030,6 +3089,17 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
   }
   if (areas.has('forecastColumn') && needle) {
     addForecastColumnResults(org, needle, results, add);
+    return;
+  }
+  if (areas.has('timelineName') && needle) {
+    addTimelineResults(org, needle, results, add);
+    return;
+  }
+  // The line under a timeline's name: which events and in what order (Health Cloud org, French: "Tous les événements •
+  // Événement le plus récent").
+  if (areas.has('timelineHeader')) {
+    demoteLabelsToPartial(results, 'the line under a timeline name is Salesforce text.');
+    add(salesforceTextResult('sfdctext:timelineHeader', 'confirmed', { subtitle: 'The filter and sort summary under an Industries Timeline name' }));
     return;
   }
   if (areas.has('inAppGuidance')) {

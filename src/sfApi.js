@@ -547,6 +547,36 @@ export function loadForecastColumns(session, { refresh = false } = {}) {
 }
 
 /**
+ * TimelineObjectDefinition rows + TimelineObjectDefinitionLocalization rows → [{ Id, DeveloperName, MasterLabel,
+ * BaseObject, IsActive, NamespacePrefix, translations: [{ Language, Value }] }]. A localization row names no field
+ * (Health Cloud org, Dec 2026: ParentId, Language, Value): it translates the setup's name. Pure.
+ */
+export function groupTimelines(definitions, local) {
+  return (definitions || []).map((d) => ({ ...d, translations: (local || []).filter((l) => l.ParentId === d.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
+}
+
+const timelineCache = new Map();
+
+/**
+ * The Industries Timeline setups (Setup → Timeline) with every translation of their names (Translation Workbench →
+ * Timeline Object Definition). REST answers (Health Cloud org, Dec 2026, issue #31). An org without an Industries
+ * cloud has no such object (Developer Edition: not in the object list): an empty list.
+ */
+export function loadTimelines(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(timelineCache, session.host, refresh, async () => {
+    const definitions = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, BaseObject, IsActive, NamespacePrefix FROM TimelineObjectDefinition').catch(none);
+    if (!definitions.length) return [];
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM TimelineObjectDefinitionLocalization').catch(none);
+    return groupTimelines(definitions, local);
+  });
+}
+
+/**
  * Prompt rows + PromptVersion rows + PromptVersionLocalization rows → the org's In-App Guidance prompts:
  * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, Title, Header, Body, ActionButtonLabel,
  * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A localization row names no field
