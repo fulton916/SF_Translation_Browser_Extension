@@ -54,8 +54,29 @@ export function dialogMessages(dialogXml) {
     .filter((m) => m.text);
 }
 
-/** The dialogs directly in a block of XML (a bot version, a template, a block version): [{ name, label, messages }]. */
-const dialogsOf = (xml) => childBlocks(xml, 'botDialogs').map((d) => ({ name: ownValue(d, 'developerName'), label: ownValue(d, 'label'), messages: dialogMessages(d) }));
+/**
+ * The rows of a dialog on the builder's Dialog Translations tab after its Dialog row, in the tab's order (issue #2):
+ * each message; for a question its prompt ("Question Bot Asks"), then its retry messages ("Retry #1"), then its
+ * static choices ("Choice #1"). Ids: a message's messageIdentifier, a choice's "choice:" + its identifier. Seen live
+ * (scratch org, Dec 2026): Message, Question, Message gives 7 rows with a retry and two choices.
+ */
+export function dialogGridRows(dialogXml) {
+  const s = String(dialogXml || '');
+  const ops = [...s.matchAll(/<botVariableOperation>[\s\S]*?<\/botVariableOperation>/g)].map((m) => [m.index, m.index + m[0].length]);
+  const GROUP = { botMessages: 0, retryMessages: 1, botQuickReplyOptions: 2 };
+  const rows = [];
+  for (const m of s.matchAll(/<(botMessages|retryMessages|botQuickReplyOptions)>([\s\S]*?)<\/\1>/g)) {
+    const choice = m[1] === 'botQuickReplyOptions';
+    if (!xmlValue(m[2], choice ? 'literalValue' : 'message')) continue;
+    const op = ops.find(([a, b]) => m.index > a && m.index < b);
+    rows.push({ id: choice ? `choice:${xmlValue(m[2], 'quickReplyOptionIdentifier') || m.index}` : xmlValue(m[2], 'messageIdentifier'), key: op ? [op[0], GROUP[m[1]], m.index] : [m.index, 0, 0] });
+  }
+  rows.sort((x, y) => x.key[0] - y.key[0] || x.key[1] - y.key[1] || x.key[2] - y.key[2]);
+  return rows.map((r) => r.id);
+}
+
+/** The dialogs directly in a block of XML (a bot version, a template, a block version): [{ name, label, messages, rows }]. */
+const dialogsOf = (xml) => childBlocks(xml, 'botDialogs').map((d) => ({ name: ownValue(d, 'developerName'), label: ownValue(d, 'label'), messages: dialogMessages(d), rows: dialogGridRows(d) }));
 
 /** A Bot file (retrieve or readMetadata) → { label, versions: [{ name: 'v1', dialogs: [{ name, label, messages }] }] }. Pure. */
 export function parseBot(xml) {
