@@ -28,6 +28,7 @@ const KINDS = {
   globalQuickAction: [80, 'Action label'],
   webLink: [240, 'Button and link label'],
   validationRule: [765, 'Validation error message'],
+  lookupFilter: [255, 'Lookup filter message'],
   customTab: [40, 'Web tab label'],
   customApplication: [40, 'App label'],
   // Rename Tabs and Labels (issue #32): every name box on its pages takes 80 (maxlength, dev org Dec 2026).

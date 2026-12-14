@@ -180,11 +180,12 @@ export function itemScope(item, access, scope) {
     return result((o.free || o.read) && visible);
   }
 
-  if (item.type === ITEM_TYPE.VALIDATION_MESSAGE) {
+  if (item.type === ITEM_TYPE.VALIDATION_MESSAGE || item.type === ITEM_TYPE.LOOKUP_FILTER) {
     const o = objectOf(item.object);
     if (o.unknown) return kept('Object permissions could not be read');
     if (o.free) return kept('No object permission decides this object');
-    // A rule runs when a record is saved: a new one (Create) or a changed one (Edit).
+    // A rule runs when a record is saved: a new one (Create) or a changed one (Edit). A lookup filter's
+    // messages show the same way: on a record being created or edited.
     return result(o.create || o.edit);
   }
 

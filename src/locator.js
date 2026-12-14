@@ -504,6 +504,8 @@ export const WB_COMPONENT = {
   'Record Type': 'RecordType',
   Action: 'QuickActionDefinition',
   'Validation Error Message': 'ValidationFormula',
+  // Lookup filter messages (issue #17, dev org): Object lists the objects with a filter; Aspect picks the message.
+  'Lookup Filter': 'NamedFilter',
   App: 'TabSet',
   'Web Tab': 'CustomTabDefinition',
   'Button and Link Label': 'WebLink',
@@ -535,6 +537,7 @@ export const WB_COMPONENT = {
 // Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
 const WB_ASPECT = {
   'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description', 'Name Field Label': 'namefieldlabel',
+  'Error Message': 'errormessage', 'Informational Message': 'infomessage',
   Title: 'title', Body: 'body', 'Action Button Label': 'actionbuttonlabel', 'Dismiss Button Label': 'dismissbuttonlabel', Header: 'header',
 };
 
@@ -1183,6 +1186,57 @@ function validationResult(org, vr, confidence, objLabel) {
     copy: vr.ValidationName,
     notes: [],
   };
+}
+
+// A lookup filter's two messages (issue #17): the key's last part, the Workbench aspect and what the card calls it.
+const LOOKUP_FILTER_MESSAGES = [
+  { part: 'error', prop: 'errorMessage', aspect: 'Error Message', what: 'error message' },
+  { part: 'info', prop: 'infoMessage', aspect: 'Informational Message', what: 'informational message' },
+];
+
+/**
+ * A lookup filter message card. `lf`: { object, field, errorMessage, infoMessage } (master texts, loadLookupFilters);
+ * `m`: one of LOOKUP_FILTER_MESSAGES. The Translate page lists one row per filter: the master message and the
+ * "Lookup Filter Name", the field's API name without __c (dev org: SFTL_Account).
+ */
+function lookupFilterResult(org, lf, m, confidence, objLabel, fieldLabel) {
+  const master = lf[m.prop];
+  return {
+    key: `lf:${lf.object}.${lf.field}.${m.part}`,
+    confidence,
+    title: `Lookup filter ${m.what}: ${objLabel || lf.object}.${fieldLabel || lf.field}`,
+    subtitle: `"${truncate(master, 100)}"`,
+    ...workbench(org, { component: 'Lookup Filter', object: lf.object, objectLabel: objLabel || lf.object, aspect: m.aspect, row: master, rows: [master, lf.field.replace(/__c$/, '')], pkg: namespaceOf(lf.field) }),
+    copy: `${lf.object}.${lf.field}`,
+    notes: [
+      m.part === 'error'
+        ? `The message the field ${fieldLabel || lf.field} shows when a record does not match its lookup filter.`
+        : `The message the lookup search of the field ${fieldLabel || lf.field} shows about its lookup filter.`,
+      ...(lf.active === false ? ['This filter is not active, so its message does not show now.'] : []),
+    ],
+  };
+}
+
+/**
+ * Lookup filter messages that match the text (issue #17): the master text (org.lookupFilters), or the translation
+ * in the language you view (org.lookupFilterTranslations, from the object's CustomObjectTranslation).
+ */
+function addLookupFilterResults(org, needle, add) {
+  const translated = new Map((org.lookupFilterTranslations || []).map((t) => [`${t.object}.${t.field}`, t]));
+  for (const lf of org.lookupFilters || []) {
+    const obj = (org.objects || []).find((x) => x.name === lf.object);
+    const fieldLabel = lf.fieldLabel || null; // as the page shows it (background.js, from the describe)
+    for (const m of LOOKUP_FILTER_MESSAGES) {
+      if (!lf[m.prop]) continue;
+      const tr = translated.get(`${lf.object}.${lf.field}`)?.[m.prop] || null;
+      const mt = matchType(needle, lf[m.prop]);
+      const tm = !mt && tr ? matchType(needle, tr) : null;
+      if (!mt && !tm) continue;
+      const r = lookupFilterResult(org, lf, m, mt || tm, obj?.label, fieldLabel);
+      if (tm) r.notes = [`Matched the ${languageName(org.userLanguage)} translation: "${truncate(tr, 120)}".`, ...r.notes];
+      add(r);
+    }
+  }
 }
 
 /**
@@ -3573,6 +3627,9 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       }
     }
 
+    // 5b. Lookup filter messages of the lookup fields of the objects in play (issue #17)
+    addLookupFilterResults(org, needle, add);
+
     // 6. Context objects: fields, help text, picklists, record types, quick actions
     for (const d of describes) {
       for (const f of d.fields || []) {
@@ -3806,7 +3863,18 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       }
       found = true;
     }
+    let filterFound = false;
+    // A lookup filter's error message shows under its lookup field (dev org: "Pick an account that is not
+    // blocked." under Widget Account on Save), in the language you view.
+    for (const r of results) {
+      // Already confirmed by the pass above (its key names the field), or exact.
+      if (r.key !== `lf:${eo}.${ef}.error` || r.confidence === 'partial') continue;
+      r.confidence = 'confirmed';
+      r.notes = [`You pointed at the error message shown under the field ${shown}.`, ...(r.notes || [])];
+      filterFound = true;
+    }
     if (found) demoteSameTextLabels(results, 'this is a validation rule message, not a custom label.');
+    else if (filterFound) demoteSameTextLabels(results, 'this is a lookup filter message, not a custom label.');
   }
   // Help (i) icon of a field: its help text, not the label (bug: "Help Demo Title" matched labels only).
   if (areas.has('helpIcon')) addHelpIconResults(org, describes, confirmedFields, results, add, hints, needle);

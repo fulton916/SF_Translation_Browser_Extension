@@ -54,6 +54,11 @@ export function workbenchSaveTarget(item) {
       return after ? ok({ kind: 'recordType', object, name: after }) : null;
     case ITEM_TYPE.VALIDATION_MESSAGE:
       return after ? ok({ kind: 'validationRule', object, name: after }) : null;
+    case ITEM_TYPE.LOOKUP_FILTER: {
+      // report.js objectItems: "<Object>.<Field>: Error message" or ": Informational message".
+      const [, field, what] = /^([^:]+): (Error message|Informational message)$/.exec(after || '') || [];
+      return field ? ok({ kind: 'lookupFilter', object, field, tag: what === 'Error message' ? 'errorMessage' : 'informationalMessage' }) : null;
+    }
     case ITEM_TYPE.QUICK_ACTION:
       return after ? ok({ kind: 'quickAction', object, name: after }) : null;
     case ITEM_TYPE.BUTTON_LINK:

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -700,6 +700,20 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     sectionTranslations = sections?.sections || null;
     validationTranslations = sections?.validationRules || null;
   }
+  // Lookup filter messages (issue #17): the filters of the lookup fields of the objects in play (describe marks
+  // them), and viewing another language their translations (each object's CustomObjectTranslation, cached).
+  let lookupFilters = null;
+  let lookupFilterTranslations = null;
+  const filtered = liveDescribes.flatMap((d) => (d.fields || []).filter((f) => f.lookupFilter).map((f) => ({ name: `${d.name}.${f.name}`, label: f.label })));
+  if (filtered.length) {
+    const labels = new Map(filtered.map((x) => [x.name, x.label]));
+    lookupFilters = (await loadLookupFilters(session, [...labels.keys()], { refresh })).map((lf) => ({ ...lf, fieldLabel: labels.get(`${lf.object}.${lf.field}`) || null }));
+    if (otherLanguage && lookupFilters.length) {
+      const objs = [...new Set(lookupFilters.map((lf) => lf.object))];
+      const trs = await Promise.all(objs.map((o) => loadObjectTranslation(session, o, org.userLanguage)));
+      lookupFilterTranslations = objs.flatMap((o, i) => (trs[i]?.lookupFilters || []).map((t) => ({ ...t, object: o })));
+    }
+  }
   // Utility bar item: the app's utility bar (App Manager → Utility Items), current app first; the other apps'
   // bars only when the current one has no item for this text (UserAppInfo names the app opened last).
   let utilityBars = null;
@@ -843,7 +857,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).

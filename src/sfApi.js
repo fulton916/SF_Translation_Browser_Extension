@@ -1056,6 +1056,66 @@ export function parseValidationTranslations(xml) {
     .filter((v) => v.name && v.errorMessage);
 }
 
+/**
+ * Lookup filter messages in a CustomObjectTranslation (issue #17): [{ field, errorMessage, infoMessage }], the
+ * translated texts only (null when untranslated). The entry sits in the field's `<fields>` block:
+ * `<lookupFilter><errorMessage>…</errorMessage><informationalMessage>…</informationalMessage></lookupFilter>`
+ * (dev org, Dec 2026).
+ */
+export function parseLookupFilterTranslations(xml) {
+  return xmlBlocks(xml, 'fields')
+    .map((b) => {
+      const lf = xmlBlocks(b, 'lookupFilter')[0];
+      if (lf == null) return null;
+      const field = xmlValue(dropBlocks(b, ['picklistValues', 'lookupFilter', 'caseValues']), 'name');
+      const t = (tag) => (xmlValue(lf, tag) || '').trim() || null;
+      return field ? { field, errorMessage: t('errorMessage'), infoMessage: t('informationalMessage') } : null;
+    })
+    .filter((v) => v && (v.errorMessage || v.infoMessage));
+}
+
+/**
+ * readMetadata CustomField response → the lookup filters of those fields: [{ object, field, active, errorMessage,
+ * infoMessage }] (master texts; null when the filter has none). Fields without a filter are left out. Pure.
+ */
+export function parseLookupFilters(xml) {
+  return xmlBlocks(xml, 'records')
+    .map((r) => {
+      const lf = xmlBlocks(r, 'lookupFilter')[0];
+      const full = xmlValue(dropBlocks(r, ['lookupFilter', 'valueSet', 'summaryFilterItems']), 'fullName') || '';
+      const dot = full.indexOf('.');
+      if (lf == null || dot < 1) return null;
+      const t = (tag) => (xmlValue(lf, tag) || '').trim() || null;
+      return { object: full.slice(0, dot), field: full.slice(dot + 1), active: xmlValue(lf, 'active') !== 'false', errorMessage: t('errorMessage'), infoMessage: t('infoMessage') };
+    })
+    .filter(Boolean);
+}
+
+const lookupFilterCache = new Map();
+
+/**
+ * The lookup filters of the fields `fullNames` ("Object.Field", the ones describe marks with filteredLookupInfo),
+ * read with Metadata API readMetadata CustomField, 10 names per call (the API's limit). Tooling LookupFilter has
+ * no message columns (dev org, Dec 2026). Cached per field; a field that cannot be read has none.
+ */
+export async function loadLookupFilters(session, fullNames, { refresh = false } = {}) {
+  const names = [...new Set(fullNames || [])].filter((n) => /^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/.test(n));
+  const key = (n) => `${session.host}|${n}`;
+  const at = Date.now();
+  const missing = names.filter((n) => refresh || !(at - (lookupFilterCache.get(key(n))?.at ?? -Infinity) < CACHE_TTL_MS));
+  for (let i = 0; i < missing.length; i += 10) {
+    const chunk = missing.slice(i, i + 10);
+    const all = soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomField</s:type>${chunk.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`)
+      .then(parseLookupFilters)
+      .catch((e) => {
+        if (e?.status === 401) chunk.forEach((n) => lookupFilterCache.delete(key(n)));
+        return [];
+      });
+    for (const n of chunk) lookupFilterCache.set(key(n), { at, promise: all.then((list) => list.filter((f) => `${f.object}.${f.field}` === n)) });
+  }
+  return (await Promise.all(names.map((n) => lookupFilterCache.get(key(n)).promise))).flat();
+}
+
 const sectionCache = new Map();
 
 /**
@@ -1069,17 +1129,17 @@ export function loadSectionTranslations(session, objectName, language) {
 
 /**
  * One object's CustomObjectTranslation in `language` (Metadata API readMetadata, cached): its layout
- * section names and validation rule messages. Both are empty when it cannot be read (needs Modify Metadata
+ * section names, validation rule messages and lookup filter messages. Both are empty when it cannot be read (needs Modify Metadata
  * or Modify All Data).
  */
 export function loadObjectTranslation(session, objectName, language) {
-  const none = { sections: [], validationRules: [] };
+  const none = { sections: [], validationRules: [], lookupFilters: [] };
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(none);
   const key = `${session.host}|${language}|${objectName}`;
   const hit = sectionCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
   const promise = soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${objectName}-${language}</s:fullNames></s:readMetadata>`)
-    .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml) }))
+    .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml), lookupFilters: parseLookupFilterTranslations(xml) }))
     .catch(() => none);
   sectionCache.set(key, { at: Date.now(), promise });
   return promise;
@@ -1112,6 +1172,8 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
         calculated: !!f.calculated, // formula field: its value is computed, not typed
         autoNumber: !!f.autoNumber, // auto-number: Salesforce generates the value
         inlineHelpText: f.inlineHelpText,
+        // A lookup field with a lookup filter (issue #17): its messages are read with loadLookupFilters.
+        lookupFilter: !!f.filteredLookupInfo,
         picklistValues: (f.picklistValues || []).map((p) => ({ label: p.label, value: p.value, active: p.active })),
       })),
       recordTypeInfos: (d.recordTypeInfos || []).map((rt) => ({ name: rt.name, developerName: rt.developerName, master: rt.master, recordTypeId: rt.recordTypeId })),
@@ -1162,6 +1224,7 @@ export const WORKBENCH_MESSAGES = {
  * Where one translation lives. `kind` and its names:
  * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
  * recordType / quickAction / validationRule / webLink { object, name }, layoutSection { object, layout, section },
+ * lookupFilter { object, field, tag: errorMessage | informationalMessage },
  * globalQuickAction / customTab / customApplication { name } (these live in the Translations record),
  * globalValueSetValue / standardValueSetValue { valueSet (API name), value (master label) }.
  * Returns { type, fullName, xml (the upsert entry), read (record XML → current value or null) }.
@@ -1213,6 +1276,15 @@ export function workbenchEntry(target, language, value = '') {
     case 'quickAction': return need('object', 'name'), item('quickActions', 'label');
     case 'webLink': return need('object', 'name'), item('webLinks', 'label');
     case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
+    case 'lookupFilter': {
+      // Issue #17: <fields><lookupFilter><errorMessage/><informationalMessage/></lookupFilter><name/></fields>.
+      need('object', 'field');
+      if (!['errorMessage', 'informationalMessage'].includes(t.tag)) throw new Error('Unexpected lookup filter message.');
+      return cot(`<s:fields><s:lookupFilter>${val(t.tag)}</s:lookupFilter>${name(t.field)}</s:fields>`, (x) => {
+        const f = named(xmlBlocks(x, 'fields'), t.field, ['picklistValues', 'lookupFilter', 'caseValues']);
+        return f == null ? undefined : own(xmlBlocks(f, 'lookupFilter')[0] ?? null, t.tag);
+      });
+    }
     case 'layoutSection':
       need('object', 'layout', 'section');
       return cot(
@@ -1375,7 +1447,7 @@ export function checkUpsertResult(xml) {
 
 /** Forgets the describes and section names read for org `host`: a saved Workbench translation changes them. */
 export function forgetOrgCaches(host) {
-  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
+  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
 }
 
 /** Salesforce's refusal of a Workbench read or save in plain words. */
