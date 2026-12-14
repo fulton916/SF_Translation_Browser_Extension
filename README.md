@@ -115,8 +115,12 @@ passed. **Cancel** stops the report. One read that gets no answer for 5 minutes 
 To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
-messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
+messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.
+
+A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
+**Go to translation** opens Rename Tabs and Labels on that object's page with Record Name marked. Objects without a tab
+are on that page too, under Custom Tabs.
 
 **Flow text** (type "Flow text") is the text of each active flow version that Translation Workbench translates: the version label,
 a screen's help text, paused message and footer button labels (Next or Finish, Back, Pause), a screen component's label or display

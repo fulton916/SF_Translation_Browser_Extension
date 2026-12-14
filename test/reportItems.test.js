@@ -13,6 +13,7 @@ import {
   parseValueSetTranslation,
   labelItems,
   objectItems,
+  recordNameMaster,
   tabItems,
   valueSetItems,
   summarize,
@@ -422,4 +423,43 @@ test('column sort: A to Z and Z to A, ignoring case; empty cells last both ways;
   assert.deepEqual(order('object', 'asc'), [3, 1, 2, 4, 5, 6]);
   assert.deepEqual(order('language', 'asc'), [1, 3, 5, 6, 2, 4], 'by language name: French before German');
   assert.deepEqual(order(null), [1, 2, 3, 4, 5, 6], 'no column: the report order');
+});
+
+// Issue #11: a custom object's Record Name (its Name field label). Shaped as the dev org returns SFTL_Widget__c:
+// the org default file has no nameFieldLabel, another language's holds the master text as a comment.
+test('object items: a custom object Record Name row per language, opening Rename Tabs on the Record Name', () => {
+  const master = parseObjectTranslation(
+    '<fullName>SFTL_Widget__c-en_US</fullName><caseValues><plural>false</plural><value>Widget</value></caseValues><caseValues><plural>true</plural><value>Widgets</value></caseValues><startsWith>Consonant</startsWith>'
+  );
+  assert.equal(master.nameFieldLabel, null);
+  const fr = parseObjectTranslation(
+    '<fullName>SFTL_Widget__c-fr</fullName><caseValues><plural>false</plural><value><!-- Widget --></value></caseValues><gender><!-- Masculine --></gender>' +
+      '<nameFieldLabel><!-- Widget Name --></nameFieldLabel><startsWith><!-- Consonant --></startsWith>' +
+      '<fields><label><!-- Shade --></label><name>Shade__c</name></fields>'
+  );
+  assert.deepEqual(fr.nameFieldLabel, { translation: null, master: 'Widget Name' });
+  const rows = (translation, extra = {}) => objectItems({ object: 'SFTL_Widget__c', objectLabel: 'Widget', language: 'fr', translation, master, hasTab: true, ...extra });
+  const row = rows(fr).find((i) => i.name === 'SFTL_Widget__c.Name');
+  assert.deepEqual([row.type, row.master, row.translated, row.translation], [ITEM_TYPE.FIELD_LABEL, 'Widget Name', false, null]);
+  assert.deepEqual(row.goto, { page: 'rename', object: 'SFTL_Widget__c', custom: true, tabLabel: 'Widgets', recordName: true, recordNameLabel: 'Widget Name' });
+  const built = buildGotoUrl(row.goto, 'fr');
+  assert.deepEqual([built.autofill.page, built.autofill.lang, built.autofill.tabLabel, built.autofill.recordName, built.autofill.recordNameLabel], ['renameHome', 'fr', 'Widgets', true, 'Widget Name']);
+
+  const done = parseObjectTranslation('<fullName>SFTL_Widget__c-fr</fullName><nameFieldLabel>Nom du widget</nameFieldLabel>');
+  const doneRow = rows(done).find((i) => i.name === 'SFTL_Widget__c.Name');
+  assert.deepEqual([doneRow.translated, doneRow.translation, doneRow.master], [true, 'Nom du widget', 'Name'], 'a translated file has no master comment: the plain name');
+  assert.equal(rows(done, { master: { nameFieldLabel: { translation: 'Widget Name', master: null } } }).find((i) => i.name === 'SFTL_Widget__c.Name').master, 'Widget Name');
+
+  // All translated here: the master comes from another language's file (recordNameMaster), not "Name".
+  assert.equal(recordNameMaster([done, null, fr]), 'Widget Name');
+  assert.equal(recordNameMaster([done]), null);
+  assert.equal(rows(done, { nameLabel: 'Widget Name' }).find((i) => i.name === 'SFTL_Widget__c.Name').master, 'Widget Name');
+
+  // No tab: still on Rename Tabs and Labels → Custom Tabs, by its plural (dev org: "ZZ Regions"); the plural from
+  // the describe when the org default file has no name forms.
+  const noTab = objectItems({ object: 'ZZ_Region__c', objectLabel: 'ZZ Region', labelPlural: 'ZZ Regions', language: 'fr', translation: fr, master: null, hasTab: false });
+  assert.deepEqual(noTab.map((i) => [i.type, i.name]), [[ITEM_TYPE.FIELD_LABEL, 'ZZ_Region__c.Shade__c'], [ITEM_TYPE.FIELD_LABEL, 'ZZ_Region__c.Name']]);
+  assert.equal(noTab[1].goto.tabLabel, 'ZZ Regions');
+  // Standard objects: their Name is a field (renamed rows, issue #83).
+  assert.deepEqual(objectItems({ object: 'Account', language: 'fr', translation: fr, master, hasTab: true }).filter((i) => i.name === 'Account.Name'), []);
 });
