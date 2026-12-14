@@ -113,14 +113,16 @@ const flowDef = (ApiName) => ({ ApiName, Label: ApiName, DurableId: '30000000000
 
 let n = 0;
 /** A fake org with a web tab and an active flow. `files`: what the retrieve returns, null when it fails. */
-async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {}, visible = ['Demo_Help'], customTabs = ['Demo_Help'] } = {}) {
+async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {}, visible = ['Demo_Help'], customTabs = ['Demo_Help'], apps = [] } = {}) {
   const reads = [];
+  const retrieves = [];
   globalThis.fetch = async (u, init = {}) => {
     const url = decodeURIComponent(String(u));
     if (hang?.(url, init)) return new Promise((resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
     init.signal?.throwIfAborted();
     if (init.method === 'POST') {
       if (/<s:listMetadata>/.test(init.body)) return soap('');
+      if (/<s:retrieve>/.test(init.body)) retrieves.push(init.body);
       if (/<s:retrieve>/.test(init.body)) return files ? soap(`<result><id>${ID}</id></result>`) : { ok: false, status: 500, text: async () => '<faultcode>sf:X</faultcode><faultstring>no retrieve</faultstring>' };
       if (/<s:checkRetrieveStatus>/.test(init.body)) return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>`);
       const names = [...init.body.matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
@@ -140,11 +142,14 @@ async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session 
     else if (/FROM CustomTab /.test(url)) {
       if (!customTabs) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'no CustomTab', errorCode: 'X' }]) };
       records = customTabs.map((DeveloperName) => ({ DeveloperName, NamespacePrefix: null }));
+    } else if (/FROM CustomApplication /.test(url)) {
+      if (!apps) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'no CustomApplication', errorCode: 'X' }]) };
+      records = apps.map((DeveloperName) => ({ DeveloperName }));
     }
     return { ok: true, json: async () => ({ records, done: true }) };
   };
   const s = { host: `retrieve${++n}.my.salesforce.com`, sid: 's', ...session };
-  return { out: await loadMissingTranslations(s, { pollMs: 1, ...options }), reads };
+  return { out: await loadMissingTranslations(s, { pollMs: 1, ...options }), reads, retrieves };
 }
 const rows = (out) => out.items.map((i) => [i.language, i.type, i.name, i.master, i.translation]).sort((a, b) => a.join().localeCompare(b.join()));
 
@@ -166,6 +171,39 @@ test('a web tab hidden from the user (not in TabDefinition) is still checked; wi
   assert.deepEqual(tabRows((await report({ visible: [] })).out), all);
   assert.deepEqual(tabRows((await report({ customTabs: null })).out), all);
   assert.deepEqual(tabRows((await report({ visible: [], customTabs: null })).out), []);
+});
+
+test('app names (issue #4): the retrieve names the apps, an app no longer in the org is left out, and a failed read is a warning', async () => {
+  const app = (name, label) => `<customApplications><label>${label}</label><name>${name}</name></customApplications>`;
+  const withApps = (tr, apps) => tr.replace('</Translations>', `${apps}</Translations>`);
+  const files = {
+    ...FILES,
+    'translations/en_US.translation': withApps(FILES['translations/en_US.translation'], app('Demo_Ops', '<!-- Field Ops -->') + app('Demo_Gone', '<!-- Gone -->')),
+    'translations/fr.translation': withApps(FILES['translations/fr.translation'], app('Demo_Ops', 'Opérations') + app('Demo_Gone', '<!-- Gone -->')),
+    'translations/de.translation': withApps(FILES['translations/de.translation'], app('Demo_Ops', '<!-- Field Ops -->')),
+  };
+  const { out, retrieves } = await report({ files, apps: ['Demo_Ops'] });
+  assert.match(retrieves[0], /<s:types><s:members>Demo_Ops<\/s:members><s:name>CustomApplication<\/s:name><\/s:types>/);
+  assert.match(retrieves[0], /<s:members>en_US<\/s:members>/);
+  assert.deepEqual(rows(out).filter((r) => r[1] === ITEM_TYPE.APP), [
+    ['de', ITEM_TYPE.APP, 'Demo_Ops', 'Field Ops', null],
+    ['fr', ITEM_TYPE.APP, 'Demo_Ops', 'Field Ops', 'Opérations'],
+  ]);
+  assert.deepEqual(out.warnings, []);
+
+  // Apps only, no web tab or flow: the Translations files are still read, the org default's too.
+  const only = await report({ files, apps: ['Demo_Ops'], defs: [], customTabs: [], visible: [] });
+  assert.deepEqual(rows(only.out).map((r) => r[1]), [ITEM_TYPE.APP, ITEM_TYPE.APP]);
+  assert.doesNotMatch(only.retrieves[0], /CustomTab|<s:name>Flow</);
+
+  // An app the org has that a file leaves out: no row, and a warning names it.
+  const lost = await report({ files, apps: ['Demo_Ops', 'Demo_Lost'] });
+  assert.deepEqual(rows(lost.out).filter((r) => r[1] === ITEM_TYPE.APP).length, 2);
+  assert.deepEqual(lost.out.warnings, ['App names of Demo_Lost not checked: Salesforce left it out of the translation files it sent.']);
+
+  const failed = await report({ files, apps: null });
+  assert.deepEqual(rows(failed.out).filter((r) => r[1] === ITEM_TYPE.APP), []);
+  assert.match(failed.out.warnings.join('\n'), /^App names not checked: /m);
 });
 
 test('a failed retrieve: the same rows, read one language at a time, and a note for the log', async () => {
@@ -225,6 +263,6 @@ test('a read with no answer is given up after the time limit: the report names t
 test('progress: how many lists are read, then what is being read', async () => {
   const steps = [];
   await report({ files: null, options: { onProgress: (s) => steps.push(s) } });
-  assert.ok(steps.includes('Reading custom labels, objects and tabs… 0 of 16') && steps.includes('Reading custom labels, objects and tabs… 16 of 16'));
+  assert.ok(steps.includes('Reading custom labels, objects, tabs and apps… 0 of 17') && steps.includes('Reading custom labels, objects, tabs and apps… 17 of 17'));
   assert.ok(steps.some((s) => /tab and flow translations 3 of 3/.test(s)), steps.join(' | '));
 });

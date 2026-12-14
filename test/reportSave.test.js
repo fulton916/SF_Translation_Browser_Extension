@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { labelItems, summarize, ITEM_TYPE, objectItems, parseObjectTranslation, parseTranslations, tabItems, valueSetItems, renamedItems } from '../src/report.js';
+import { labelItems, summarize, ITEM_TYPE, objectItems, parseObjectTranslation, parseTranslations, tabItems, appItems, valueSetItems, renamedItems } from '../src/report.js';
 import { SAVE_KIND, saveTarget, checkValue, rowKey, withSaved, recount, saveQueue, tooLongMessage, typedLength } from '../src/reportSave.js';
 import { workbenchEntry } from '../src/sfApi.js';
 
@@ -95,6 +95,17 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
     assert.equal(e.type, 'CustomObjectTranslation');
     assert.equal(e.fullName, 'Demo_Gadget__c-fr');
   }
+});
+
+test('an app name (issue #4) saves to the Translations file, 40 characters at most; a package app keeps Go to translation only', () => {
+  const tr = parseTranslations('<customApplications><label><!-- Field Ops --></label><name>Demo_Field_Ops</name></customApplications><customApplications><label><!-- P --></label><name>acme__App</name></customApplications>');
+  const [app] = appItems({ language: 'fr', translation: tr, master: tr });
+  const t = saveTarget(app);
+  assert.deepEqual([t.kind, t.target, t.language, t.max], ['workbench', { kind: 'customApplication', name: 'Demo_Field_Ops' }, 'fr', 40]);
+  const e = workbenchEntry(t.target, 'fr', 'Opérations terrain');
+  assert.deepEqual([e.type, e.fullName, e.xml], ['Translations', 'fr', '<s:customApplications><s:label>Opérations terrain</s:label><s:name>Demo_Field_Ops</s:name></s:customApplications>']);
+  assert.equal(saveTarget({ ...app, name: 'acme__App' }), null);
+  assert.equal(saveTarget({ ...app, goto: { ...app.goto, componentLabel: 'Web Tab' } }), null);
 });
 
 test('a web tab saves to the Translations file; a global value set value to its GlobalValueSetTranslation', () => {

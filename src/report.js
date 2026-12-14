@@ -40,6 +40,7 @@ export const ITEM_TYPE = {
   BUTTON_LINK: 'Button or link',
   FIELD_SET: 'Field set label', // a field set's label (issue #18): custom pages and components show it
   TAB: 'Tab',
+  APP: 'App', // a Lightning or Classic app's name (Translations "customApplications", issue #4)
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
@@ -175,10 +176,12 @@ export function parseObjectTranslation(body) {
   };
 }
 
-/** One Translations record (one language) → its custom tabs [{ name, label }]. */
+/** One Translations record (one language) → its custom tabs and apps, each [{ name, label }]. */
 export function parseTranslations(body) {
   if (!body) return null;
-  return { customTabs: blocks(body, 'customTabs').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })) };
+  const named = (tag) => blocks(body, tag).map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') }));
+  // Untranslated, an app's label holds its master label as a comment, as a tab's does (dev org, Dec 2026).
+  return { customTabs: named('customTabs'), customApplications: named('customApplications') };
 }
 
 /** One GlobalValueSetTranslation record → [{ masterLabel, translation }]. */
@@ -455,6 +458,30 @@ export function tabItems({ language, translation, master }) {
         translated: !!t.label.translation,
         translation: t.label.translation || null,
         goto: wb({ component: 'Web Tab', row: tabMaster, rows: [tabMaster, t.name] }),
+      };
+    });
+}
+
+/**
+ * Lightning and Classic app names (Translations "customApplications", issue #4). Salesforce's standard apps
+ * (standard__…) and package apps are left out: Salesforce or the package translates them.
+ * `translation`/`master`: parseTranslations of the language and of the org default.
+ */
+export function appItems({ language, translation, master }) {
+  return (translation?.customApplications || [])
+    .filter((a) => a.name && a.label && isOwnItem(a.name))
+    .map((a) => {
+      const appMaster = master?.customApplications?.find((x) => x.name === a.name)?.label?.master || a.label.master || a.name;
+      return {
+        language,
+        type: ITEM_TYPE.APP,
+        object: null,
+        objectLabel: null,
+        name: a.name,
+        master: appMaster,
+        translated: !!a.label.translation,
+        translation: a.label.translation || null,
+        goto: wb({ component: 'App', aspect: 'Field Label', row: appMaster, rows: [appMaster, a.name] }),
       };
     });
 }

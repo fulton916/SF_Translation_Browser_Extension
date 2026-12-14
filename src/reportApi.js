@@ -23,6 +23,7 @@ import {
   objectItems,
   recordNameMaster,
   tabItems,
+  appItems,
   valueSetItems,
   isOwnItem,
   summarize,
@@ -169,11 +170,11 @@ export async function loadMissingTranslations(session, { only = null, onProgress
 
   let listsRead = 0;
   const lists = (reads) => {
-    const sayLists = () => say(`Reading custom labels, objects and tabs… ${listsRead} of ${reads.length}`);
+    const sayLists = () => say(`Reading custom labels, objects, tabs and apps… ${listsRead} of ${reads.length}`);
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines, verificationFields, specTypes, explanationTemplates, fieldSets] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -202,6 +203,11 @@ export async function loadMissingTranslations(session, { only = null, onProgress
         if (e?.status === 401 || session.signal?.aborted) throw e;
         return null;
       }),
+    // The org's own Lightning and Classic apps (issue #4): their names are in the Translations file, and a retrieve
+    // holds only the apps it names. Salesforce's standard apps have the namespace "standard".
+    queryAll(session, 'SELECT DeveloperName FROM CustomApplication WHERE NamespacePrefix = null', { tooling: true })
+      .then((r) => r.map((a) => a.DeveloperName))
+      .catch(soft('App names')),
     // Industries Timeline setup names (issue #31). An org without an Industries cloud has none: an empty list, no warning.
     loadTimelines(session, { refresh: true }).catch(soft('Timeline names')),
     // Identity verification field labels (issue #26). An org without the feature has none: an empty list, no warning.
@@ -226,7 +232,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets }),
-    flowAndTabStage(stages, flowDefs, customTabs),
+    flowAndTabStage(stages, flowDefs, customTabs, apps),
     valueSetStage(stages, valueSets),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
@@ -235,7 +241,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -314,24 +320,26 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
 }
 
 /**
- * The rows of web tabs and flow text: { tabs, flows }. Both are in the Translations file of each language, read only
- * when the org has a web tab or an active flow of its own; the org default's file only for web tabs (their master
- * text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
+ * The rows of web tabs, apps and flow text: { tabs, apps, flows }. All are in the Translations file of each language,
+ * read only when the org has a web tab, an app or an active flow of its own; the org default's file only for web tabs
+ * and apps (their master text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null) {
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null) {
   const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t));
+  const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a));
   const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
-  const trNames = webTabs.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
-  const trWhat = [webTabs.length && 'Web tabs', activeFlows.length && 'Flow text'].filter(Boolean).join(' and ').replace(' and Flow', ' and flow');
-  if (!trNames.length) return { tabs: [], flows: [] };
-  const label = [webTabs.length && 'tab', activeFlows.length && 'flow'].filter(Boolean).join(' and ');
+  const trNames = webTabs.length || ownApps.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
+  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', activeFlows.length && 'flow text'].filter(Boolean);
+  const trWhat = what.join(', ').replace(/, ([^,]*)$/, ' and $1').replace(/^./, (c) => c.toUpperCase());
+  if (!trNames.length) return { tabs: [], apps: [], flows: [] };
+  const label = [webTabs.length && 'tab', ownApps.length && 'app', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   part('files', `${label} translations`);
   const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
   const files = await retrieveFiles(
     session,
-    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), Flow: flowNames, Translations: trNames },
+    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, Flow: flowNames, Translations: trNames },
     { pollMs }
   ).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -342,20 +350,29 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const left = trNames.filter((c) => !(c in xml));
   if (left.length) {
     const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1 }).catch(soft(trWhat));
-    if (!read) return (part('files', ''), { tabs: [], flows: [] });
+    if (!read) return (part('files', ''), { tabs: [], apps: [], flows: [] });
     Object.assign(xml, read);
   }
   // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
   const absent = files.size ? flowNames.filter((f) => !files.has(`flows/${f}.flow`) && !Object.values(xml).some((x) => x.includes(`<fullName>${f}</fullName>`))) : [];
   if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
   const tabs = [];
-  if (webTabs.length) {
-    const master = parseTranslations(xml[orgDefault]);
-    for (const c of codes) tabs.push(...tabItems({ language: c, translation: parseTranslations(xml[c]), master }));
+  const appRows = [];
+  const master = webTabs.length || ownApps.length ? parseTranslations(xml[orgDefault]) : null;
+  for (const c of webTabs.length || ownApps.length ? codes : []) {
+    const translation = parseTranslations(xml[c]);
+    if (webTabs.length) tabs.push(...tabItems({ language: c, translation, master }));
+    // Only the apps the org has now: a Translations file read with readMetadata lists them all anyway.
+    if (ownApps.length) appRows.push(...appItems({ language: c, translation, master }).filter((r) => ownApps.includes(r.name)));
   }
+  // An app the org has that a language's file leaves out has no row: name it, as flows left out are named.
+  const appsIn = (t) => new Set((t?.customApplications || []).map((a) => a.name));
+  const filesRead = codes.filter((c) => xml[c] != null).map((c) => appsIn(parseTranslations(xml[c])));
+  const appsAbsent = filesRead.length ? ownApps.filter((a) => filesRead.some((names) => !names.has(a))) : [];
+  if (appsAbsent.length) warnings.push(`App names of ${appsAbsent.join(', ')} not checked: Salesforce left ${appsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
   part('files', '');
-  return { tabs, flows };
+  return { tabs, apps: appRows, flows };
 }
 
 /** The rows of the org's own global value sets. */
