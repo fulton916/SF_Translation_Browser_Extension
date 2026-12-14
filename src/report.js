@@ -41,6 +41,7 @@ export const ITEM_TYPE = {
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
+  SPEC_TYPE: 'Product specification type', // Product Catalog Management (issue #27)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
@@ -415,6 +416,30 @@ export function verificationItems(fields, language) {
         translated: !!tr,
         translation: tr ? tr.Value : null,
         goto: wb({ component: 'Identity Verification Process Custom Field Label', row: f.CustomFieldLabel }),
+      };
+    });
+}
+
+/**
+ * Product specification type names (issue #27): one row per type and language, translated when a
+ * ProductSpecificationTypeLocalization row holds that language. `specTypes`: sfApi groupSpecTypes rows { Id,
+ * DeveloperName, MasterLabel, NamespacePrefix, translations }. Package types are left out.
+ */
+export function specTypeItems(specTypes, language) {
+  return (specTypes || [])
+    .filter((t) => t?.Id && t.MasterLabel && !t.NamespacePrefix)
+    .map((t) => {
+      const tr = (t.translations || []).find((x) => x.Language === language && x.Value);
+      return {
+        language,
+        type: ITEM_TYPE.SPEC_TYPE,
+        object: null,
+        objectLabel: 'Product Catalog Management',
+        name: t.DeveloperName,
+        master: t.MasterLabel,
+        translated: !!tr,
+        translation: tr ? tr.Value : null,
+        goto: wb({ component: 'Product Specification Type', row: t.MasterLabel, rows: [t.MasterLabel, t.DeveloperName] }),
       };
     });
 }
