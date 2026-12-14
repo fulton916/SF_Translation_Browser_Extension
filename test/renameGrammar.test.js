@@ -98,3 +98,13 @@ test('the panel read of Rename Tabs names gives each language its grammar from t
   assert.equal(grammar.de.gender, 'Neuter');
   assert.deepEqual([grammar.it.gender, grammar.it.startsWith], [null, null]);
 });
+
+test("the org default's master rows carry no other language's grammar", async () => {
+  const { masterItems } = await import('../src/report.js');
+  const fr = parsed(`<fullName>Asset-fr</fullName>`);
+  const rows = renamedItems({ object: 'Asset', objectLabel: 'Device', language: 'fr', translation: fr, master: parsed(ASSET_EN) });
+  assert.ok(rows[0].grammar.missing.length);
+  const masters = masterItems(rows, 'en_US');
+  assert.equal(masters[0].language, 'en_US');
+  assert.equal(masters[0].grammar, null);
+});

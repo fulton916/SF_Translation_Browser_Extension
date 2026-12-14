@@ -565,7 +565,7 @@ export function masterItems(items, orgDefault) {
   for (const i of items || []) {
     if (i.goto?.page === 'label' && i.goto.masterLanguage && i.goto.masterLanguage !== orgDefault) continue;
     const key = `${i.type}|${i.name}`;
-    if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null });
+    if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null, grammar: null }); // a row's grammar is its own language's (issue #21)
   }
   return [...seen.values()].sort(byTypeObjectName);
 }
