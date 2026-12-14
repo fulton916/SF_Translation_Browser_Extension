@@ -579,6 +579,52 @@ export function loadTimelines(session, { refresh = false } = {}) {
 }
 
 /**
+ * IdentityVerificationProcFld rows (with their search step and verification process) + their Localization rows →
+ * [{ Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldName, FieldType, IsActive, NamespacePrefix, step, process,
+ * object, translations: [{ Language, Value }] }]. A localization row translates the field's Custom Field Label
+ * (Health Cloud org, Dec 2026: a Translation Workbench save wrote ParentId = the field, Language, Value). Pure.
+ */
+export function groupVerificationFields(fields, local) {
+  return (fields || []).map((f) => {
+    const dtl = f.IdentityVerificationProcDtl || null;
+    const { IdentityVerificationProcDtl: _d, attributes: _a, ...rest } = f;
+    return {
+      ...rest,
+      step: dtl?.MasterLabel || null,
+      object: dtl?.ObjectName || null,
+      process: dtl?.IdentityVerificationProcDef?.MasterLabel || null,
+      translations: (local || []).filter((l) => l.ParentId === f.Id).map((l) => ({ Language: l.Language, Value: l.Value })),
+    };
+  });
+}
+
+const verificationCache = new Map();
+
+/**
+ * The fields of the org's identity verification processes (Setup → Identity Verification; Industries clouds) with
+ * every translation of their Custom Field Labels (Translation Workbench → Identity Verification Process Custom Field
+ * Label). REST answers (Health Cloud org, Dec 2026, issue #26). An org without the feature has no such object: an
+ * empty list, as for Timeline setups.
+ */
+export function loadVerificationFields(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(verificationCache, session.host, refresh, async () => {
+    const fields = await queryAll(
+      session,
+      'SELECT Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldName, FieldType, IsActive, NamespacePrefix, IdentityVerificationProcDtl.MasterLabel, IdentityVerificationProcDtl.ObjectName, IdentityVerificationProcDtl.IdentityVerificationProcDef.MasterLabel FROM IdentityVerificationProcFld'
+    ).catch(none);
+    if (!fields.length) return [];
+    // Fields read but their translations refused: an error (the caller warns), not every label untranslated.
+    const local = fields.some((f) => f.CustomFieldLabel) ? await queryAll(session, 'SELECT ParentId, Language, Value FROM IdentityVerificationProcFldLocalization') : [];
+    return groupVerificationFields(fields, local);
+  });
+}
+
+/**
  * Prompt rows + PromptVersion rows + PromptVersionLocalization rows → the org's In-App Guidance prompts:
  * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, Title, Header, Body, ActionButtonLabel,
  * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A localization row names no field

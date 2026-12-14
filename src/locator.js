@@ -49,6 +49,8 @@ export const SETUP = {
   customTabs: '/lightning/setup/CustomTabs/home',
   flows: '/lightning/setup/Flows/home',
   pipelineInspection: '/lightning/setup/PipelineInspectionSettings/home',
+  // Setup → Identity Verification → Identity Verification Process Field (issue #26).
+  verificationFields: '/lightning/setup/IdentityVerificationProcFld/home',
 };
 
 // Button text for a card's page link: names the page it opens.
@@ -64,6 +66,7 @@ const PAGE_NAMES = [
   [/^\/lightning\/setup\/CustomTabs\//, 'Open Tabs'],
   [/^\/lightning\/setup\/Flows\//, 'Open Flows'],
   [/^\/lightning\/setup\/PipelineInspectionSettings\//, 'Open Pipeline Inspection Setup'],
+  [/^\/lightning\/setup\/IdentityVerificationProcFld\//, 'Open Identity Verification Process Fields'],
   [/^\/lightning\/r\/[^/]+\/[^/]+\/related\//, 'Open related list'],
   [/^\/lightning\/r\//, 'Open record'],
 ];
@@ -305,6 +308,11 @@ export function detectAreas(hints = {}) {
   // h2 and its picker (lightning-button-menu, its items lightning-menu-item); the line under it ("All Events • Most Recent
   // Event") is a div of Salesforce's.
   if (has(/^industries_common-timeline-header$/)) areas.add(has(/^(h2|lightning-menu-item|lightning-button-menu)$/) ? 'timelineName' : 'timelineHeader');
+  // Identity verification (issue #26, Health Cloud org, a screen flow with industries_common:identityVerification):
+  // a verify row's label is legend > span in industries_common-identity-verifier (the record's value under it is
+  // legend > p); a search result's labels ("Date of Birth:") are spans in industries_common-identity-search.
+  if (has(/^industries_common-identity-verifier$/)) areas.add(has(/^p$/) ? 'identityVerificationValue' : 'identityVerification');
+  else if (has(/^industries_common-identity-search$/)) areas.add('identityVerification');
   if (comp(/^runtime_sales_merge/)) areas.add('duplicates');
   if (comp(/^forceChatter_/)) areas.add('feed');
   // A utility item's label (its button, or the open panel's title) sits inside the item's component
@@ -508,6 +516,7 @@ export const WB_COMPONENT = {
   'Pipeline Inspection Metric Configuration': 'PipelineInspMetricConfig',
   'Forecasting Column Definition': 'ForecastingColumnDefinition',
   'Timeline Object Definition': 'TimelineObjectDefinition',
+  'Identity Verification Process Custom Field Label': 'IdentityVerificationProcFld',
   // Reports and dashboards (#138, dev org).
   Report: 'Report',
   'Report Bucket Field': 'ReportBucketField',
@@ -2296,6 +2305,81 @@ function addTimelineResults(org, needle, results, add) {
   });
 }
 
+// ---------- Identity verification fields (issue #26) ----------
+
+const VERIFY_ROLE = { requiredVerifier: 'a required verifier', optionalVerifier: 'an optional verifier', resultField: 'a search result field' };
+
+/** Where an identity verification field is set: its process and search step. */
+function verificationWhere(f) {
+  const role = VERIFY_ROLE[f.FieldType] || 'a field';
+  return `${role[0].toUpperCase()}${role.slice(1)} in ${f.process ? `the identity verification process "${f.process}"` : 'an identity verification process'}${f.step ? `, search "${f.step}"` : ''}`;
+}
+
+/**
+ * An identity verification field's label (the verify screen and the search results show it). With a Custom Field
+ * Label: its Workbench row (Identity Verification Process Custom Field Label). Without one: the field's name as typed in
+ * Setup, which has no Workbench row. `shown`: the language whose translation is on screen, or null.
+ */
+function verificationResult(org, f, shown) {
+  const notes = [];
+  if (f.IsActive === false) notes.push('This verification field is inactive.');
+  if (!f.CustomFieldLabel) {
+    return {
+      key: `idv:${f.Id}`,
+      source: SOURCE.NOT_TRANSLATABLE,
+      confidence: 'confirmed',
+      title: `Identity verification field: ${f.MasterLabel}`,
+      subtitle: verificationWhere(f),
+      copy: f.MasterLabel,
+      steps: [
+        'This field has no Custom Field Label, so the page shows its name as typed in Setup, and Translation Workbench has no row for it.',
+        `Setup → Identity Verification → Identity Verification Process Field → ${f.MasterLabel}: set its Custom Field Label.`,
+        'Then translate it in Translation Workbench → Translate → Setup Component: Identity Verification Process Custom Field Label.',
+      ],
+      url: SETUP.verificationFields,
+      notes,
+    };
+  }
+  const langs = (f.translations || []).filter((x) => x.Value).map((x) => x.Language);
+  notes.unshift(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.');
+  if (shown) notes.unshift(`The text is this row's ${languageName(shown)} translation.`);
+  return {
+    key: `idv:${f.Id}`,
+    ...workbench(org, { component: 'Identity Verification Process Custom Field Label', row: f.CustomFieldLabel, pkg: f.NamespacePrefix || null }),
+    confidence: 'confirmed',
+    title: `Identity verification field: ${f.CustomFieldLabel}`,
+    subtitle: verificationWhere(f),
+    copy: f.CustomFieldLabel,
+    notes,
+  };
+}
+
+/**
+ * A label on an identity verification screen: the fields of that kind (verifier or search result) that show it. The page shows a field's Custom Field Label
+ * in the user's language (checked live in French), else its name as typed. Nothing matched (a heading, a value, a
+ * button): false, and the usual search goes on.
+ */
+function addVerificationResults(org, needle, hints, results, add) {
+  // The verify screen lists the verifiers; the search results list the result fields (checked live).
+  const onVerifier = (hints.tags || []).includes('industries_common-identity-verifier');
+  const list = (org.verificationFields || []).filter((f) => (f.FieldType === 'resultField') !== onVerifier);
+  const hits = [];
+  for (const f of list) {
+    if (f.CustomFieldLabel && normalize(f.CustomFieldLabel) === needle) hits.push([f, null]);
+    else if (!f.CustomFieldLabel && f.MasterLabel && normalize(f.MasterLabel) === needle) hits.push([f, null]);
+    else {
+      const tr = f.CustomFieldLabel && (f.translations || []).find((x) => x.Value && normalize(x.Value) === needle);
+      if (tr) hits.push([f, tr.Language]);
+    }
+  }
+  if (!hits.length) return false;
+  demoteLabelsToPartial(results, 'an identity verification screen shows the verification field labels, not custom labels.');
+  // Active fields first: an inactive one shows on no verification screen.
+  hits.sort((a, b) => (a[0].IsActive === false) - (b[0].IsActive === false));
+  for (const [f, shown] of hits) add(verificationResult(org, f, shown));
+  return true;
+}
+
 // ---------- In-App Guidance (issue #139) ----------
 
 // The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
@@ -3095,6 +3179,21 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
     addTimelineResults(org, needle, results, add);
     return;
   }
+  if (areas.has('identityVerification') && needle && addVerificationResults(org, needle, hints, results, add)) return;
+  // The value under a verify row's label: the record's own data, for the agent to compare with the caller's answer.
+  if (areas.has('identityVerificationValue')) {
+    demoteSameTextLabels(results, 'you pointed at a value of the record being verified, not at a label.');
+    add({
+      key: 'idv:value',
+      source: SOURCE.NOT_TRANSLATABLE,
+      confidence: 'confirmed',
+      title: 'Value of the record being verified',
+      subtitle: 'An identity verification screen shows the record\'s own data under each field label',
+      steps: ['This is data stored on the record, not a label. Translation tools do not change it.'],
+      notes: [],
+    });
+    return;
+  }
   // The line under a timeline's name: which events and in what order (Health Cloud org, French: "Tous les événements •
   // Événement le plus récent").
   if (areas.has('timelineHeader')) {
@@ -3437,7 +3536,10 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     });
   }
 
+  // An identity verification field label sits in a flow screen but is no flow text (#26): no "Flow screen text" card.
+  const verificationHit = results.some((r) => r.key.startsWith('idv:'));
   for (const r of hintResults(org, hints, describes, areas, String(text || '').trim(), pageHandled, pageComponent)) {
+    if (verificationHit && r.key === 'area:flow') continue;
     const existing = results.find((x) => x.key === r.key);
     if (!existing) add(r);
     else if (CONFIDENCE_RANK[r.confidence] < CONFIDENCE_RANK[existing.confidence]) existing.confidence = r.confidence;

@@ -145,6 +145,8 @@ const NOT_SCOPED = {
   [ITEM_TYPE.FLOW]: 'Flow access, the Run Flows permission and the pages that start a flow decide who sees its text',
   // The record pages that hold an Industries Timeline component, and their assignments, decide who sees its name (issue #31).
   [ITEM_TYPE.TIMELINE]: 'The record pages that hold a Timeline decide who sees its name',
+  // The flows that hold an identity verification component, and who runs them, decide who sees its labels (issue #26).
+  [ITEM_TYPE.VERIFICATION]: 'The flows that run an identity verification decide who sees its field labels',
 };
 
 /**
