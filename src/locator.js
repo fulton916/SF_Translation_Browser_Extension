@@ -650,7 +650,7 @@ const STD_DISPLAY = {
 };
 // Labels that another object's Step 2 row holds, by field API name (issue #122). Each was proven in the dev org (Dec
 // 2026): the row was renamed and the label changed on the objects in `on`. Those objects have no row for it, and a
-// row such as "Contact Account" changes nothing there. Asset shows "Account", which none of the rows tried changed.
+// row such as "Contact Account" changes nothing there.
 const BORROWED_LABELS = {
   AccountId: { object: 'Account', label: 'Account Name', on: ['Contact', 'Opportunity', 'Case', 'Contract', 'Order'] },
   ContactId: { object: 'Contact', label: 'Contact Name', on: ['Case'] },
@@ -659,6 +659,12 @@ const BORROWED_LABELS = {
   ContactMobile: { object: 'Contact', label: 'Contact Mobile', on: ['Case'] },
   LeadSource: { object: 'Lead', label: 'Lead Source', on: ['Contact', 'Opportunity'] },
   ContractId: { object: 'Contract', label: 'Contract Number', on: ['Order'] },
+};
+// Labels that are another object's own name, by field API name (issue #2): no Step 2 row holds them, they change
+// with the object's Singular name on Step 1. Proven in the dev org (Dec 2026): Account's French name set to "Client
+// SFTL" made Asset.AccountId "Client SFTL" in the describe; Asset's "Asset Account" row did not change it.
+const OBJECT_NAME_LABELS = {
+  AccountId: { object: 'Account', on: ['Asset'] },
 };
 // Audit fields: Salesforce names them, and Rename Tabs and Labels does not list them.
 const SYSTEM_FIELDS = new Set(['CreatedById', 'LastModifiedById', 'CreatedDate', 'LastModifiedDate', 'SystemModstamp']);
@@ -791,6 +797,18 @@ function fieldLabelResult(org, d, f, confidence) {
       goto: { page: 'rename', object: d.name, custom: true, tabLabel, recordName: true, recordNameLabel: masterFieldLabel(org, d, f) || f.label },
       copy: `${d.name}.${f.name}`,
       notes: [],
+    };
+  }
+  const nameOf = f.custom ? null : OBJECT_NAME_LABELS[f.name];
+  if (nameOf?.on.includes(d.name)) {
+    const owner = (org.objects || []).find((o) => o.name === nameOf.object) || { name: nameOf.object, label: nameOf.object, labelPlural: `${nameOf.object}s`, custom: false };
+    return {
+      ...objectResult(org, owner, confidence, false, null),
+      key: `field:${d.name}.${f.name}`,
+      title: `Standard field label: ${d.label} → ${f.label}`,
+      subtitle: `API name ${d.name}.${f.name}`,
+      copy: `${d.name}.${f.name}`,
+      notes: [`This label is the ${owner.label} object's own name (its Singular name). A change there shows everywhere that name is used.`],
     };
   }
   const borrowed = f.custom ? null : BORROWED_LABELS[f.name];

@@ -143,8 +143,17 @@ test('#122: a renamed borrowed label still names the row by the original name', 
   assert.equal(r.card.steps.at(-1), 'Step 2 page: find "Contract Number", change it, then Save');
 });
 
-test('#122: where it is not proven (Asset, Lead itself) the card keeps its own object', () => {
-  assert.equal(marked(describe('Asset', 'Asset', [field('AccountId', 'Account ID', 'reference')]), 'AccountId', 'Account', []).card.goto.object, 'Asset');
+// Issue #2: Asset's "Account" is the Account object's own name (dev org: renaming Account renamed it).
+test('issue #2: Asset Account opens Account\'s Step 1 page for its Singular name', () => {
+  const objects = [{ name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false }];
+  const card = marked(describe('Asset', 'Asset', [field('AccountId', 'Account ID', 'reference')]), 'AccountId', 'Account', [], { orgData: { ...org, objects } }).card;
+  assert.deepEqual(card.goto, { page: 'rename', object: 'Account', custom: false, tabLabel: 'Accounts', plural: false });
+  assert.equal(card.steps.at(-1), 'Step 1 page: change the Singular name, then Save');
+  assert.equal(card.title, 'Standard field label: Asset → Account ID');
+  assert.ok(card.notes[0].startsWith("This label is the Account object's own name"));
+});
+
+test('#122: where it is not proven (Lead itself) the card keeps its own object', () => {
   assert.equal(marked(describe('Lead', 'Lead', [field('LeadSource', 'Lead Source')]), 'LeadSource', 'Lead Source', []).card.goto.object, 'Lead');
 });
 
