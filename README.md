@@ -115,8 +115,8 @@ passed. **Cancel** stops the report. One read that gets no answer for 5 minutes 
 To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
-messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, field set labels, tabs, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
-section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, field set labels, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
+section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, global quick actions, and help texts of standard fields.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
 **Go to translation** opens Rename Tabs and Labels on that object's page with Record Name marked. Objects without a tab
@@ -174,7 +174,7 @@ The language list also has the org default language (for example English): it li
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
 the org's own: custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, lookup filter messages, layout
-sections, quick actions, buttons and links, field set labels, web tabs, and flow text. Save writes that one translation with the panel's own save
+sections, quick actions, buttons and links, field set labels, web tabs, app names, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
@@ -198,7 +198,7 @@ the object. Record types and renamed standard objects need Read on the object, a
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
 value set values, list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
-actions that a Lightning record page of the object lists (Dynamic Actions), flow text, field set labels (custom pages and components show them), Timeline names, identity verification field labels and explanation messages stay, marked "not scoped". Flow text is not
+actions that a Lightning record page of the object lists (Dynamic Actions), flow text, field set labels (custom pages and components show them), app names (app visibility on profiles and permission sets decides who sees them), Timeline names, identity verification field labels and explanation messages stay, marked "not scoped". Flow text is not
 scoped because who sees a flow depends on more than user settings: the Run Flows permission, the flow's own access setting, and the
 pages, buttons and actions that start it.
 A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access

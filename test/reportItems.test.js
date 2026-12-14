@@ -15,6 +15,7 @@ import {
   objectItems,
   recordNameMaster,
   tabItems,
+  appItems,
   valueSetItems,
   summarize,
   masterItems,
@@ -239,6 +240,29 @@ test('custom labels: untranslated per language; package labels and labels writte
   const url = buildGotoUrl(bye.goto, 'fr');
   assert.match(url.path, /ExternalStrings\/page\?address=%2F01j%2Fe%3FParent%3D101000000000002AAA/);
   assert.equal(url.autofill.lang, 'fr');
+});
+
+test('app names (issue #4): untranslated ones with the master text; standard and package apps left out', () => {
+  const apps = appItems({
+    language: 'fr',
+    // As the dev org's fr file holds them (Dec 2026): untranslated, the label is a comment with the master label.
+    translation: parseTranslations(
+      '<fullName>fr</fullName><customTabs><label><!-- Help Desk --></label><name>Demo_Help</name></customTabs>' +
+        '<customApplications><label>Opérations terrain &amp; co</label><name>Demo_Field_Ops</name></customApplications>' +
+        '<customApplications><label><!-- Mute App --></label><name>Demo_Mute</name></customApplications>' +
+        '<customApplications><label><!-- Sales --></label><name>standard__LightningSales</name></customApplications>' +
+        '<customApplications><label><!-- Pkg --></label><name>acme__App</name></customApplications>'
+    ),
+    master: parseTranslations('<fullName>en_US</fullName><customApplications><label><!-- Field Ops --></label><name>Demo_Field_Ops</name></customApplications>'),
+  });
+  assert.deepEqual(apps.map((a) => [a.type, a.name, a.master, a.translated, a.translation]), [
+    [ITEM_TYPE.APP, 'Demo_Field_Ops', 'Field Ops', true, 'Opérations terrain & co'],
+    [ITEM_TYPE.APP, 'Demo_Mute', 'Mute App', false, null],
+  ]);
+  assert.deepEqual([apps[1].goto.component, apps[1].goto.componentLabel, apps[1].goto.aspect, apps[1].goto.rows], ['TabSet', 'App', 'master', ['Mute App', 'Demo_Mute']]);
+  assert.equal(apps[0].object, null);
+  // The tab parser is unchanged by the apps beside it.
+  assert.deepEqual(parseTranslations('<customApplications><label>A</label><name>Demo_A</name></customApplications>').customTabs, []);
 });
 
 test('web tabs and global value set values: untranslated ones, with the master text', () => {

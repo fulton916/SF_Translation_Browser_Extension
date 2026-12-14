@@ -142,6 +142,8 @@ const field = (item) => {
 const NOT_SCOPED = {
   [ITEM_TYPE.CUSTOM_LABEL]: 'Code and flows decide where a custom label shows',
   // A field set's label shows only where custom code puts it (a Visualforce page, a component), issue #18.
+  // App visibility on profiles and permission sets decides who sees an app's name (issue #4): not read here.
+  [ITEM_TYPE.APP]: 'App visibility on profiles and permission sets decides who sees an app name',
   [ITEM_TYPE.FIELD_SET]: 'The custom pages and components that show a field set decide who sees its label',
   // Who runs a flow: the Run Flows permission, the flow's own access setting, and the pages and buttons that start it.
   [ITEM_TYPE.FLOW]: 'Flow access, the Run Flows permission and the pages that start a flow decide who sees its text',

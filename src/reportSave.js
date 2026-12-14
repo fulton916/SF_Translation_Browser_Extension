@@ -69,6 +69,9 @@ export function workbenchSaveTarget(item) {
       return after && item.layout && after === `${item.layout}: ${item.master}` ? ok({ kind: 'layoutSection', object, layout: item.layout, section: item.master }) : null;
     case ITEM_TYPE.TAB:
       return !object && g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: item.name }) : null;
+    case ITEM_TYPE.APP:
+      // report.js appItems: the app's API name (sfApi.js customApplication, the Translations file's customApplications).
+      return !object && g.componentLabel === 'App' ? ok({ kind: 'customApplication', name: item.name }) : null;
     case ITEM_TYPE.FLOW: {
       const t = flowSaveTarget(item);
       return t && ['flow', 'screen', 'field', 'name'].every((k) => t[k] === undefined || (API.test(t[k]) && isOwnItem(t[k]))) ? t : null;
