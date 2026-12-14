@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Translation Locator Log</title>
+  <link rel="stylesheet" href="theme.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+    main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 16px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+    label { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
+    .counts { margin-left: auto; color: var(--muted); }
+    .empty { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px; color: var(--muted); }
+    .entry { background: var(--panel); border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; }
+    .entry.error { border-left-color: var(--risk); } .entry.warn { border-left-color: var(--warn); } .entry.info { border-left-color: var(--good); }
+    .top { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .lvl { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; }
+    .lvl.error { color: var(--risk); background: var(--risk-bg); } .lvl.warn { color: var(--warn); background: var(--warn-bg); } .lvl.info { color: var(--good); background: var(--good-bg); }
+    .time, .where, .page { color: var(--muted); font-size: 12px; }
+    .msg { flex: 1 1 300px; overflow-wrap: anywhere; }
+    pre { margin: 6px 0 0; padding: 6px 8px; background: var(--bg); border-radius: 4px; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .status { color: var(--good); min-height: 1em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Test log</h1>
+    <p class="sub">Lookups, Go to translation, and auto-fill steps, newest first. Kept on this computer only (last 500 entries). No session IDs or query strings are stored.</p>
+    <div class="bar">
+      <button id="copy" class="primary" title="Copy as text to paste into a chat or ticket">Copy all</button>
+      <button id="download" title="Save as a JSON file">Download</button>
+      <button id="clear" title="Delete every entry">Clear</button>
+      <label><input type="checkbox" id="only-problems"> Errors and warnings only</label>
+      <span class="status" id="status"></span>
+      <span class="counts" id="counts"></span>
+    </div>
+    <div id="list"></div>
+  </main>
+  <script type="module" src="log.js"></script>
+</body>
+</html>

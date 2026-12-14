@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BotTemplate xmlns="http://soap.sforce.com/2006/04/metadata">
+    <botDialogs>
+        <botSteps>
+            <botMessages>
+                <message>Welcome to the order desk. What can I do for you?</message>
+                <messageIdentifier>t1a1b2c3</messageIdentifier>
+            </botMessages>
+            <stepIdentifier>ts1a1b2c3</stepIdentifier>
+            <type>Message</type>
+        </botSteps>
+        <botSteps>
+            <stepIdentifier>ts2a1b2c3</stepIdentifier>
+            <type>Wait</type>
+        </botSteps>
+        <developerName>Order_Welcome</developerName>
+        <isPlaceholderDialog>false</isPlaceholderDialog>
+        <label>Order welcome</label>
+        <showInFooterMenu>false</showInFooterMenu>
+    </botDialogs>
+    <botDialogs>
+        <botSteps>
+            <botMessages>
+                <message>Your order number has eight digits.</message>
+                <messageIdentifier>t2a1b2c3</messageIdentifier>
+            </botMessages>
+            <stepIdentifier>ts3a1b2c3</stepIdentifier>
+            <type>Message</type>
+        </botSteps>
+        <botSteps>
+            <stepIdentifier>ts4a1b2c3</stepIdentifier>
+            <type>Wait</type>
+        </botSteps>
+        <developerName>Order_Status</developerName>
+        <isPlaceholderDialog>false</isPlaceholderDialog>
+        <label>Order status</label>
+        <showInFooterMenu>false</showInFooterMenu>
+    </botDialogs>
+    <conversationLanguages>en_US,fr</conversationLanguages>
+    <description>Test template for SF Translation Locator</description>
+    <entryDialog>Order_Welcome</entryDialog>
+    <mainMenuDialog>Order_Status</mainMenuDialog>
+    <masterLabel>SFTL Order Template</masterLabel>
+    <mlDomain>
+        <label>SFTL Order Template</label>
+        <name>SFTL_Order_Template</name>
+    </mlDomain>
+    <richContentEnabled>true</richContentEnabled>
+    <type>Bot</type>
+</BotTemplate>

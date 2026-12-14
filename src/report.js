@@ -1,0 +1,487 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Missing-translations report (README Roadmap Phase 4, issue #14): pure logic, no chrome.* or network
+// calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
+
+import { languageName, namespaceOf, workbench } from './locator.js';
+import { orgOrigin } from './hosts.js';
+
+/**
+ * Translation Workbench languages that are active, without the org default (its text is the master, not a
+ * translation). `rows`: Translation records { Language, IsActive } (dev org: fr, de active; en_US default).
+ * Returns [{ code, name }] sorted by name.
+ */
+export function activeLanguages(rows, orgDefault) {
+  const seen = new Set();
+  const out = [];
+  for (const r of rows || []) {
+    const code = r?.Language;
+    if (!code || r.IsActive !== true || code === orgDefault || seen.has(code)) continue;
+    seen.add(code);
+    out.push({ code, name: languageName(code) || code });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// ---------- item types ----------
+
+export const ITEM_TYPE = {
+  CUSTOM_LABEL: 'Custom label',
+  FIELD_LABEL: 'Field label',
+  HELP_TEXT: 'Help text',
+  PICKLIST_VALUE: 'Picklist value',
+  RELATED_LIST_LABEL: 'Related list label',
+  RECORD_TYPE: 'Record type',
+  VALIDATION_MESSAGE: 'Validation message',
+  LAYOUT_SECTION: 'Layout section',
+  QUICK_ACTION: 'Quick action',
+  BUTTON_LINK: 'Button or link',
+  TAB: 'Tab',
+  RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
+  FLOW: 'Flow text', // reportFlows.js
+};
+export const ITEM_TYPES = Object.values(ITEM_TYPE);
+
+// ---------- readMetadata XML (Translations, CustomObjectTranslation, GlobalValueSetTranslation) ----------
+
+const XML_ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+export const decodeXml = (s) =>
+  String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] !== '#') return XML_ENT[e.toLowerCase()] ?? m;
+    const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+  });
+const tagRe = (tag, flags) => new RegExp(`<(?:[\\w-]+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?${tag}>`, flags);
+const blocks = (xml, tag) => [...String(xml || '').matchAll(tagRe(tag, 'g'))].map((m) => m[1]);
+const dropBlocks = (xml, tags) => tags.reduce((x, t) => x.replace(tagRe(t, 'g'), ''), String(xml || ''));
+const COMMENT_ONLY = /^\s*<!--([\s\S]*?)-->\s*$/;
+
+/** Plain text of a child element (no markup inside), or null. */
+function text(xml, tag) {
+  const m = new RegExp(`<(?:[\\w-]+:)?${tag}(?:\\s[^>]*)?>([^<]*)</(?:[\\w-]+:)?${tag}>`).exec(String(xml || ''));
+  return m ? decodeXml(m[1]).trim() : null;
+}
+
+/**
+ * A translatable element of a readMetadata answer. Absent: null (nothing to translate). Untranslated, the
+ * element holds only a comment with the master text (dev org, checked live: `<label><!-- Paint Color --></label>`),
+ * or nothing at all. Returns { translation, master }: translation is null when there is none.
+ */
+export function slot(xml, tag) {
+  const s = String(xml || '');
+  if (new RegExp(`<(?:[\\w-]+:)?${tag}(?:\\s[^>]*)?/>`).test(s)) return { translation: null, master: null };
+  const m = tagRe(tag).exec(s);
+  if (!m) return null;
+  const c = COMMENT_ONLY.exec(m[1]);
+  if (c) return { translation: null, master: decodeXml(c[1].trim()) || null };
+  const t = decodeXml(m[1].replace(/<!--[\s\S]*?-->/g, '')).trim();
+  return { translation: t || null, master: null };
+}
+
+/** readMetadata response → { fullName → record XML }. */
+export function metadataRecords(xml) {
+  const out = {};
+  for (const body of blocks(xml, 'records')) {
+    const name = text(body, 'fullName'); // the record's own fullName is its first element
+    if (name) out[name] = body;
+  }
+  return out;
+}
+
+/** Name forms (`<caseValues>`): [{ plural, caseType, value }], value a slot. */
+const caseValues = (xml) => blocks(xml, 'caseValues').map((b) => ({ plural: text(b, 'plural') === 'true', caseType: text(b, 'caseType'), value: slot(b, 'value') }));
+
+/** One CustomObjectTranslation record → the parts the report checks. */
+export function parseObjectTranslation(body) {
+  if (!body) return null;
+  return {
+    caseValues: caseValues(dropBlocks(body, ['fields'])),
+    fields: blocks(body, 'fields').map((b) => {
+      const own = dropBlocks(b, ['picklistValues', 'caseValues']);
+      return {
+        name: text(own, 'name'),
+        // A standard field renamed in Rename Tabs and Labels: name forms instead of a label (dev org, Dec 2026).
+        caseValues: caseValues(b),
+        label: slot(own, 'label'),
+        help: slot(own, 'help'),
+        relationshipLabel: slot(own, 'relationshipLabel'),
+        picklistValues: blocks(b, 'picklistValues').map((p) => ({ masterLabel: text(p, 'masterLabel'), translation: slot(p, 'translation') })),
+      };
+    }),
+    recordTypes: blocks(body, 'recordTypes').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
+    validationRules: blocks(body, 'validationRules').map((b) => ({ name: text(b, 'name'), errorMessage: slot(b, 'errorMessage') })),
+    // Only section names an admin typed: Salesforce's own ("Account Information") are not in the file.
+    // "Custom Links" is: the links area Salesforce puts on page layouts, marked as a typed name.
+    sections: blocks(body, 'layouts').flatMap((b) => {
+      const layout = text(dropBlocks(b, ['sections']), 'layout');
+      return blocks(b, 'sections').map((s) => ({ layout, section: text(s, 'section'), label: slot(s, 'label') })).filter((s) => s.section !== 'Custom Links');
+    }),
+    // A translated action names its aspect; "Master" is the label. The others are left out: untranslated, they are not in the file.
+    quickActions: blocks(body, 'quickActions')
+      .filter((b) => /^(master)?$/i.test(text(b, 'aspect') || ''))
+      .map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
+    webLinks: blocks(body, 'webLinks').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
+  };
+}
+
+/** One Translations record (one language) → its custom tabs [{ name, label }]. */
+export function parseTranslations(body) {
+  if (!body) return null;
+  return { customTabs: blocks(body, 'customTabs').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })) };
+}
+
+/** One GlobalValueSetTranslation record → [{ masterLabel, translation }]. */
+export function parseValueSetTranslation(body) {
+  if (!body) return null;
+  return blocks(body, 'valueTranslation').map((b) => ({ masterLabel: text(b, 'masterLabel'), translation: slot(b, 'translation') }));
+}
+
+// ---------- items per language ----------
+// Each check returns every item it looked at, translated or not, so the report can show coverage.
+// Item: { language, type, object, objectLabel, name, master, translated, translation, goto }; translation is the
+// translated text, or null when missing.
+
+const labelAndApi = (label, api) => (label && label !== api ? `${label} (${api})` : api);
+const NO_ORG = {}; // workbench() only needs the org for its click-path text, which the report does not show
+const wb = (args) => workbench(NO_ORG, args).goto;
+
+/**
+ * Custom labels: one ExternalStringLocalization row per translated label and language. Labels whose own
+ * language is `language` are the master text there; package labels are left out (see isOwnItem).
+ * `labels`: ExternalString rows { Id, Name, NamespacePrefix, Value, Language }; `localizations`: { Id, ExternalStringId, Language, Value }.
+ */
+export function labelItems(labels, localizations, language) {
+  const done = new Map((localizations || []).filter((l) => l.Language === language).map((l) => [l.ExternalStringId, l]));
+  return (labels || [])
+    .filter((l) => l?.Id && !l.NamespacePrefix && l.Language !== language)
+    .map((l) => ({
+      language,
+      type: ITEM_TYPE.CUSTOM_LABEL,
+      object: null,
+      objectLabel: null,
+      name: l.Name,
+      master: l.Value ?? '',
+      translated: done.has(l.Id),
+      translation: done.has(l.Id) ? done.get(l.Id).Value ?? '' : null,
+      // A translated label opens its translation to edit (buildGotoUrl), an untranslated one the New screen.
+      goto: { page: 'label', labelId: l.Id, masterLanguage: l.Language, existing: done.get(l.Id)?.Id ? { [language]: done.get(l.Id).Id } : {}, namespace: null },
+    }));
+}
+
+/** An org's own item, not a managed package's (packages ship their own translations, which the org does not hold). */
+export const isOwnItem = (apiName) => !namespaceOf(apiName);
+
+/**
+ * Field labels and help texts, related list labels, picklist values, record types, validation messages, layout
+ * sections, quick actions, buttons and links of one object, and its tab (custom objects with a tab). `translation`/`master`: parseObjectTranslation of "<object>-<language>" and of
+ * "<object>-<org default>" (the master texts, as comments). `objectLabel`: the object's label for display.
+ * `actions`: Map of "Object.Name" → label, the quick actions with a label of their own; others show a Salesforce
+ * standard label (Case.LogACall), which Translation Workbench does not list. `buttonLabels`: Map of "Object.Name" →
+ * label (the file's comment holds the button's API name, not its label). `activeRules`: Set of "Object.Name" (null: not
+ * known, every rule counts); the message of an inactive rule never shows. `ownLayouts`: Set of names of the org's own layouts.
+ */
+export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, ownLayouts = new Set() }) {
+  if (!translation) return [];
+  const label = objectLabel || object;
+  const masterField = (name) => master?.fields?.find((f) => f.name === name) || null;
+  // `found`: the slot ({ translation }) or the translated text itself.
+  const item = (type, name, masterText, found, goto) => {
+    const t = (typeof found === 'string' ? found : found?.translation) || null;
+    return { language, type, object, objectLabel: label, name, master: masterText ?? '', translated: !!t, translation: t, goto };
+  };
+  const out = [];
+  for (const f of translation.fields || []) {
+    if (!f.name || !isOwnItem(f.name)) continue;
+    // A person account's Contact field (Color__pc) is listed once, under Contact as Color__c (#136). The Account
+    // file of a person account org held no __pc field (scratch org, Dec 2026); this keeps it so.
+    if (/__pc$/.test(f.name)) continue;
+    // Activity's own fields, also in the files of both objects: Translation Workbench lists them under Activity only.
+    if (/^(Event|Task)$/.test(object) && /__c$/i.test(f.name)) continue;
+    const m = masterField(f.name);
+    const fieldMaster = m?.label?.master || f.label?.master || f.name;
+    if (f.label) {
+      out.push(
+        item(ITEM_TYPE.FIELD_LABEL, `${object}.${f.name}`, fieldMaster, f.label,
+          wb({ component: 'Custom Field', object, objectLabel: label, aspect: 'Field Label', row: labelAndApi(fieldMaster, f.name), rows: [fieldMaster, f.name] }))
+      );
+    }
+    // Custom fields only: an untranslated help text of a standard field is not in the file.
+    if (f.help && /__c$/i.test(f.name)) {
+      out.push(
+        item(ITEM_TYPE.HELP_TEXT, `${object}.${f.name}`, m?.help?.master || f.help.master, f.help,
+          wb({ component: 'Custom Field', object, objectLabel: label, aspect: 'Help Text', row: labelAndApi(fieldMaster, f.name), rows: [fieldMaster, f.name] }))
+      );
+    }
+    if (f.relationshipLabel) {
+      const relMaster = m?.relationshipLabel?.master || f.relationshipLabel.master || fieldMaster;
+      out.push(
+        item(ITEM_TYPE.RELATED_LIST_LABEL, `${object}.${f.name}`, relMaster, f.relationshipLabel,
+          wb({ component: 'Custom Field', object, objectLabel: label, aspect: 'Related List Label', row: labelAndApi(fieldMaster, f.name), rows: [fieldMaster, relMaster, f.name] }))
+      );
+    }
+    // Activity is not listed for Picklist Value; its values are under Task and under Event.
+    const valuesOn = object === 'Activity' ? { object: 'Task', objectLabel: 'Task' } : { object, objectLabel: label };
+    for (const pv of f.picklistValues || []) {
+      if (!pv.masterLabel || !pv.translation) continue;
+      out.push(
+        item(ITEM_TYPE.PICKLIST_VALUE, `${object}.${f.name}: ${pv.masterLabel}`, pv.masterLabel, pv.translation,
+          wb({ component: 'Picklist Value', ...valuesOn, row: `${pv.masterLabel} (field: ${fieldMaster})`, rows: [pv.masterLabel], parent: fieldMaster }))
+      );
+    }
+  }
+  for (const rt of translation.recordTypes || []) {
+    if (!rt.name || !rt.label || !isOwnItem(rt.name)) continue;
+    const rtMaster = master?.recordTypes?.find((x) => x.name === rt.name)?.label?.master || rt.label.master || rt.name;
+    out.push(
+      item(ITEM_TYPE.RECORD_TYPE, `${object}.${rt.name}`, rtMaster, rt.label,
+        wb({ component: 'Record Type', object, objectLabel: label, aspect: 'Field Label', row: labelAndApi(rtMaster, rt.name), rows: [rtMaster, rt.name] }))
+    );
+  }
+  for (const vr of translation.validationRules || []) {
+    if (!vr.name || !vr.errorMessage || !isOwnItem(vr.name) || (activeRules && !activeRules.has(`${object}.${vr.name}`))) continue;
+    const vrMaster = master?.validationRules?.find((x) => x.name === vr.name)?.errorMessage?.master || vr.errorMessage.master;
+    // Row by API name only: several rules of an object can show the same message.
+    out.push(
+      item(ITEM_TYPE.VALIDATION_MESSAGE, `${object}.${vr.name}`, vrMaster, vr.errorMessage,
+        wb({ component: 'Validation Error Message', object, objectLabel: label, row: vr.name }))
+    );
+  }
+  for (const s of translation.sections || []) {
+    // A layout name is free text ("My_Object__c Layout"): what looks like a package prefix may not be one.
+    if (!s.layout || !s.section || !s.label || !(isOwnItem(s.layout) || ownLayouts.has(s.layout))) continue;
+    // Each layout has its own copy of a section name; the layout is the section's node in the Workbench tree.
+    // `layout`: the page layout's name, which the "Only what … users can see" option checks.
+    out.push({
+      ...item(ITEM_TYPE.LAYOUT_SECTION, `${object}.${s.layout}: ${s.section}`, s.section, s.label,
+        wb({ component: 'Layout Section', object, objectLabel: label, row: s.section, parent: s.layout })),
+      layout: s.layout,
+    });
+  }
+  for (const qa of translation.quickActions || []) {
+    const key = `${object}.${qa.name}`;
+    if (!qa.name || !qa.label || !actions.has(key)) continue;
+    const qaMaster = master?.quickActions?.find((x) => x.name === qa.name)?.label?.master || qa.label.master || actions.get(key) || qa.name;
+    out.push(
+      item(ITEM_TYPE.QUICK_ACTION, key, qaMaster, qa.label,
+        wb({ component: 'Action', object, objectLabel: label, aspect: 'Field Label', row: labelAndApi(qaMaster, qa.name), rows: [qaMaster, qa.name] }))
+    );
+  }
+  for (const b of translation.webLinks || []) {
+    const key = `${object}.${b.name}`;
+    if (!b.name || !b.label || !isOwnItem(b.name)) continue;
+    // Row by API name only: two buttons of an object can have the same label.
+    out.push(
+      item(ITEM_TYPE.BUTTON_LINK, key, buttonLabels.get(key) || b.name, b.label,
+        wb({ component: 'Button and Link Label', object, objectLabel: label, row: b.name }))
+    );
+  }
+  // A custom object's tab shows its plural name: translated when any of its name forms is (Rename Tabs and Labels).
+  if (hasTab && (translation.caseValues || []).length) {
+    // German lists every grammatical case: the Nominative plural is the tab's text.
+    const plural = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
+    const tabMaster = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || label;
+    const tabText = plural(translation.caseValues)?.translation || translation.caseValues.find((c) => c.value?.translation)?.value.translation || null;
+    out.push(item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true }));
+  }
+  return out;
+}
+
+// ---------- renamed standard objects and fields (issue #83) ----------
+// Rename Tabs and Labels keeps a standard object's or field's new name in the object's CustomObjectTranslation
+// of the org default language, as name forms (`<caseValues>`): at the top for the object, in a `<fields>` entry
+// without a label for a field. Salesforce's own names are not in that file (dev org, Dec 2026: of 206 standard
+// objects with a tab, only the renamed field was). A field entry is named by Rename Tabs and Labels' own key
+// (account_number), not the API name (AccountNumber). Another language has the new name translated when its own
+// file has a name form with text for it.
+
+const nameWords = (s) => String(s || '').replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The name a set of name forms shows: the singular (German: Nominative) with text, else any with text, or null. */
+export function shownName(forms) {
+  const t = (c) => c.value?.translation || null;
+  const pick = (forms || []).find((c) => !c.plural && (!c.caseType || c.caseType === 'Nominative') && t(c)) || (forms || []).find(t);
+  return pick ? t(pick) : null;
+}
+
+/**
+ * A Rename Tabs and Labels field key (account_number) → the field's API name among `fieldNames` (its describe):
+ * the same letters without "_", or with "Id" at the end (owner → OwnerId). Null when none fits.
+ */
+export function renameKeyField(key, fieldNames) {
+  const k = String(key || '').replace(/_/g, '').toLowerCase();
+  if (!k) return null;
+  const byLower = new Map((fieldNames || []).map((n) => [String(n).toLowerCase(), n]));
+  return byLower.get(k) || byLower.get(`${k}id`) || null;
+}
+
+/** The Rename Tabs and Labels keys of the standard fields a parsed org default file renames. */
+export function renamedFieldKeys(master) {
+  return (master?.fields || []).filter((f) => f.name && !/__/.test(f.name) && shownName(f.caseValues)).map((f) => f.name);
+}
+
+/**
+ * A standard object's renamed name and fields, for one language. `master`/`translation`: parseObjectTranslation
+ * of "<object>-<org default>" and "<object>-<language>". A name equal to the API name in words ("Account") is
+ * Salesforce's own, saved unchanged: left out. `fieldNames`: Map key → field API name (renameKeyField); a key
+ * without one keeps the key as its name.
+ */
+export function renamedItems({ object, objectLabel = null, language, translation, master, fieldNames = new Map() }) {
+  if (!translation || !master || !object || /__/.test(object)) return [];
+  const label = objectLabel || object;
+  const row = (name, masterText, found, goto) => ({ language, type: ITEM_TYPE.RENAMED, object, objectLabel: label, name, master: masterText, translated: !!found, translation: found || null, goto });
+  const out = [];
+  const objectName = shownName(master.caseValues);
+  if (objectName && nameWords(objectName) !== nameWords(object)) {
+    out.push(row(object, objectName, shownName(translation.caseValues), { page: 'rename', object, custom: false, tabLabel: label, plural: false }));
+  }
+  for (const key of renamedFieldKeys(master)) {
+    const fieldName = shownName(master.fields.find((f) => f.name === key).caseValues);
+    if (nameWords(fieldName) === nameWords(key)) continue;
+    const api = fieldNames.get(key) || null;
+    const found = shownName((translation.fields || []).find((f) => f.name === key)?.caseValues);
+    out.push(row(`${object}.${api || key}`, fieldName, found, { page: 'rename', object, custom: false, tabLabel: label, fieldLabel: fieldName, fieldName: api, renameKey: key }));
+  }
+  return out;
+}
+
+/**
+ * Web, Visualforce and Lightning page tabs (Translations "customTabs"). Custom object tabs are in
+ * objectItems. `translation`/`master`: parseTranslations of the language and of the org default.
+ */
+export function tabItems({ language, translation, master }) {
+  return (translation?.customTabs || [])
+    .filter((t) => t.name && t.label && isOwnItem(t.name))
+    .map((t) => {
+      const tabMaster = master?.customTabs?.find((x) => x.name === t.name)?.label?.master || t.label.master || t.name;
+      return {
+        language,
+        type: ITEM_TYPE.TAB,
+        object: null,
+        objectLabel: null,
+        name: t.name,
+        master: tabMaster,
+        translated: !!t.label.translation,
+        translation: t.label.translation || null,
+        goto: wb({ component: 'Web Tab', row: tabMaster, rows: [tabMaster, t.name] }),
+      };
+    });
+}
+
+/** Values of one Global Value Set (`valueSet`: { name, label }; `values`: parseValueSetTranslation). */
+export function valueSetItems({ language, valueSet, values }) {
+  const vsLabel = valueSet.label || valueSet.name;
+  return (values || [])
+    .filter((v) => v.masterLabel && v.translation)
+    .map((v) => ({
+      language,
+      type: ITEM_TYPE.PICKLIST_VALUE,
+      object: null,
+      objectLabel: `Global value set ${vsLabel}`,
+      name: `${valueSet.name}: ${v.masterLabel}`,
+      master: v.masterLabel,
+      translated: !!v.translation.translation,
+      translation: v.translation.translation || null,
+      goto: wb({ component: 'Global Value Set', row: `${v.masterLabel} (value set: ${vsLabel})`, rows: [v.masterLabel], parent: vsLabel }),
+    }));
+}
+
+/**
+ * The report: per language, how many items were checked and which have no translation.
+ * Returns { languages: [{ code, name, checked, missing, byType: { type → missing count } }], items, missing }:
+ * every checked item and the missing ones, sorted by language, type (ITEM_TYPES order), object and name.
+ */
+export function summarize(languages, items) {
+  const langRank = new Map((languages || []).map((l, i) => [l.code, i]));
+  const all = (items || []).filter((i) => langRank.has(i.language)).sort((a, b) => langRank.get(a.language) - langRank.get(b.language) || byTypeObjectName(a, b));
+  const missing = all.filter((i) => !i.translated);
+  return {
+    languages: (languages || []).map((l) => {
+      const mine = (items || []).filter((i) => i.language === l.code);
+      const byType = Object.fromEntries(ITEM_TYPES.map((t) => [t, 0]));
+      for (const i of mine) if (!i.translated) byType[i.type] = (byType[i.type] || 0) + 1;
+      return { ...l, checked: mine.length, missing: mine.filter((i) => !i.translated).length, byType };
+    }),
+    items: all,
+    missing,
+  };
+}
+
+const byTypeObjectName = (a, b) =>
+  ITEM_TYPES.indexOf(a.type) - ITEM_TYPES.indexOf(b.type) ||
+  String(a.objectLabel || '').localeCompare(String(b.objectLabel || '')) ||
+  String(a.name).localeCompare(String(b.name));
+
+/**
+ * The org default language's rows: every checked item once, with its master text (the org default text is the
+ * master, so nothing is missing there). Custom labels written in another language are left out: their master
+ * text is not in the org default language. No goto: Translation Workbench does not translate into the org default.
+ */
+export function masterItems(items, orgDefault) {
+  const seen = new Map();
+  for (const i of items || []) {
+    if (i.goto?.page === 'label' && i.goto.masterLanguage && i.goto.masterLanguage !== orgDefault) continue;
+    const key = `${i.type}|${i.name}`;
+    if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null });
+  }
+  return [...seen.values()].sort(byTypeObjectName);
+}
+
+// ---------- column sort ----------
+
+/** The report table's sortable columns: key → the text it sorts by. Language sorts by its name. */
+export const SORT_COLUMNS = {
+  language: (i, names) => names[i.language] || i.language,
+  type: (i) => i.type,
+  object: (i) => i.objectLabel || '',
+  name: (i) => i.name,
+  master: (i) => i.master,
+  translation: (i) => (i.translated ? i.translation : null),
+  change: (i) => i.change || null,
+};
+
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+/**
+ * Items sorted A to Z (`dir` 'asc') or Z to A ('desc') by one column; ties keep the report order.
+ * Empty cells (no object, a missing translation) go last both ways. No known `key`: the items as given.
+ */
+export function sortItems(items, key, dir = 'asc', languageNames = {}) {
+  const get = SORT_COLUMNS[key];
+  if (!get) return items;
+  const sign = dir === 'desc' ? -1 : 1;
+  return items
+    .map((item, n) => ({ item, n, v: String(get(item, languageNames) ?? '') }))
+    .sort((a, b) => (!a.v || !b.v ? !a.v - !b.v : sign * collator.compare(a.v, b.v)) || a.n - b.n)
+    .map((x) => x.item);
+}
+
+// ---------- CSV export ----------
+
+export const CSV_COLUMNS = ['Language code', 'Language', 'Type', 'Object', 'API name', 'Master text', 'Translation', 'Translation page', 'Change'];
+
+/** One CSV cell: quoted when needed, and text a spreadsheet would run as a formula (=, +, -, @) starts with '. */
+export function csvCell(value) {
+  let s = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * Items as CSV (RFC 4180, CRLF line ends, UTF-8 BOM so Excel reads accents).
+ * `pageOf(item)`: the item's translation page URL, or '' (reportPage.js passes buildGotoUrl with the org origin).
+ * Change: what changed since the last run (reportCompare.js CHANGE), or '' when nothing did or no run was compared.
+ */
+export function toCsv(items, { languageNames = {}, pageOf = () => '' } = {}) {
+  const lines = [CSV_COLUMNS, ...(items || []).map((i) => [i.language, languageNames[i.language] || languageName(i.language) || i.language, i.type, i.objectLabel || '', i.name, i.master, i.translation ?? '', pageOf(i) || '', i.change || ''])];
+  return '\uFEFF' + lines.map((cells) => cells.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+/**
+ * The report page for the Salesforce tab at `tabUrl` (the toolbar popup and the panel link open the same page),
+ * or null when the tab is no Salesforce org page (hosts.js).
+ */
+export function reportPath(tabUrl) {
+  const origin = orgOrigin(tabUrl);
+  return origin ? `src/report.html?org=${encodeURIComponent(origin)}` : null;
+}

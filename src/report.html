@@ -1,0 +1,191 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Missing Translations</title>
+  <link rel="stylesheet" href="theme.css">
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+    main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 40px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 16px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+    button:disabled { opacity: .6; cursor: default; }
+    input[type=search] { flex: 1 1 200px; min-width: 0; }
+    .status { color: var(--muted); }
+    .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
+    .notice.error { color: var(--risk); background: var(--risk-bg); }
+    .notice.warn { color: var(--warn); background: var(--warn-bg); }
+    .langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-bottom: 16px; }
+    .lang { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+    .lang h2 { font-size: 15px; margin: 0 0 2px; }
+    .lang .big { font-size: 22px; font-weight: 700; }
+    .lang .big.done { color: var(--good); }
+    .lang ul { margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+    .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { position: sticky; top: 0; background: var(--panel); font-weight: 600; white-space: nowrap; }
+    td.api { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+    td.master { overflow-wrap: anywhere; }
+    td.go { white-space: nowrap; }
+    th button.sort { all: unset; cursor: pointer; font-weight: 600; }
+    th button.sort:hover, th button.sort:focus-visible { color: var(--link); }
+    th button.sort:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 3px; }
+    th button.sort::after { content: attr(data-arrow); margin-left: 4px; font-size: 10px; }
+    td.missing { color: var(--warn); font-style: italic; }
+    td.go button { padding: 3px 8px; font-size: 12px; }
+    .empty { padding: 24px; color: var(--muted); }
+    .more { margin: 10px; }
+    .scope-opt { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; cursor: pointer; }
+    .scope-opt input { margin: 0; padding: 0; }
+    #scope-info { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
+    #scope-info div { margin-bottom: 2px; }
+    .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .pick { min-width: 0; margin: 0 0 12px; padding: 10px 12px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+    .pick legend { font-weight: 600; padding: 0 4px; }
+    .pick .bar { margin-bottom: 8px; }
+    .pick .bar button { padding: 3px 8px; font-size: 12px; }
+    .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; }
+    .pick-list label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+    .pick-list input { margin: 0; padding: 0; }
+    .pick:disabled label { cursor: default; opacity: .6; }
+    .help { max-width: 760px; margin-top: 24px; }
+    .help h2 { font-size: 15px; margin: 0 0 4px; }
+    .help details { border-bottom: 1px solid var(--line); }
+    .help summary { cursor: pointer; padding: 8px 0; }
+    .help summary:hover { color: var(--link); }
+    .help p, .help ul { color: var(--muted); margin: 0 0 10px; }
+    .help ul { padding-left: 20px; }
+    .help li { margin-bottom: 4px; }
+    .help b { color: var(--text); font-weight: 600; }
+    .lang .since { margin-top: 6px; font-size: 13px; }
+    td.chg-translated { color: var(--good); white-space: nowrap; }
+    td.chg-missing { color: var(--warn); white-space: nowrap; }
+    td.chg-gone { color: var(--muted); white-space: nowrap; }
+    td.edit { min-width: 220px; }
+    td.edit .edit-line { display: flex; gap: 6px; align-items: flex-start; }
+    td.edit textarea { flex: 1 1 auto; min-width: 0; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); resize: vertical; }
+    td.edit button { padding: 3px 8px; font-size: 12px; }
+    .row-count { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .row-count.over { color: var(--risk); font-weight: 600; }
+    .row-msg { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .row-msg:empty { display: none; }
+    .row-msg.error { color: var(--risk); }
+    .badge.ok { color: var(--good); border-color: var(--good); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Missing translations</h1>
+    <p class="sub" id="org">Running the report changes nothing in the org. Save on a row writes that one translation.</p>
+    <fieldset class="pick" id="pick" hidden>
+      <legend>Languages to check</legend>
+      <div class="bar">
+        <button type="button" id="pick-all">Select all</button>
+        <button type="button" id="pick-none">Clear</button>
+        <span class="status" id="pick-count"></span>
+      </div>
+      <div class="pick-list" id="pick-list"></div>
+    </fieldset>
+    <div class="bar">
+      <button id="run" class="primary" disabled>Run report</button>
+      <button id="forget" disabled title="Removes the runs of this org kept on this computer to show what changed">Forget earlier runs</button>
+      <button id="cancel" hidden>Cancel</button>
+      <span class="status" id="status"></span>
+    </div>
+    <div id="notices"></div>
+    <div class="langs" id="langs"></div>
+    <div class="bar" id="filters" hidden>
+      <select id="f-lang" aria-label="Language"></select>
+      <select id="f-show" aria-label="Show">
+        <option value="missing" selected>Missing only</option>
+        <option value="translated">Translated only</option>
+        <option value="all">Missing and translated</option>
+        <option value="changed" disabled>Changed since the last run</option>
+      </select>
+      <select id="f-type" aria-label="Type"></select>
+      <input type="search" id="f-text" placeholder="Filter by object, API name, master text or translation" aria-label="Filter">
+      <label class="scope-opt" title="Hides rows that no active user with this language can see, from their profiles, permission sets, permission set groups and page layouts"><input type="checkbox" id="f-scope"> <span id="f-scope-text">Only what each language's users can see</span></label>
+      <button id="csv" title="Saves the rows that match the filter as a CSV file">Export CSV</button>
+      <span class="status" id="shown"></span>
+    </div>
+    <div id="scope-info" hidden></div>
+    <div class="table-wrap" id="table-wrap" hidden>
+      <table>
+        <thead><tr>
+          <th><button class="sort" data-key="language">Language</button></th>
+          <th><button class="sort" data-key="type">Type</button></th>
+          <th><button class="sort" data-key="object">Object</button></th>
+          <th><button class="sort" data-key="name">API name</button></th>
+          <th><button class="sort" data-key="master">Master text</button></th>
+          <th><button class="sort" data-key="translation">Translation</button></th>
+          <th id="th-change" hidden><button class="sort" data-key="change">Change</button></th>
+          <th></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="more-wrap"></div>
+    </div>
+    <section class="help" aria-labelledby="help-title">
+      <h2 id="help-title">About this report</h2>
+      <details>
+        <summary>What does it check?</summary>
+        <ul>
+          <li>Custom labels</li>
+          <li>Custom fields: labels, help texts and picklist values, including global value sets</li>
+          <li>Record types and related list labels</li>
+          <li>Page layout sections, buttons, links and object quick actions</li>
+          <li>Error messages of active validation rules</li>
+          <li>Custom object tabs and web tabs</li>
+          <li>Text in active flows</li>
+          <li>Standard objects and fields your org renamed in Rename Tabs and Labels</li>
+        </ul>
+      </details>
+      <details>
+        <summary>How long does it take?</summary>
+        <p>Usually seconds, and a few minutes in a large org with many languages. Each language adds to the time, so check only the ones you need. The line next to the buttons shows what is being read and for how long. Cancel stops the report, and you can choose other languages and run it again.</p>
+      </details>
+      <details>
+        <summary>What does it leave out?</summary>
+        <ul>
+          <li><b>Not checked:</b> global quick actions, help texts of standard fields, and page layout sections named "Custom Links".</li>
+          <li><b>Salesforce's own section names and action labels:</b> Salesforce translates these.</li>
+          <li><b>Managed package items:</b> their translations come with the package. To change one, use Translation Workbench → Override.</li>
+        </ul>
+      </details>
+      <details>
+        <summary>How do I add a missing translation?</summary>
+        <ul>
+          <li><b>The row has a text box:</b> type the translation and click Save. Only that one translation is written to the org. If the save fails, the row says why.</li>
+          <li><b>The row has no text box:</b> click Go to translation and add it in Salesforce. This is the way for custom object tabs, standard fields, and renamed standard objects and fields.</li>
+        </ul>
+        <p>To save custom labels you need the Manage Translation permission. To save anything else you need "Modify Metadata Through Metadata API Functions" or Modify All Data.</p>
+      </details>
+      <details>
+        <summary>What does "Only what … users can see" do?</summary>
+        <p>It hides rows that no active user with that language can see. It looks at their profiles, permission sets and page layouts, and hides:</p>
+        <ul>
+          <li>Objects, tabs, record types, fields, picklist values and related list labels they have no access to</li>
+          <li>Validation messages of objects they cannot create or edit</li>
+          <li>Layout sections, buttons, links and quick actions that are not on a page layout they use</li>
+        </ul>
+        <p>Rows marked "not scoped" always stay, for example custom labels, global value sets and flow text. Point at the mark to see why.</p>
+      </details>
+      <details>
+        <summary>What is kept on my computer?</summary>
+        <p>The names of the items in your latest run, and whether each one was translated. The next run uses this to show what changed. The translations are not kept, and nothing is sent anywhere. Click Forget earlier runs to remove it.</p>
+      </details>
+    </section>
+  </main>
+  <script type="module" src="reportPage.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+# or distribute this software without written permission.
+
+node_modules/
+*.log
+*.zip
+.DS_Store
+Thumbs.db
+# Exported test logs and Workbench exports contain org details: keep them local
+sf-translation-log-*.json
+missing-translations-*.csv
+test-data/
+dev.json
+
+# Local secrets: never commit
+.env

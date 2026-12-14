@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Translations xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <botBlocks>
+        <botBlockVersions>
+            <botDialogs>
+                <botSteps>
+                    <botMessages>
+                        <message>Vous pouvez retourner un widget sous trente jours.</message>
+                        <messageIdentifier>b1a1b2c3</messageIdentifier>
+                    </botMessages>
+                    <stepIdentifier>bs1a1b2c3</stepIdentifier>
+                    <type>Message</type>
+                </botSteps>
+                <developerName>Return_Policy</developerName>
+                <label>Politique de retour</label>
+            </botDialogs>
+            <fullName>Published</fullName>
+        </botBlockVersions>
+        <fullName>SFTL_Returns_Block</fullName>
+    </botBlocks>
+    <botTemplates>
+        <botDialogs>
+            <botSteps>
+                <botMessages>
+                    <message>Bienvenue au service des commandes. Que puis-je faire pour vous ?</message>
+                    <messageIdentifier>t1a1b2c3</messageIdentifier>
+                </botMessages>
+                <stepIdentifier>ts1a1b2c3</stepIdentifier>
+                <type>Message</type>
+            </botSteps>
+            <developerName>Order_Welcome</developerName>
+            <label>Accueil commande</label>
+        </botDialogs>
+        <fullName>SFTL_Order_Template</fullName>
+    </botTemplates>
+</Translations>

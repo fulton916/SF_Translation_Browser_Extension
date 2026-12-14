@@ -1,0 +1,397 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
+// and retrieve, never a create, update or delete.
+
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, SfError } from './sfApi.js';
+import { retrieveFiles } from './metadataRetrieve.js';
+import { layoutName, loadButtons } from './orgIndex.js';
+import { loadLanguageAccess } from './accessScope.js';
+import {
+  ITEM_TYPE,
+  activeLanguages,
+  metadataRecords,
+  parseObjectTranslation,
+  parseTranslations,
+  parseValueSetTranslation,
+  labelItems,
+  objectItems,
+  tabItems,
+  valueSetItems,
+  isOwnItem,
+  summarize,
+  renamedItems,
+  renamedFieldKeys,
+  renameKeyField,
+} from './report.js';
+import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
+
+/**
+ * The org default language and the active Translation Workbench languages besides it.
+ * The Translation object holds one row per Workbench language with IsActive (dev org, checked live).
+ * Returns { orgId, orgDefault, languages: [{ code, name }] }. Throws an SfError when the languages cannot be read.
+ */
+export async function loadActiveLanguages(session) {
+  const [org, rows] = await Promise.all([
+    queryAll(session, 'SELECT Id, LanguageLocaleKey FROM Organization'),
+    queryAll(session, 'SELECT Language, IsActive FROM Translation').catch((e) => {
+      if (e?.status === 401) throw e;
+      // The Translation object exists only while Translation Workbench is on.
+      throw new SfError(e?.status || 400, `Translation Workbench languages not read: ${String(e?.message || e).replace(/\.$/, '')}. The report needs Translation Workbench on (Setup → Translation Language Settings).`);
+    }),
+  ]);
+  const orgDefault = org[0]?.LanguageLocaleKey || null;
+  return { orgId: org[0]?.Id || null, orgDefault, languages: activeLanguages(rows, orgDefault) };
+}
+
+const API_NAME = /^[A-Za-z0-9_]+$/;
+const API_VERSION_NUMBER = API_VERSION.slice(1);
+const LANGUAGE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
+const NO_FIELDS = 'on standard objects without custom fields';
+const READ_BATCH = 10; // readMetadata reads at most 10 names per call
+const PARALLEL = 3;
+
+/**
+ * readMetadata of `type` for many names: { fullName → record XML }, `batch` names per call (at most 10),
+ * 3 calls at a time.
+ */
+export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH } = {}) {
+  const size = Math.max(1, Math.min(batch, READ_BATCH));
+  const chunks = [];
+  for (let i = 0; i < fullNames.length; i += size) chunks.push(fullNames.slice(i, i + size));
+  const out = {};
+  let next = 0;
+  let done = 0;
+  const worker = async () => {
+    while (next < chunks.length) {
+      const chunk = chunks[next++];
+      const body = `<s:readMetadata><s:type>${type}</s:type>${chunk.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`;
+      Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
+      onProgress?.(++done, chunks.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, chunks.length) }, worker));
+  return out;
+}
+
+/**
+ * The full names of every `type` file the org holds (Metadata API listMetadata). For CustomObjectTranslation it
+ * lists only the object and language files that hold something of the org's own (dev org, Dec 2026: the org
+ * default file of a standard object only when the object or one of its fields is renamed).
+ */
+export async function listMetadataNames(session, type) {
+  const v = API_VERSION_NUMBER;
+  const xml = await soapCall(session, 'metadata', '', `<s:listMetadata><s:queries><s:type>${type}</s:type></s:queries><s:asOfVersion>${v}</s:asOfVersion></s:listMetadata>`);
+  return [...String(xml).matchAll(/<(?:[\w-]+:)?fullName>([^<]+)<\/(?:[\w-]+:)?fullName>/g)].map((m) => m[1].trim());
+}
+
+/**
+ * Standard objects whose org default CustomObjectTranslation file is listed (listMetadataNames), so it may hold
+ * a renamed object or field name (issue #83). `objects`: the org's object list; `skip`: objects read anyway.
+ */
+export function renameCandidates(objects, listed, orgDefault, skip = []) {
+  const known = new Set((objects || []).map((o) => o.name));
+  const suffix = `-${orgDefault}`;
+  const out = new Set();
+  for (const n of listed || []) {
+    if (!n.endsWith(suffix)) continue;
+    const o = n.slice(0, -suffix.length);
+    if (known.has(o) && API_NAME.test(o) && !/__/.test(o) && !skip.includes(o)) out.add(o);
+  }
+  return [...out].sort();
+}
+
+/**
+ * The objects whose translations the report reads: the org's own custom objects, and standard objects
+ * with a custom field, a record type or another translatable item of the org's own: `itemObjects`, one list of
+ * object names per item type (package items are left out, see isOwnItem).
+ */
+export function reportObjects(objects, ...itemObjects) {
+  const known = new Set((objects || []).map((o) => o.name));
+  const out = new Set();
+  for (const o of objects || []) if (/__c$/.test(o.name) && isOwnItem(o.name)) out.add(o.name);
+  for (const n of itemObjects.flatMap((list) => list || [])) {
+    if (n && known.has(n) && API_NAME.test(n) && isOwnItem(n) && !/__(mdt|e|b|x|kav|share|history|feed)$/i.test(n)) out.add(n);
+  }
+  return [...out].sort();
+}
+
+/**
+ * Objects with custom fields of the org's own that are not in the object list: newer than the API version, and
+ * Activity (never listed; it owns the custom fields of events and tasks). Their
+ * CustomObjectTranslation files can still be read by name. A field without an object name has the table's API name,
+ * or an Id (it starts with a digit: Data Cloud objects, which Translation Workbench does not hold).
+ */
+export function unlistedObjects(objects, fieldObjects) {
+  const known = new Set((objects || []).map((o) => o.name));
+  return reportObjects((fieldObjects || []).filter((n) => n && !known.has(n) && !/^\d/.test(n)).map((name) => ({ name })), fieldObjects);
+}
+
+/**
+ * Objects of the page layouts an admin has changed since they were created (Layout rows). Only these can hold a
+ * section name the org typed; Salesforce's own unchanged layouts (most objects of a large org) are left out.
+ */
+export function editedLayoutObjects(layouts) {
+  const edited = (layouts || []).filter((l) => l.LastModifiedDate !== l.CreatedDate);
+  return [...new Set(edited.map((l) => l.EntityDefinition?.QualifiedApiName || layoutName(`${l.TableEnumOrId}-`)?.object).filter(Boolean))];
+}
+
+/**
+ * Every checked item of the active languages, and the summary (report.js summarize).
+ * `only`: the language codes to check (issue #119); null checks every active language.
+ * `onProgress(text)`: a short status line while it reads. Read-only. `pollMs`: how often a retrieve is asked for.
+ * A session with `signal` can be cancelled: the promise then rejects.
+ * Returns { orgId, orgDefault, active, languages, items, missing, warnings, notes }; `active`: every active language,
+ * chosen or not; `notes`: what the log should say and the user need not know.
+ */
+export async function loadMissingTranslations(session, { only = null, onProgress, pollMs } = {}) {
+  const say = (t) => onProgress?.(t);
+  const notes = [];
+  say('Reading the active languages…');
+  const { orgId, orgDefault, languages: active } = await loadActiveLanguages(session);
+  const languages = only ? active.filter((l) => only.includes(l.code)) : active;
+  const inactive = (only || []).filter((c) => !active.some((l) => l.code === c));
+  const warnings = inactive.length ? [`Languages no longer active, left out: ${inactive.join(', ')}.`] : [];
+  if (!languages.length) return { orgId, orgDefault, active, ...summarize([], []), warnings, notes };
+  const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
+  if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
+  const soft = (what) => (e) => {
+    if (e?.status === 401 || session.signal?.aborted) throw e;
+    warnings.push(`${what} not checked: ${e?.message || e}`);
+    return null;
+  };
+
+  let listsRead = 0;
+  const lists = (reads) => {
+    const sayLists = () => say(`Reading custom labels, objects and tabs… ${listsRead} of ${reads.length}`);
+    sayLists();
+    return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
+  };
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles] = await lists([
+    // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
+    loadOrgData(session, { refresh: true }),
+    // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
+    queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ExternalString.NamespacePrefix = null AND Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
+    queryAll(session, 'SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE NamespacePrefix = null', { tooling: true })
+      .then((r) => r.map((f) => f.EntityDefinition?.QualifiedApiName || f.TableEnumOrId))
+      .catch(soft('Field labels on standard objects')),
+    queryAll(session, 'SELECT SobjectType FROM RecordType WHERE NamespacePrefix = null')
+      .then((r) => r.map((x) => x.SobjectType))
+      .catch(soft('Record types on standard objects')),
+    queryAll(session, 'SELECT DeveloperName, MasterLabel FROM GlobalValueSet WHERE NamespacePrefix = null', { tooling: true }).catch(soft('Global value sets')),
+    // StandardLabel: the action shows a Salesforce label (LogACall, NewChild…), which Translation Workbench does not list.
+    queryAll(session, 'SELECT DeveloperName, MasterLabel, SobjectType FROM QuickActionDefinition WHERE NamespacePrefix = null AND StandardLabel = null', { tooling: true }).catch(soft('Quick actions')),
+    loadButtons(session).catch(soft(`Buttons and links ${NO_FIELDS}`)),
+    queryAll(session, 'SELECT Name, TableEnumOrId, EntityDefinition.QualifiedApiName, CreatedDate, LastModifiedDate FROM Layout WHERE NamespacePrefix = null', { tooling: true }).catch(
+      soft(`Layout sections ${NO_FIELDS}`)
+    ),
+    // Flows of the org's own; VersionNumber is the active version's (dev org, Dec 2026). Inactive flows are left out later.
+    queryAll(session, 'SELECT ApiName, DurableId, Label, ActiveVersionId, LatestVersionId, ProcessType, VersionNumber FROM FlowDefinitionView WHERE NamespacePrefix = null').catch(soft('Flow text')),
+    listMetadataNames(session, 'CustomObjectTranslation').catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`)),
+  ]);
+  warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
+
+  // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
+  // says how far each of them is.
+  const parts = { objects: '', files: '', sets: '' };
+  const part = (key, text) => {
+    parts[key] = text;
+    const now = Object.values(parts).filter(Boolean);
+    if (now.length) say(`Reading ${now.join(', ')}`);
+  };
+  const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
+  const [objectRows, fileRows, setRows] = await Promise.all([
+    objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }),
+    flowAndTabStage(stages, flowDefs),
+    valueSetStage(stages, valueSets),
+  ]);
+  const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
+  // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
+  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows);
+  return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
+}
+
+/** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
+async function objectStage({ session, org, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles }) {
+  const items = [];
+  part('objects', 'the list of objects to check');
+  // Objects: "<object>-<language>" per language, and "<object>-<org default>" for the master texts.
+  const ownButtons = (buttons || []).filter((b) => !b.namespace);
+  const rules = (org.validationRules || []).filter((v) => !v.NamespacePrefix); // active ones only
+  const ruleObjects = rules.map((v) => v.EntityDefinition?.QualifiedApiName);
+  const activeRules = org.validationRules ? new Set(rules.map((v) => `${v.EntityDefinition?.QualifiedApiName}.${v.ValidationName}`)) : null;
+  const actions = new Map((quickActions || []).map((a) => [`${a.SobjectType}.${a.DeveloperName}`, a.MasterLabel]));
+  const buttonLabels = new Map(ownButtons.map((b) => [`${b.object}.${b.name}`, b.label]));
+  const ownLayouts = new Set((layouts || []).map((l) => l.Name));
+  const withItems = reportObjects(org.objects, fieldObjects, rtObjects, ruleObjects, (quickActions || []).map((a) => a.SobjectType), ownButtons.map((b) => b.object));
+  // Objects that can only have a layout section: the org default file first, so each language is read only for
+  // those that have one (few objects, even in a large org).
+  const layoutOnly = reportObjects(org.objects, editedLayoutObjects(layouts)).filter((o) => !withItems.includes(o));
+  const probe = await readMetadata(session, 'CustomObjectTranslation', layoutOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Layout sections ${NO_FIELDS}`));
+  // A switched-off feature leaves fields on an object the org does not have: its file is empty.
+  const unlisted = org.objects ? unlistedObjects(org.objects, fieldObjects) : [];
+  const unlistedXml = await readMetadata(session, 'CustomObjectTranslation', unlisted.map((o) => `${o}-${orgDefault}`)).catch(soft(unlisted.join(', ')));
+  // Standard objects with a renamed name or field and nothing else of the org's own (issue #83): the org default
+  // file first, as for layout sections.
+  const renameOnly = renameCandidates(org.objects, objectFiles, orgDefault, [...withItems, ...layoutOnly]);
+  const renameProbe = await readMetadata(session, 'CustomObjectTranslation', renameOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`));
+  // Renamed by the same rule as the rows: a name saved unchanged is no rename.
+  const isRenamed = (o, t) => renamedItems({ object: o, language: orgDefault, translation: t, master: t }).length > 0;
+  const renamedOnly = new Set(renameOnly.filter((o) => isRenamed(o, parseObjectTranslation(renameProbe?.[`${o}-${orgDefault}`]))));
+  const objects = [
+    ...withItems,
+    ...layoutOnly.filter((o) => parseObjectTranslation(probe?.[`${o}-${orgDefault}`])?.sections.length),
+    ...unlisted.filter((o) => parseObjectTranslation(unlistedXml?.[`${o}-${orgDefault}`])?.fields.length),
+    ...renamedOnly,
+  ].sort();
+  const withTab = new Set((org.tabs || []).filter((t) => t.IsCustom && t.SobjectName).map((t) => t.SobjectName));
+  const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
+  // The org default file of a rename-only object was read by the probe already.
+  const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
+  const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => part('objects', `object translations ${d} of ${n}`)).catch(
+    soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, object tabs, and renamed standard objects and fields')
+  );
+  if (objectXml) {
+    for (const o of renamedOnly) objectXml[`${o}-${orgDefault}`] = renameProbe[`${o}-${orgDefault}`];
+    const masters = new Map(objects.map((o) => [o, parseObjectTranslation(objectXml[`${o}-${orgDefault}`])]));
+    // Renamed standard fields are named by Rename Tabs and Labels' key: their API names come from the describe.
+    const fieldNames = new Map();
+    await Promise.all(
+      objects
+        .filter((o) => !/__/.test(o) && renamedFieldKeys(masters.get(o)).length)
+        .map(async (o) => {
+          const names = ((await loadDescribe(session, o))?.fields || []).map((f) => f.name);
+          fieldNames.set(o, new Map(renamedFieldKeys(masters.get(o)).map((k) => [k, renameKeyField(k, names)]).filter(([, api]) => api)));
+        })
+    );
+    for (const o of objects) {
+      const master = masters.get(o);
+      for (const c of codes) {
+        const translation = parseObjectTranslation(objectXml[`${o}-${c}`]);
+        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, ownLayouts }));
+        items.push(...renamedItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, fieldNames: fieldNames.get(o) }));
+      }
+    }
+  }
+
+  part('objects', '');
+  return items;
+}
+
+/**
+ * The rows of web tabs and flow text: { tabs, flows }. Both are in the Translations file of each language, read only
+ * when the org has a web tab or an active flow of its own; the org default's file only for web tabs (their master
+ * text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
+ * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
+ * and report type too.
+ */
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs) {
+  const webTabs = (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName && isOwnItem(t.Name));
+  const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
+  const trNames = webTabs.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
+  const trWhat = [webTabs.length && 'Web tabs', activeFlows.length && 'Flow text'].filter(Boolean).join(' and ').replace(' and Flow', ' and flow');
+  if (!trNames.length) return { tabs: [], flows: [] };
+  const label = [webTabs.length && 'tab', activeFlows.length && 'flow'].filter(Boolean).join(' and ');
+  part('files', `${label} translations`);
+  const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
+  const files = await retrieveFiles(
+    session,
+    { CustomTab: webTabs.map((t) => t.Name).filter((t) => API_NAME.test(t)), Flow: flowNames, Translations: trNames },
+    { pollMs }
+  ).catch((e) => {
+    if (e?.status === 401 || session.signal?.aborted) throw e;
+    notes.push(`Retrieve of ${label} translations failed, each language read on its own: ${e?.message || e}`);
+    return new Map();
+  });
+  const xml = Object.fromEntries(trNames.filter((c) => files.has(`translations/${c}.translation`)).map((c) => [c, files.get(`translations/${c}.translation`)]));
+  const left = trNames.filter((c) => !(c in xml));
+  if (left.length) {
+    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1 }).catch(soft(trWhat));
+    if (!read) return (part('files', ''), { tabs: [], flows: [] });
+    Object.assign(xml, read);
+  }
+  // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
+  const absent = files.size ? flowNames.filter((f) => !files.has(`flows/${f}.flow`) && !Object.values(xml).some((x) => x.includes(`<fullName>${f}</fullName>`))) : [];
+  if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
+  const tabs = [];
+  if (webTabs.length) {
+    const master = parseTranslations(xml[orgDefault]);
+    for (const c of codes) tabs.push(...tabItems({ language: c, translation: parseTranslations(xml[c]), master }));
+  }
+  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
+  part('files', '');
+  return { tabs, flows };
+}
+
+/** The rows of the org's own global value sets. */
+async function valueSetStage({ session, codes, soft, part }, valueSets) {
+  const sets = (valueSets || []).filter((v) => API_NAME.test(v.DeveloperName || ''));
+  if (!sets.length) return [];
+  const names = sets.flatMap((v) => codes.map((c) => `${v.DeveloperName}-${c}`));
+  const setXml = await readMetadata(session, 'GlobalValueSetTranslation', names, (d, n) => part('sets', `global value sets ${d} of ${n}`)).catch(soft('Global value set values'));
+  part('sets', '');
+  if (!setXml) return [];
+  return sets.flatMap((v) =>
+    codes.flatMap((c) => valueSetItems({ language: c, valueSet: { name: v.DeveloperName, label: v.MasterLabel }, values: parseValueSetTranslation(setXml[`${v.DeveloperName}-${c}`]) }))
+  );
+}
+
+/**
+ * Flow text rows (issue #75, reportFlows.js) of the active flows whose Translations entry lists text. A flow with a
+ * version newer than its active one is named in a warning: the Translations file holds the newest version only.
+ * `translations`: { language → Translations XML }; `definitions`: FlowDefinitionView rows of active flows; `files`: the
+ * retrieved files. A retrieve gives a flow's active version, the one to check; a flow not in it is read by version.
+ */
+async function flowTextItems(session, { codes, translations, definitions, files, part, soft, warnings }) {
+  const byLanguage = new Map(codes.filter((c) => translations[c] != null).map((c) => [c, parseFlowTranslations(translations[c])]));
+  const listed = new Set([...byLanguage.values()].flatMap((m) => [...m.keys()]));
+  const { check, newer } = flowsToCheck(definitions, listed);
+  if (newer.length) {
+    warnings.push(
+      `Flow text of ${newer.join(', ')} not checked: each has a version newer than its active one, and Salesforce's Translations metadata holds only a flow's newest version. Check ${newer.length > 1 ? 'them' : 'it'} in Translation Workbench (Flow Version: the active one), or activate or delete the newer version.`
+    );
+  }
+  const retrieved = (f) => files.get(`flows/${f.name}.flow`);
+  const toRead = check.filter((f) => !retrieved(f));
+  const xml = toRead.length ? await readMetadata(session, 'Flow', toRead.map((f) => `${f.name}-${f.version}`), (d, n) => part('files', `flow text ${d} of ${n}`)).catch(soft('Flow text')) : {};
+  const items = [];
+  const unread = [];
+  for (const f of check) {
+    const body = retrieved(f) || xml?.[`${f.name}-${f.version}`];
+    const master = parseFlowVersion(body);
+    if (!master && xml) unread.push(f.name);
+    for (const [c, entries] of byLanguage) items.push(...flowItems({ language: c, flow: f, master, translation: entries.get(f.name) }));
+  }
+  // readMetadata leaves out a name it cannot read (a version deleted while the report ran).
+  if (unread.length) warnings.push(`Flow text of ${unread.join(', ')} not checked: the active version was not read.`);
+  return items;
+}
+
+/**
+ * What decides the report's rows: the objects and tab names whose permissions matter (a custom object's tab has its
+ * name), the objects of layout section rows, and of button and quick action rows (their layouts' contents).
+ */
+export function scopeTargets(items) {
+  const objects = new Set();
+  const tabs = new Set();
+  const layouts = new Set();
+  const layoutContents = new Set();
+  for (const i of items || []) {
+    if (i.object) objects.add(i.object);
+    if (i.type === ITEM_TYPE.TAB) tabs.add(i.object || i.name);
+    if (!i.object) continue;
+    if (i.type === ITEM_TYPE.LAYOUT_SECTION) layouts.add(i.object);
+    if (i.type === ITEM_TYPE.BUTTON_LINK || i.type === ITEM_TYPE.QUICK_ACTION) layoutContents.add(i.object);
+  }
+  const sorted = (s) => [...s].sort();
+  return { objects: sorted(objects), tabs: sorted(tabs), layouts: sorted(layouts), layoutContents: sorted(layoutContents) };
+}
+
+/**
+ * What the active users of each report language can see (accessScope.js loadLanguageAccess), for the
+ * "Only what … users can see" option. Read-only. Returns Map code → { users, access, scope, unchecked }.
+ */
+export function loadReportScope(session, report, { onProgress } = {}) {
+  return loadLanguageAccess(session, (report?.languages || []).map((l) => l.code), { ...scopeTargets(report?.items), onProgress });
+}

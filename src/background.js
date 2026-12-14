@@ -1,0 +1,923 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
+import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
+import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
+import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, forecastTile, botIdsOf } from './locator.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
+import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
+import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
+import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove } from './workbenchEdit.js';
+import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
+import { reportPath } from './report.js';
+import { ORG_PAGES as SF_PAGES, orgOrigin } from './hosts.js';
+import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
+import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
+
+// ---------- test log (viewer: Test log in the toolbar popup, or the panel link) ----------
+const pathOf = (url) => {
+  try {
+    const u = new URL(url);
+    return u.host + u.pathname;
+  } catch {
+    return '';
+  }
+};
+function log(level, where, message, extra = {}) {
+  return addEntry({ level, where, message, ...extra });
+}
+self.addEventListener('error', (e) => log('error', 'background', e.message || 'Script error', { stack: e.error?.stack }));
+self.addEventListener('unhandledrejection', (e) =>
+  log('error', 'background', e.reason?.message || String(e.reason), { stack: e.reason?.stack })
+);
+// Next to the tab it was opened from, in that tab's window (not the last-focused window).
+const openPage = (path, fromTab) =>
+  chrome.tabs.create({
+    url: chrome.runtime.getURL(path),
+    ...(fromTab?.windowId != null ? { windowId: fromTab.windowId } : {}),
+    ...(fromTab?.index != null ? { index: fromTab.index + 1 } : {}),
+  });
+
+const MENU_SELECTION = 'sftl-selection';
+const MENU_ELEMENT = 'sftl-element';
+
+// ---------- dev only: reload after a code change (`npm run dev`, see dev/reload-server.mjs) ----------
+// Off unless the dev server wrote dev.json next to manifest.json: that file is gitignored and not in
+// the zip, so a normal install never polls anything.
+const DEV_ALARM = 'sftl-dev-reload';
+/** The dev server's port from dev.json, or null when there is no dev.json (a normal install). */
+async function devPort() {
+  try {
+    return (await (await fetch(chrome.runtime.getURL('dev.json'), { cache: 'no-store' })).json()).port || null;
+  } catch {
+    return null;
+  }
+}
+async function devVersion() {
+  const port = await devPort();
+  if (!port) return null;
+  try {
+    return (await (await fetch(`http://127.0.0.1:${port}/__version`, { cache: 'no-store' })).json()).v || null;
+  } catch {
+    return null;
+  }
+}
+async function devCheck() {
+  const v = await devVersion();
+  // Server down but dev.json still there (it was killed, not stopped with Ctrl+C): keep checking, so a
+  // restarted server works again without a manual reload. Ctrl+C removes dev.json and ends the checks.
+  if (!v) return (await devPort()) ? undefined : chrome.alarms.clear(DEV_ALARM);
+  const { devV } = await chrome.storage.session.get('devV');
+  if (!devV) return chrome.storage.session.set({ devV: v });
+  if (devV !== v) {
+    await log('info', 'dev', 'Code changed on disk: reloading the extension');
+    chrome.runtime.reload();
+  }
+}
+// Alarms survive the worker going idle (a timer would not). Minimum period is 30 s.
+devPort().then(async (port) => {
+  if (port && !(await chrome.alarms.get(DEV_ALARM))) chrome.alarms.create(DEV_ALARM, { periodInMinutes: 0.5 });
+});
+chrome.alarms.onAlarm.addListener((a) => a.name === DEV_ALARM && devCheck());
+// After a reload: remember the loaded version, and give open Salesforce tabs the new content script
+// without refreshing them (a refresh could lose what someone typed). content.js skips a live copy.
+async function devAfterReload() {
+  const v = await devVersion();
+  if (!v) return;
+  await chrome.storage.session.set({ devV: v });
+  for (const t of await chrome.tabs.query({ url: SF_PAGES })) {
+    chrome.scripting
+      .executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES })
+      .catch(() => {});
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  devAfterReload();
+  // Callbacks read lastError so a failure is logged, not listed as "Unchecked runtime.lastError".
+  const checked = (what) => () => {
+    const err = chrome.runtime.lastError;
+    if (err) log('error', 'setup', `${what}: ${err.message}`);
+  };
+  chrome.contextMenus.removeAll(() => {
+    checked('Clear menus')();
+    chrome.contextMenus.create(
+      { id: MENU_SELECTION, title: 'Find Salesforce translation for "%s"', contexts: ['selection'], documentUrlPatterns: SF_PAGES },
+      checked('Create selection menu')
+    );
+    chrome.contextMenus.create(
+      { id: MENU_ELEMENT, title: 'Find Salesforce translation for this text', contexts: ['page', 'link', 'image', 'editable'], documentUrlPatterns: SF_PAGES },
+      checked('Create element menu')
+    );
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (!tab?.id || ![MENU_SELECTION, MENU_ELEMENT].includes(info.menuItemId)) return;
+  findTranslation(tab, info.frameId ?? 0, info.selectionText, info.frameUrl);
+});
+
+// Alt+Shift+T in the page (content.js): same lookup as the right-click menu.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type === 'sftl:shortcut' && sender.tab?.id) findTranslation(sender.tab, sender.frameId ?? 0, msg.selectionText, sender.url);
+});
+
+async function findTranslation(tab, frameId, selectionText, frameUrl) {
+  const target = (await sendToFrame(tab.id, frameId, { type: 'sftl:getTarget' })) || {};
+  const text = (selectionText || target.text || '').trim();
+
+  if (!text) {
+    log('warn', 'lookup', 'No text found under the right-click', { page: pathOf(tab.url) });
+    await showPanel(tab.id, { state: 'error', text: '', message: 'No text found. Highlight a word or phrase and try again.' });
+    return;
+  }
+  await showPanel(tab.id, { state: 'loading', text });
+  try {
+    const result = await lookup({ text, hints: target.hints || {}, urls: [tab.url, frameUrl, target.url] });
+    logLookup(text, tab.url, target.hints, result);
+    await showPanel(tab.id, { state: 'results', text, ...result });
+  } catch (e) {
+    log('error', 'lookup', e.message || String(e), { page: pathOf(tab.url), details: { text, hints: target.hints }, stack: e.stack });
+    await showPanel(tab.id, { state: 'error', text, message: e.message || String(e) });
+  }
+}
+
+// ---------- the panel's font ----------
+
+/** The panel's two weights as base64: a Salesforce page cannot read the extension's files itself. */
+const panelFonts = () =>
+  Promise.all(['400', '600'].map(async (weight) => {
+    const res = await fetch(chrome.runtime.getURL(`src/fonts/ibm-plex-sans-latin-${weight}-normal.woff2`));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { weight, data: btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')) };
+  }));
+
+// ---------- "Go to translation": open the exact page, then content.js auto-fills it ----------
+
+// Long enough to click "Go to translation", switch to another tab, and come back later.
+const PENDING_TTL_MS = 30 * 60 * 1000;
+const pendingKey = (tabId) => `pending:${tabId}`;
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'sftl:goto' && sender.tab) {
+    // The results tab of "Check this page" (issue #116) is no Salesforce page: it names the one it lists.
+    const fromTab = sender.url?.startsWith(chrome.runtime.getURL('')) && orgOrigin(msg.page) ? { ...sender.tab, url: msg.page } : sender.tab;
+    openTranslation(msg, fromTab).then(sendResponse, (e) => {
+      log('error', 'go-to-translation', e.message, { page: pathOf(fromTab.url), details: { goto: msg.goto, lang: msg.lang }, stack: e.stack });
+      sendResponse({ error: e.message });
+    });
+    return true;
+  }
+  // Go to translation of a report or dashboard (#138): many can share one name, so the row is found by the item's Id.
+  // The Translate page's grid keeps each row's Id in its Ext JS store (record.data.id; dev org, checked live), which
+  // only the page's own scripts can read: the index of that row among the grid's current rows, or null.
+  if (msg?.type === 'sftl:gridRowIndex' && sender.tab && /^[a-zA-Z0-9]{15,18}$/.test(msg.rowId || '')) {
+    chrome.scripting
+      .executeScript({
+        target: { tabId: sender.tab.id, frameIds: [sender.frameId] },
+        world: 'MAIN',
+        args: [msg.rowId.slice(0, 15)],
+        func: (id) => {
+          try {
+            // The grid on the page: its view's body is in the document (a hidden or old grid's is not, #139).
+            let grid = null;
+            window.Ext?.ComponentMgr?.all?.each((c) => {
+              if (!grid && typeof c.getStore === 'function' && c.getStore() && typeof c.getView === 'function' && document.contains(c.getView().mainBody?.dom)) grid = c;
+            });
+            if (!grid) return null;
+            const range = grid.getStore().getRange();
+            const idOf = (r) => String(r.data?.id || r.id || '');
+            // No record holds a record Id: the row cannot be found by Id (null: content.js matches the text).
+            if (!range.some((r) => /^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/.test(idOf(r)))) return null;
+            return { index: range.findIndex((r) => idOf(r).slice(0, 15) === id), count: range.length };
+          } catch {
+            return null;
+          }
+        },
+      })
+      .then(([r]) => sendResponse(typeof r?.result?.index === 'number' ? r.result : { index: null }), () => sendResponse({ index: null }));
+    return true;
+  }
+  // Guided Remove (issue #102): the Translate page at one Workbench translation, with the steps to clear it.
+  if (msg?.type === 'sftl:workbenchRemove' && sender.tab) {
+    const built = workbenchRemoveLink(msg.goto, msg.lang, msg.layout || null);
+    (built ? openBuilt(built, sender.tab, { goto: msg.goto, lang: msg.lang, layout: msg.layout || null }) : Promise.reject(new Error('No Translate page for this translation.'))).then(sendResponse, (e) => {
+      log('error', 'workbench-remove', e.message, { page: pathOf(sender.tab.url), details: { goto: msg.goto, lang: msg.lang }, stack: e.stack });
+      sendResponse({ error: e.message });
+    });
+    return true;
+  }
+  // Auto-fill on a record page: the Translations tab's App Builder identifier, read from the page metadata.
+  if (msg?.type === 'sftl:translationsTab' && sender.tab) {
+    getSession(sender.tab.url)
+      .then((session) => loadTranslationsTabIds(session, msg.flexipage, msg.object ? [msg.object] : []))
+      .then((ids) => sendResponse({ ids }), (e) => sendResponse({ error: e.message || String(e) }));
+    return true;
+  }
+  if (msg?.type === 'sftl:log') {
+    log(msg.level, msg.where || 'page', msg.message, { page: pathOf(sender.url || sender.tab?.url), details: msg.details, stack: msg.stack });
+    return;
+  }
+  if (msg?.type === 'sftl:getLog') {
+    getEntries().then((all) => sendResponse({ text: formatEntries(all.slice(-(msg.limit || 15)), chrome.runtime.getManifest().version) }));
+    return true;
+  }
+  if (msg?.type === 'sftl:fonts') {
+    panelFonts().then((fonts) => sendResponse({ fonts }), () => sendResponse({ fonts: [] }));
+    return true;
+  }
+  if (msg?.type === 'sftl:openLog') {
+    openPage('src/log.html', sender.tab);
+    return;
+  }
+  // "Check this page" results in their own tab (issue #116).
+  if (msg?.type === 'sftl:openCheck') {
+    openPage(checkPath(msg.id), sender.tab);
+    sendResponse({ ok: true });
+    return;
+  }
+  if (msg?.type === 'sftl:openReport') {
+    // The tab's own address (a flow in a frame is on another host): the same org the toolbar popup reports on.
+    const path = reportPath(sender.tab?.url);
+    if (path) openPage(path, sender.tab);
+    sendResponse({ ok: !!path });
+    return;
+  }
+  if (msg?.type === 'sftl:pending' && sender.tab) {
+    const key = pendingKey(sender.tab.id);
+    chrome.storage.session.get(key).then((r) => {
+      const p = r[key];
+      sendResponse(p && Date.now() - p.created < PENDING_TTL_MS ? p : null);
+    });
+    return true;
+  }
+  if (msg?.type === 'sftl:pendingUpdate' && sender.tab) {
+    const key = pendingKey(sender.tab.id);
+    chrome.storage.session.get(key).then((r) => {
+      const next = msg.done ? null : { ...(r[key] || {}), ...msg.patch };
+      (next ? chrome.storage.session.set({ [key]: next }) : chrome.storage.session.remove(key)).then(() => sendResponse({ ok: true }));
+    });
+    return true;
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(pendingKey(tabId)));
+
+// Panel label editor (issue #25): op 'load' reads the label and its languages; 'save' and 'remove' write one
+// language through the Tooling API, then read the label back. Errors come back in plain words.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'sftl:labelEdit' || !sender.tab) return;
+  const page = pathOf(sender.tab.url);
+  const { op, labelId, language, value } = msg;
+  getSession(sender.tab.url)
+    .then((session) => {
+      if (op === 'load') return loadLabelEditor(session, labelId);
+      if (op === 'save' || op === 'remove') return saveLabelTranslation(session, { labelId, language, value, remove: op === 'remove' });
+      throw new Error(`Unknown label edit: ${op}`);
+    })
+    .then((res) => {
+      if (op !== 'load') checkResults.clear(); // "Check this page" reads the saved text anew
+      if (op !== 'load') log('info', 'label-edit', `${op === 'remove' ? 'Removed' : 'Saved'} ${language} translation of label ${res.editor.label.name}`, { page, details: { labelId, language, length: value?.length ?? null } });
+      sendResponse(res);
+    })
+    .catch((e) => {
+      log('error', 'label-edit', `${op} failed: ${e.message || e}`, { page, details: { labelId, language, code: e.code || null }, stack: e.stack });
+      sendResponse({ error: e.message || String(e) });
+    });
+  return true;
+});
+
+// The report saved a translation (issue #84): "Check this page" reads the saved text anew, and a Workbench save
+// drops what this worker read of the org's labels and section names, as a panel save does.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== 'sftl:translationSaved' || !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
+  checkResults.clear();
+  if (msg.kind !== 'workbench' || typeof msg.host !== 'string') return;
+  forgetOrgCaches(msg.host);
+  if (msg.targetKind === 'layoutSection') forgetSectionTranslations(msg.host, msg.language);
+});
+
+// Panel Translation Workbench editor (issue #29): op 'load' reads the item's translations in every active
+// language; 'save' writes one language (Metadata API upsertMetadata), then reads them back. Plain-word errors.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'sftl:workbenchEdit' || !sender.tab) return;
+  const page = pathOf(sender.tab.url);
+  const { op, target, language, value } = msg;
+  getSession(sender.tab.url)
+    .then((session) => {
+      if (op === 'load') return loadWorkbenchEditor(session, target);
+      if (op === 'save') return saveWorkbenchEdit(session, target, language, value);
+      if (op === 'reread') return rereadAfterRemove(session, target, language);
+      throw new Error(`Unknown Workbench edit: ${op}`);
+    })
+    .then((res) => {
+      if (op !== 'load') checkResults.clear(); // "Check this page" reads the org's text anew
+      if (op === 'reread') log('info', 'workbench-edit', `Read the ${language} translation again after Remove: ${res.items.some((it) => it.values[language] != null) ? 'still there' : 'gone'}`, { page, details: { target, language } });
+      if (op === 'save') log('info', 'workbench-edit', `Saved ${language} translation of ${target?.kind} ${[target?.object, target?.field, target?.name, target?.layout, target?.section].filter(Boolean).join(' / ')}`, { page, details: { target, language, length: value?.length ?? null, readBack: res.readBack } });
+      sendResponse(res);
+    })
+    .catch((e) => {
+      log('error', 'workbench-edit', `${op} failed: ${e.message || e}`, { page, details: { target, language, code: e.code || null }, stack: e.stack });
+      sendResponse({ error: e.message || String(e) });
+    });
+  return true;
+});
+
+// Panel language switch (issue #46): op 'load' reads the signed-in user's language; 'switch' saves `language`;
+// 'back' saves the language before the first switch. The user is the session's own; `username` (the one
+// the panel names) only stops the save when someone else is signed in by now.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'sftl:myLanguage' || !sender.tab) return;
+  const page = pathOf(sender.tab.url);
+  const { op, language, username } = msg;
+  getSession(sender.tab.url)
+    .then((session) => {
+      const store = chrome.storage.local;
+      if (op === 'load') return loadMyLanguage(session, store);
+      if (op === 'switch' && language) return switchMyLanguage(session, store, language, username);
+      if (op === 'back') return switchMyLanguage(session, store, null, username);
+      throw new Error(`Unknown language change: ${op}`);
+    })
+    .then((res) => {
+      if (op !== 'load') log('info', 'my-language', `Your Salesforce language is now ${res.language}`, { page, details: { op, changed: res.changed } });
+      sendResponse(res);
+    })
+    .catch((e) => {
+      log('error', 'my-language', `${op} failed: ${e.message || e}`, { page, details: { language: language || null, code: e.code || null }, stack: e.stack });
+      sendResponse({ error: e.message || String(e) });
+    });
+  return true;
+});
+
+/**
+ * A custom label's target with the translations it has now: a card or a Check this page row can be older than a
+ * translation added since, and would open New for it. The org does not answer: the target as it is.
+ */
+async function currentGoto(goto, url) {
+  if (goto?.page !== 'label') return goto;
+  try {
+    const rows = await loadLabelTranslations(await getSession(url), '', [goto.labelId]);
+    return { ...goto, existing: Object.fromEntries(rows.map((r) => [r.Language, r.Id])) };
+  } catch {
+    return goto;
+  }
+}
+
+async function openTranslation({ goto, lang, orgDefault }, fromTab) {
+  const built = buildGotoUrl(await currentGoto(goto, fromTab.url), lang, orgDefault);
+  if (!built) throw new Error('No direct page for this result.');
+  return openBuilt(built, fromTab, { goto, lang: lang || null });
+}
+
+/** Opens `built.path` next to `fromTab` and stores its auto-fill for the new tab. */
+async function openBuilt(built, fromTab, details) {
+  const origin = new URL(fromTab.url).origin;
+  const tab = await chrome.tabs.create({ url: origin + built.path, index: fromTab.index + 1, openerTabId: fromTab.id });
+  if (built.autofill) {
+    await chrome.storage.session.set({ [pendingKey(tab.id)]: { ...built.autofill, created: Date.now() } });
+  }
+  log('info', 'go-to-translation', `Opened ${built.path.split('?')[0]}${built.autofill ? ' (auto-fill: ' + built.autofill.page + ')' : ''}`, {
+    page: pathOf(fromTab.url),
+    details: { ...details, autofill: built.autofill },
+  });
+  return {
+    ok: true,
+    note: built.masterEdit ? 'This is the label\'s own language, so this opens the label itself. Click Edit to change its Value (the original text).' : null,
+  };
+}
+
+// Panel "Refresh" button re-runs the lookup without the cache.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'sftl:refresh' || !sender.tab?.id) return;
+  const tabId = sender.tab.id;
+  showPanel(tabId, { state: 'loading', text: msg.text });
+  lookup({ text: msg.text, hints: msg.hints || {}, urls: [sender.tab.url], refresh: true })
+    .then((r) => {
+      logLookup(msg.text, sender.tab.url, msg.hints, r);
+      return showPanel(tabId, { state: 'results', text: msg.text, ...r });
+    })
+    .catch((e) => {
+      log('error', 'lookup', e.message, { page: pathOf(sender.tab.url), details: { text: msg.text, refresh: true }, stack: e.stack });
+      return showPanel(tabId, { state: 'error', text: msg.text, message: e.message });
+    });
+  sendResponse({ ok: true });
+});
+
+// ---------- "Check this page" (issue #82): every text of the page, looked up a few at a time ----------
+
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
+const pageChecks = new Map(); // tabId → the running check: { cancelled }
+const checkResults = textCache();
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // The toolbar popup is in no tab: it names the one to check.
+  const tab = sender.tab || msg?.tab;
+  if (!tab?.id) return;
+  if (msg?.type === 'sftl:checkPage') {
+    // "Check again": read every text anew.
+    if (msg.fresh) checkResults.clear();
+    checkPage(tab);
+    sendResponse({ ok: true });
+  } else if (msg?.type === 'sftl:checkPageCancel') {
+    const run = pageChecks.get(tab.id);
+    if (run) run.cancelled = true;
+    sendResponse({ ok: !!run });
+  }
+});
+
+/** Every frame's texts (content.js __sftlCollectPage): [{ frameId, url, texts }]. Frames it cannot reach are left out. */
+async function collectFrames(tabId) {
+  const run = () =>
+    chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => (typeof window.__sftlCollectPage === 'function' ? window.__sftlCollectPage() : null) });
+  let frames = await run();
+  // Tab open from before the extension loaded: give it the content scripts, then ask again.
+  if (!frames.some((f) => f.result)) {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: CONTENT_FILES }).catch(() => {});
+    frames = await run();
+  }
+  return frames.filter((f) => f.result).map((f) => ({ frameId: f.frameId, url: f.result.url, texts: f.result.texts || [] }));
+}
+
+async function checkPage(tab) {
+  const tabId = tab.id;
+  const run = { cancelled: false, replaced: false };
+  // A second click while one runs: the first one stops and shows nothing.
+  const previous = pageChecks.get(tabId);
+  if (previous) Object.assign(previous, { cancelled: true, replaced: true });
+  pageChecks.set(tabId, run);
+  const started = Date.now();
+  const show = (p) => showPanel(tabId, { state: 'pageCheck', ...p });
+  try {
+    await show({ phase: 'collect' });
+    // Read now: another page can be open in this tab when the check ends.
+    const title = (await chrome.tabs.get(tabId).catch(() => null))?.title || null;
+    const frames = await collectFrames(tabId);
+    const session = await getSession(tab.url);
+    const language = await loadUserLanguage(session);
+    // Field values are kept only for picklists: the describes say which fields are (cached, one call per object).
+    const describes = await Promise.all(valueObjects(frames).slice(0, 10).map((o) => loadDescribe(session, o, { language }).catch(() => null)));
+    const types = new Map(describes.filter(Boolean).flatMap((d) => (d.fields || []).map((f) => [`${d.name}.${f.name}`, f.type])));
+    const page = pageItems(frames, (field) => types.get(field) || null);
+    const { items } = page;
+    const scope = pageScope(tab.url);
+    let done = 0;
+    let shownAt = 0;
+    await show({ phase: 'running', done, total: items.length });
+    const results = await runPool(
+      items,
+      async (item) => {
+        const key = checkResults.key(scope, language, item);
+        const hit = checkResults.get(key);
+        if (hit) return hit;
+        const r = await lookup({ text: item.text, hints: item.hints, urls: [tab.url, item.frameUrl], batch: true });
+        checkResults.set(key, r);
+        return r;
+      },
+      {
+        concurrency: CHECK_CONCURRENCY,
+        isCancelled: () => run.cancelled,
+        onDone: () => {
+          done++;
+          if (Date.now() - shownAt > 300 && !run.cancelled) {
+            shownAt = Date.now();
+            show({ phase: 'running', done, total: items.length });
+          }
+        },
+      }
+    );
+    const checked = items.map((item, i) => [item, results[i]]).filter(([, r]) => r);
+    // Viewing another language: master labels of the custom items found, to see which texts are not translated.
+    const lang = checked.map(([, r]) => r.language).find((l) => l?.user && l?.orgDefault);
+    let masters = {};
+    if (lang && lang.user !== lang.orgDefault) {
+      const names = masterObjects(checked.map(([, r]) => r.results?.[0])).slice(0, 10);
+      const loaded = await Promise.all(names.map((n) => loadMasterDescribe(session, n, lang.orgDefault)));
+      masters = Object.fromEntries(names.map((n, i) => [n, loaded[i]]).filter(([, d]) => d));
+    }
+    const rows = orderRows(checked.map(([item, r]) => rowFor(item, r, masters)));
+    const counts = countRows(rows);
+    const seconds = Math.round((Date.now() - started) / 100) / 10;
+    log(counts.error ? 'warn' : 'info', 'check-page', `Checked ${rows.length} of ${items.length} texts in ${seconds} s${run.cancelled ? ' (stopped)' : ''}`, {
+      page: pathOf(tab.url),
+      details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates, values: page.values, frames: frames.length },
+    });
+    if (!run.replaced) {
+      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault } : null };
+      // Kept for "Open in new tab" (issue #116). When that fails, the panel shows the list without the button.
+      const checkId = await keepCheck(chrome.storage.session, checkSnapshot({ url: tab.url, title, tabId }, result)).catch((e) => {
+        log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
+        return null;
+      });
+      // Again: a new check can start while this one is kept.
+      if (!run.replaced) await show({ phase: 'done', ...result, checkId });
+    }
+  } catch (e) {
+    log('error', 'check-page', e.message || String(e), { page: pathOf(tab.url), stack: e.stack });
+    if (!run.replaced) await show({ phase: 'error', message: e.message || String(e) });
+  } finally {
+    if (pageChecks.get(tabId) === run) pageChecks.delete(tabId);
+  }
+}
+
+function logLookup(text, url, hints, result) {
+  const top = (result.results || []).slice(0, 5).map((r) => `${r.confidence} | ${r.source} | ${r.title}`);
+  log(result.results?.length ? 'info' : 'warn', 'lookup', `"${text}": ${result.results?.length || 0} result(s)`, {
+    page: pathOf(url),
+    details: { objects: result.contextObjects, selectionNames: hints?.selectionNames, top, hidden: result.droppedPartial || 0, path: pathDetails(hints) },
+  });
+  for (const w of result.warnings || []) log('warn', 'lookup', w, { page: pathOf(url) });
+}
+
+// batch: one text of "Check this page", which skips record data, so Data Translation is not read.
+async function lookup({ text, hints, urls, refresh = false, batch = false }) {
+  const session = await getSession(urls[0]);
+  let objects = contextObjects(urls, hints);
+  // The user's language now (one small call, cached 15 s): labels read in another language are read again.
+  const language = await loadUserLanguage(session, { refresh });
+  const orgLoad = loadOrgData(session, { refresh, language });
+  // In a dialog (or a picklist popup of one), its title names the object being added or edited
+  // ("Add Opportunity Team Members"): search that object first.
+  if (hints?.dialogTitle) {
+    const fromTitle = objectFromTitle(hints.dialogTitle, (await orgLoad).objects);
+    if (fromTitle && !objects.includes(fromTitle)) objects = [fromTitle, ...objects].slice(0, 3);
+  }
+  const [org, ...describes] = await Promise.all([orgLoad, ...objects.map((o) => loadDescribe(session, o, { refresh, language }))]);
+  // Record page (/lightning/r/Product2/01t.../view): check Data Translation for that record.
+  const rec = urls.map((u) => /\/lightning\/r\/([A-Za-z0-9_]+)\/([a-zA-Z0-9]{15,18})\//.exec(u || '')).find(Boolean);
+  const dataTranslations = batch
+    ? []
+    : (
+        await Promise.all(
+          objects.map((o) => loadDataTranslation(session, org, o, rec && rec[1] === o ? rec[2] : null).catch(() => null))
+        )
+      ).filter(Boolean);
+  // Label translations are searched per lookup (too many to cache in big orgs).
+  const needle = normalize(text);
+  const labelIds = (org.customLabels || []).filter((l) => matchType(needle, l.Value)).map((l) => l.Id);
+  let labelTranslations = null;
+  const warnings = [...(org.warnings || [])];
+  if (org.customLabels) {
+    // Drop a card's record count ("Demo Gadgets (0)"), as normalize() does.
+    labelTranslations = await loadLabelTranslations(session, text.replace(/\s*\(\d+\+?\)\s*$/, ''), labelIds).catch((e) => {
+      warnings.push(`Custom label translations not searched: ${e.message || e}`);
+      return null;
+    });
+  }
+  const record = rec ? { object: rec[1], id: rec[2] } : null;
+  // Paths belong to one record type: read the record's type only when it can matter (one REST call, cached).
+  if (record && (org.paths || []).some((p) => p.IsActive !== false && p.SobjectType === record.object && p.RecordTypeId)) {
+    record.recordTypeId = await loadRecordTypeId(session, record.object, record.id, { refresh });
+  }
+  // Lightning App Builder text read from the page metadata: a Dynamic Forms field section label, a
+  // related list title (header only, not its rows), or a record page tab title. The nearest component
+  // id is the clicked one (content.js lists them nearest first).
+  let pageComponent = null;
+  const areas = detectAreas(hints);
+  // A flow on a Lightning page: the Flow component names the flow (flowruntime:interview, prop flowName).
+  const wantsPage = areas.has('fieldSection') || areas.has('relatedList') || areas.has('lightningPageTab') || areas.has('flow');
+  if (wantsPage && hints.flexipage && hints.componentIds?.length) {
+    // A component of another kind (e.g. the tab set around a field section) says nothing about this text:
+    // skip it and keep looking further out.
+    const expect = areas.has('flow')
+      ? /^flowruntime:interview$/
+      : areas.has('fieldSection')
+        ? /^flexipage:fieldSection$/
+        : areas.has('relatedList')
+          ? /^(lst:dynamicRelatedList|force:relatedListSingleContainer)$/
+          : /^flexipage:tab$/;
+    pageComponent = await loadNearestFlexiPageComponent(session, hints.flexipage, hints.componentIds, objects, expect).catch((e) => {
+      warnings.push(`Lightning page not read: ${e.message}`);
+      return null;
+    });
+    // The flow's screens (active version), so the card can name the screen and component of this text.
+    if (pageComponent?.props?.flowName) pageComponent = { ...pageComponent, flow: await loadFlowScreens(session, pageComponent.props.flowName) };
+  }
+  // Viewing another language: the flows' translated texts in it, so a translated flow text finds its card (#88).
+  const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
+  // Read once per lookup; null when it could not be read (the flows are then matched by their master text only).
+  let flowTranslations;
+  const readFlowTranslations = async () => {
+    if (flowTranslations === undefined) {
+      const tr = await loadFlowTranslations(session, org.userLanguage, { refresh });
+      if (tr.warning) warnings.push(tr.warning);
+      flowTranslations = tr.map;
+    }
+    return flowTranslations;
+  };
+  if (otherLanguage && pageComponent?.flow) pageComponent = { ...pageComponent, flow: withFlowTranslations(pageComponent.flow, org.userLanguage, await readFlowTranslations()) };
+  // The standard Related Lists component (force:relatedListContainer, one card per page layout related list)
+  // holds no list of its own in the page metadata: the title's link names the relationship (content.js).
+  if (areas.has('relatedList') && !pageComponent && /^[A-Za-z0-9_]+$/.test(hints.relatedListApi || '')) {
+    pageComponent = { page: null, id: null, component: 'force:relatedListSingleContainer', label: null, props: { relatedListApiName: hints.relatedListApi } };
+  }
+  const liveDescribes = describes.filter(Boolean);
+  // Reports, dashboards and the report type picker (#138): the report or dashboard the page marker names.
+  const analytics = hints?.analytics?.part ? await loadAnalytics(session, hints.analytics, needle, org, refresh, warnings) : null;
+  // A report column that is a field ("Amount"): the field's own label, in any language (the describe names it).
+  if (analytics?.field) {
+    const [o, f] = analytics.field.split('.');
+    let d = liveDescribes.find((x) => x.name === o);
+    if (!d) {
+      d = await loadDescribe(session, o, { refresh, language }).catch(() => null);
+      if (d) liveDescribes.push(d);
+    }
+    const field = analytics.relationship ? d?.fields?.find((x) => x.relationshipName === analytics.relationship) : d?.fields?.find((x) => x.name === f);
+    if (field) hints = { ...hints, selectionNames: [...(hints.selectionNames || []), `sfdc:RecordField.${o}.${field.name}`], fieldPart: 'label' };
+  }
+  // Highlights panel: its labels are compact layout labels, which differ from the describe labels by language
+  // (French: "Téléphone" for Account.Phone "N° de téléphone du compte", #89). One call per object, cached.
+  const hlIndex = areas.has('highlightsField') ? liveDescribes.findIndex((d) => d.name === record?.object) : -1;
+  if (hlIndex >= 0) {
+    const shown = await loadCompactLayoutLabels(session, record.object, { refresh, language });
+    liveDescribes[hlIndex] = withLayoutLabels(liveDescribes[hlIndex], shown);
+  }
+  const parentDescribe = liveDescribes.find((d) => d.name === record?.object) || liveDescribes[0];
+  // Custom related list title (relatedListApiName …__r, no label of its own): its Related List Label is on
+  // the child object's lookup field (e.g. Demo_Contracts__r → Contract.Demo_Opportunity__c).
+  const api = pageComponent?.props?.relatedListApiName;
+  // Also with a label typed in Lightning App Builder: the card then names the title the list falls back to.
+  if (areas.has('relatedList') && /__r$/.test(api || '')) {
+    const child = await relatedChild(session, parentDescribe, api, refresh, language);
+    if (child) pageComponent = { ...pageComponent, child: { ...child.rel, fieldLabel: child.field?.label || null, objectLabel: child.describe?.label || null } };
+  }
+  // Inside related list rows ("Stage:" in Opportunities on an Account): the rows are the child
+  // object's records, so its field labels are searched too.
+  let listObject = null;
+  const listComponentId = (hints.componentIds || []).find((c) => /^(lst_|force_relatedList)/.test(c));
+  if (areas.has('relatedListRow')) {
+    // The standard Related Lists component (force_relatedListContainer) names no list in the page metadata:
+    // then the list's own title link names it (content.js, #98).
+    const pc = hints.flexipage && listComponentId ? await loadFlexiPageComponent(session, hints.flexipage, listComponentId, objects).catch(() => null) : null;
+    const name = rowListName(pc, hints);
+    const child = name ? await relatedChild(session, parentDescribe, name, refresh, language) : null;
+    if (child?.describe) {
+      listObject = child.describe.name;
+      if (!liveDescribes.some((d) => d.name === listObject)) liveDescribes.push(child.describe);
+    }
+  }
+  // Global Value Sets: only for the custom picklists this text can be about (each costs 2-3 Tooling queries).
+  // A standard picklist the user pointed at: its StandardValueSet (all values, inactive ones too), so a value
+  // that is in no list is confirmed (R-07: Opportunity Lead Source "Example Referral").
+  const valueSets = {};
+  const hinted = new Set((hints.selectionNames || []).map((s) => /^sfdc:RecordField\.(.+)$/.exec(s)?.[1]).filter(Boolean));
+  const picklistFields = [];
+  for (const d of liveDescribes) {
+    for (const f of d.fields || []) {
+      if (!/picklist/.test(f.type || '') || f.name === 'CurrencyIsoCode') continue;
+      const isHinted = hinted.has(`${d.name}.${f.name}`);
+      if (!f.custom && !isHinted) continue;
+      if (isHinted || (f.picklistValues || []).some((pv) => matchType(needle, pv.label) === 'exact')) picklistFields.push([d.name, f.name]);
+    }
+  }
+  // Pointed-at fields first, so the 4-field cap never drops them.
+  picklistFields.sort((a, b) => Number(!hinted.has(a.join('.'))) - Number(!hinted.has(b.join('.'))));
+  await Promise.all(
+    picklistFields.slice(0, 4).map(([o, f]) =>
+      loadValueSet(session, o, f).then((vs) => {
+        if (vs) valueSets[`${o}.${f}`] = vs;
+      })
+    )
+  );
+  // Viewing another language than the org default: describes hold translated labels, but Translation
+  // Workbench lists its rows by the master label (dev org, French: "Find the row: Couleur de peinture" for the
+  // row Paint Color). Read the master labels of the objects in play, and the page layout section names.
+  let masterDescribes = null;
+  let sectionTranslations = null;
+  let validationTranslations = null;
+  if (org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
+    const names = [...new Set([...liveDescribes.map((d) => d.name), pageComponent?.child?.childSObject].filter(Boolean))].slice(0, 4);
+    const [masters, sections] = await Promise.all([
+      Promise.all(names.map((n) => loadMasterDescribe(session, n, org.defaultLanguage))),
+      (areas.has('layoutSection') || hints.fieldPart === 'error') && objects[0] ? loadObjectTranslation(session, objects[0], org.userLanguage) : null,
+    ]);
+    masterDescribes = Object.fromEntries(names.map((n, i) => [n, masters[i]]).filter(([, m]) => m));
+    sectionTranslations = sections?.sections || null;
+    validationTranslations = sections?.validationRules || null;
+  }
+  // Utility bar item: the app's utility bar (App Manager → Utility Items), current app first; the other apps'
+  // bars only when the current one has no item for this text (UserAppInfo names the app opened last).
+  let utilityBars = null;
+  if (areas.has('utilityBar')) {
+    utilityBars = await loadUtilityApps(session, { refresh })
+      .then(async (apps) => {
+        const bars = [];
+        for (const app of apps.slice(0, 8)) {
+          bars.push(await loadUtilityBar(session, app, { refresh }).catch(() => null));
+          if (findUtilityItem(bars, needle, hints.componentIds || [])) break;
+        }
+        return bars.filter(Boolean);
+      })
+      .catch((e) => {
+        warnings.push(`Utility bar not read: ${e.message || e}`);
+        return null;
+      });
+  }
+  // Pipeline Inspection metric tile: the metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped).
+  let pipelineMetrics = null;
+  if (areas.has('pipelineMetric')) {
+    pipelineMetrics = await loadPipelineMetrics(session, { refresh }).catch((e) => {
+      warnings.push(`Pipeline Inspection metric names not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  // A forecast category tile: the rollup decides where its name comes from (issue #137). Metadata API: not read
+  // without it, and the panel then lists both places.
+  let pipelineRollup = null;
+  if (areas.has('pipelineMetric') && forecastTile(hints)?.metric) {
+    pipelineRollup = await loadPipelineRollup(session, { refresh }).catch((e) => {
+      warnings.push(`Pipeline Inspection rollup setting not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  // Forecasts page column header: the custom columns and their translations (Forecasts Settings → Manage Custom Columns).
+  let forecastColumns = null;
+  if (areas.has('forecastColumn')) {
+    forecastColumns = await loadForecastColumns(session, { refresh }).catch((e) => {
+      warnings.push(`Forecast custom columns not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  // In-App Guidance prompt (issue #139): the org's own prompts and their translations. Not read: the panel says
+  // where an org's prompt is translated, as context, and does not call the text Salesforce's.
+  let prompts = null;
+  if (areas.has('inAppGuidance')) {
+    prompts = await loadPrompts(session, { refresh }).catch((e) => {
+      warnings.push(`In-App Guidance prompts not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  // Chatbots and messaging (issue #140): the bot open in the builder (its address names it) and the org's messaging
+  // components, with their translations. One Metadata API retrieve each, cached 5 minutes. A bot template or bot
+  // block opens in the same builder (issue #145): its address names it the same way.
+  let bot = null;
+  let botUnread = null;
+  let botKind = null;
+  let messagingComponents = null;
+  let messagingUnread = null;
+  if (areas.has('chatbot') && hints?.chatPart !== 'builder') {
+    const ids = botIdsOf(urls);
+    botKind = ids?.kind || null;
+    const what = { bot: 'bot', template: 'bot template', block: 'bot block' }[botKind] || 'bot';
+    if (!ids) botUnread = 'the page address names no bot.';
+    else {
+      const load = ids.kind === 'bot' ? loadBot(session, ids.botId, ids.versionId, { refresh }) : loadBotPart(session, ids.kind, ids.kind === 'template' ? ids.templateId : ids.blockId, ids.versionId, { refresh });
+      bot = await load.catch((e) => {
+        botUnread = e.message || String(e);
+        warnings.push(`${what[0].toUpperCase()}${what.slice(1)} not read: ${botUnread}`);
+        return null;
+      });
+      if (!bot && !botUnread) botUnread = `this org has no ${what} with the Id in the page address.`;
+    }
+  }
+  // The agent's conversation: the bot is the one named as the sender of the message (its label).
+  let chatBots = null;
+  let chatSenderIsUser = false;
+  if (areas.has('conversation') && hints?.chatSender === 'outbound') {
+    chatBots = await loadBotList(session, { refresh }).catch((e) => {
+      warnings.push(`Bots not read: ${e.message || e}`);
+      return null;
+    });
+    const sender = (chatBots || []).find((b) => normalize(b.MasterLabel) === normalize(hints.chatSenderName || ''));
+    if (sender) {
+      bot = await loadBot(session, sender.Id, null, { refresh }).catch((e) => {
+        warnings.push(`Bot not read: ${e.message || e}`);
+        return null;
+      });
+    } else if (hints.chatSenderName) {
+      // An agent's message carries the user's name; an automatic message (a channel's auto-response) does not.
+      chatSenderIsUser = await isUserName(session, hints.chatSenderName).catch(() => false);
+    }
+  }
+  if (areas.has('messagingComponent') || areas.has('conversation')) {
+    messagingComponents = await loadMessagingComponents(session, { refresh }).catch((e) => {
+      messagingUnread = e.message || String(e);
+      warnings.push(`Messaging components not read: ${messagingUnread}`);
+      return null;
+    });
+  }
+  // Viewing another language: a renamed metric's tile shows its translation (Translation Workbench), which
+  // PipelineInspMetricConfig never holds. Read it only when the org has a renamed metric.
+  let pipelineMetricTranslations = null;
+  const isMasterLabel = (pipelineMetrics || []).some((m) => m.MasterLabel && normalize(m.MasterLabel) === needle);
+  if (pipelineMetrics?.length && !isMasterLabel && org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
+    pipelineMetricTranslations = await loadPipelineMetricTranslations(session, org.userLanguage, { refresh }).catch((e) => {
+      warnings.push(`Pipeline Inspection metric translations not read: ${e.message || e}`);
+      return null;
+    });
+  }
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  let located = locate(input);
+  // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
+  // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).
+  let orgIndex = null;
+  if (needsOrgWideSearch(located, text)) {
+    orgIndex = await loadOrgIndex(session, { refresh }).catch((e) => {
+      warnings.push(`Org-wide search not run: ${e.message || e}`);
+      return null;
+    });
+    if (orgIndex) {
+      warnings.push(...orgIndex.warnings, ...(orgIndex.notices || []));
+      // Viewing another language, a section header shows its translation: match the section translations
+      // too, when the text is no master section name (read once per org and language).
+      let sectionTranslations = null;
+      const isMasterSection = (orgIndex.layouts || []).some((l) => [...l.sections, ...(l.standardSections || [])].some((s) => normalize(s) === needle));
+      if (orgIndex.layouts && !isMasterSection && org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
+        const tr = await loadOrgSectionTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Page layout section translations not searched org-wide: ${e.message || e}` }));
+        sectionTranslations = tr.list;
+        if (tr.warning) warnings.push(tr.warning);
+      }
+      // Viewing another language, a flow text shows its translation: match the flows' translations too. Only for
+      // text in a flow: the Translations file is large in a big org.
+      let flows = orgIndex.flows;
+      if (flows?.length && otherLanguage && areas.has('flow')) {
+        const map = await readFlowTranslations();
+        flows = flows.map((f) => withFlowTranslations(f, org.userLanguage, map));
+      }
+      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations } } });
+    }
+  }
+  return {
+    ...located,
+    // Translation Workbench cards the panel can save (issue #29): the item to save, for the edit box.
+    results: (located.results || []).map((r) => {
+      const edit = workbenchTarget(r);
+      return edit ? { ...r, edit } : r;
+    }),
+    orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows } : null,
+    hints,
+    contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,
+    warnings,
+    language: { user: org.userLanguage, orgDefault: org.defaultLanguage },
+  };
+}
+
+/**
+ * What a report, dashboard or report type part needs (#138): { report, dashboard, reportType, reportTypes, folder,
+ * field, relationship, unread }. report/dashboard: the describe (master text). reportType: { type, label, custom,
+ * master } of the report's own type. reportTypes: every report type whose label (in the user's language) is the
+ * clicked picker row, with the master label of each custom one. field: "Object.Field" of a report column that is a
+ * field; relationship: the lookup's relationship name when the column shows a related record's field. unread: why
+ * the report or dashboard could not be read (the card then names the Workbench page without the row).
+ */
+async function loadAnalytics(session, a, needle, org, refresh, warnings) {
+  const out = { report: null, dashboard: null, reportType: null, reportTypes: null, folder: null, field: null, relationship: null, unread: null };
+  const fail = (what) => (e) => {
+    warnings.push(`${what} not read: ${e.message || e}`);
+    out.unread ||= e.message || String(e);
+    return null;
+  };
+  const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
+  // Translation Workbench lists a custom report type by its master label: read it when you view another language.
+  const withMaster = async (t) => ({ ...t, master: t.custom && otherLanguage ? await loadReportTypeMaster(session, t.type, { refresh }).catch(() => null) : null });
+  if (a.dashboardId) out.dashboard = await loadDashboard(session, a.dashboardId, { refresh }).catch(fail('Dashboard'));
+  // A dashboard component that shows its report's own chart: the chart title is the report's.
+  const component = out.dashboard?.components.find((c) => c.id === a.componentId);
+  const reportId = a.reportId || (a.part === 'chart' && component?.useReportChart ? component.reportId : null);
+  if (reportId) out.report = await loadReport(session, reportId, { refresh }).catch(fail('Report'));
+  if (a.part === 'reportType' && out.report?.reportType) out.reportType = await withMaster(out.report.reportType);
+  // The picker row is the label; the line above the report name ends with it ("Report: Opportunities") when the
+  // report itself could not be read.
+  const byLabel = a.part === 'reportTypeRow' ? (t) => normalize(t.label) === needle : a.part === 'reportType' && !out.report ? (t) => needle.endsWith(normalize(t.label)) : null;
+  if (byLabel && needle) {
+    const types = await loadReportTypes(session, org.userLanguage, { refresh }).catch(fail('Report types'));
+    const hits = (types || []).filter((t) => normalize(t.label) && byLabel(t));
+    // The longest label that ends the line: "Opportunities with Products", not "Products".
+    const top = Math.max(0, ...hits.map((t) => normalize(t.label).length));
+    if (types) out.reportTypes = await Promise.all(hits.filter((t) => normalize(t.label).length === top).map(withMaster));
+  }
+  if (a.part === 'folderLink') out.folder = await loadFolder(session, a.folderId, { refresh }).catch(fail('Folder'));
+  if (a.part === 'column' && out.report) {
+    const col = out.report.columns?.[a.column] || '';
+    const parts = col.split('.');
+    if (parts.length === 2) out.field = col;
+    else if (parts.length === 3) [out.field, out.relationship] = [`${parts[0]}.${parts[1]}`, parts[1]];
+  }
+  return out;
+}
+
+/** The child relationship a related list shows (relationshipName = relatedListApiName), with the child describe. */
+async function relatedChild(session, parent, relationshipName, refresh, language) {
+  const rel = (parent?.childRelationships || []).find((c) => c.relationshipName === relationshipName);
+  if (!rel) return null;
+  const describe = await loadDescribe(session, rel.childSObject, { refresh, language });
+  return { rel, describe, field: describe?.fields?.find((f) => f.name === rel.field) || null };
+}
+
+async function sendToFrame(tabId, frameId, msg) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, msg, { frameId });
+  } catch {
+    // Tab was open before the extension loaded: inject the content script now.
+    try {
+      await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: CONTENT_FILES });
+      return await chrome.tabs.sendMessage(tabId, msg, { frameId });
+    } catch {
+      return null;
+    }
+  }
+}
+
+function showPanel(tabId, payload) {
+  return sendToFrame(tabId, 0, { type: 'sftl:showPanel', payload });
+}

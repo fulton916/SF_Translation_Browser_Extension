@@ -1,0 +1,43 @@
+# Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+# or distribute this software without written permission.
+
+name: Test finding
+description: A result from testing in an org (wrong place, missing result, slow, confusing).
+labels: [test-finding]
+body:
+  - type: input
+    id: text
+    attributes:
+      label: Text you looked up
+      placeholder: Paint Color
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Where you clicked
+      placeholder: Widget record page, field label
+  - type: textarea
+    id: result
+    attributes:
+      label: What the extension said
+    validations:
+      required: true
+  - type: textarea
+    id: correct
+    attributes:
+      label: Where the translation really is
+      description: If you know.
+  - type: input
+    id: org
+    attributes:
+      label: Org
+      placeholder: Developer Edition org
+  - type: textarea
+    id: log
+    attributes:
+      label: Test log
+      description: |
+        Click the extension's toolbar icon. In the menu, choose **Test log**, then click **Copy all** and paste here.
+        This repository is public. Before you paste, remove org names, record data and other org details (field names, page addresses).
+      render: text

@@ -1,0 +1,48 @@
+# Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+# or distribute this software without written permission.
+
+name: Bug report
+description: Something in the extension is wrong or broken.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you clicked and what went wrong.
+      placeholder: Right-clicked "Paint Color" on a Widget, clicked Go to translation, the button stayed on "Opening…".
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      placeholder: |
+        1. Open ...
+        2. Right-click ...
+        3. Click ...
+  - type: input
+    id: org
+    attributes:
+      label: Org
+      description: Kind of org, not its name (no passwords or session IDs).
+      placeholder: Developer Edition org
+  - type: textarea
+    id: log
+    attributes:
+      label: Test log
+      description: |
+        Click the extension's toolbar icon. In the menu, choose **Test log**, then click **Copy all** and paste here.
+        This repository is public. Before you paste, remove org names, record data and other org details (field names, page addresses).
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images here if they help.

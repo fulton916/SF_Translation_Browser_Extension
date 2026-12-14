@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BotBlock xmlns="http://soap.sforce.com/2006/04/metadata">
+    <botBlockVersions>
+        <fullName>Published</fullName>
+        <botDialogs>
+            <botSteps>
+                <botMessages>
+                    <message>You can return a widget within thirty days.</message>
+                    <messageIdentifier>b1a1b2c3</messageIdentifier>
+                </botMessages>
+                <stepIdentifier>bs1a1b2c3</stepIdentifier>
+                <type>Message</type>
+            </botSteps>
+            <botSteps>
+                <stepIdentifier>bs2a1b2c3</stepIdentifier>
+                <type>Wait</type>
+            </botSteps>
+            <developerName>Return_Policy</developerName>
+            <isPlaceholderDialog>false</isPlaceholderDialog>
+            <label>Return policy</label>
+            <showInFooterMenu>false</showInFooterMenu>
+        </botDialogs>
+        <conversationLanguages>en_US,fr</conversationLanguages>
+        <mlDomain>
+            <label>SFTL Returns Block</label>
+            <name>SFTL_Returns_Block</name>
+        </mlDomain>
+        <status>Published</status>
+    </botBlockVersions>
+    <description>Test block for SF Translation Locator</description>
+    <masterLabel>SFTL Returns Block</masterLabel>
+    <richContentEnabled>true</richContentEnabled>
+</BotBlock>

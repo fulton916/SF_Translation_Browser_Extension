@@ -1,0 +1,173 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Edit a Translation Workbench translation from the panel (issue #29, README Roadmap Phase 3 part 2).
+// The save itself is sfApi.saveWorkbenchTranslation (Metadata API upsertMetadata with one entry).
+// Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
+// read access to the field (dev org test user, Dec 2026).
+
+import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches } from './sfApi.js';
+import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
+import { forgetSectionTranslations } from './orgIndex.js';
+import { workbenchLimit } from './workbenchLimits.js';
+import { activeLanguages } from './report.js';
+
+const API = /^[A-Za-z][A-Za-z0-9_]*$/;
+const CUSTOM_FIELD = /__c$/;
+
+/**
+ * The save target of one locator result, or null when the panel cannot save it (Override page, package
+ * items, standard fields, standard apps). Pure, unit tested.
+ * Result keys: field:Obj.Field, help:Obj.Field, rellist:Obj.Field (a related list title, issue #90),
+ * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection.
+ */
+export function workbenchTarget(r) {
+  const g = r?.goto;
+  if (!g || g.page !== 'workbench' || r.source !== SOURCE.WORKBENCH || typeof r.key !== 'string') return null;
+  const [kind, rest = ''] = [r.key.slice(0, r.key.indexOf(':')), r.key.slice(r.key.indexOf(':') + 1)];
+  const dot = rest.indexOf('.');
+  let object = dot > 0 ? rest.slice(0, dot) : null;
+  let after = dot > 0 ? rest.slice(dot + 1) : '';
+  // A person account's Contact field (Account.Color__pc) is saved on the Contact field Color__c (#136), where its
+  // card points (goto.object Contact). Only field, help text and picklist keys name a field there.
+  const own = ['field', 'help', 'picklist'].includes(kind) ? personContactField(object, after.split('.')[0]) : null;
+  if (own) {
+    if (g.object !== 'Contact') return null;
+    [object, after] = ['Contact', own + after.slice(after.split('.')[0].length)];
+  }
+  const ok = (t) => (Object.entries(t).every(([k, v]) => k === 'kind' || k === 'value' || k === 'section' || (typeof v === 'string' && API.test(v))) ? t : null);
+  switch (kind) {
+    case 'field':
+      if (g.componentLabel !== 'Custom Field' || !CUSTOM_FIELD.test(after)) return null;
+      return ok({ kind: g.aspect === 'relationshiplabel' ? 'relationshipLabel' : 'fieldLabel', object, field: after });
+    case 'help':
+      return g.componentLabel === 'Custom Field' && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldHelp', object, field: after }) : null;
+    case 'rellist':
+      // The lookup field on the child object holds the title of the list on the parent.
+      return g.componentLabel === 'Custom Field' && CUSTOM_FIELD.test(after) ? ok({ kind: 'relationshipLabel', object, field: after }) : null;
+    case 'picklist': {
+      // The Workbench row (rows[0]) is the value's master label.
+      const value = g.rows?.[0];
+      if (!value) return null;
+      // A global value set's value (issue #103): `valueSet` is the set's API name; a package's set has a prefix.
+      if (g.componentLabel === 'Global Value Set') return typeof r.valueSet === 'string' && !r.valueSet.includes('__') ? ok({ kind: 'globalValueSetValue', valueSet: r.valueSet, value }) : null;
+      if (g.componentLabel !== 'Picklist Value') return null;
+      const field = after.slice(0, after.indexOf('.') > 0 ? after.indexOf('.') : undefined);
+      if (CUSTOM_FIELD.test(field)) return ok({ kind: 'picklistValue', object, field, value });
+      // Forecast Category (issue #137, scratch org Dec 2026): a Metadata API save of its value set translation is
+      // stored, but users kept seeing the old text for over 90 minutes, until someone saved any value on the
+      // Workbench page. A save on that page shows at once. So the panel does not offer the edit: the card's
+      // Go to translation opens the Workbench row.
+      if (object === 'Opportunity' && field === 'ForecastCategoryName') return null;
+      // A standard picklist's value lives in its standard value set: loadWorkbenchEditor finds the set's name.
+      return field && !field.includes('__') && !object?.includes('__') ? ok({ kind: 'standardValueSetValue', object, field, value }) : null;
+    }
+    case 'rt':
+      return g.componentLabel === 'Record Type' ? ok({ kind: 'recordType', object, name: after }) : null;
+    case 'qa': {
+      if (g.componentLabel !== 'Action') return null;
+      const name = rest.split('.').pop();
+      return !g.object || g.object === 'Global' ? ok({ kind: 'globalQuickAction', name }) : ok({ kind: 'quickAction', object: g.object, name });
+    }
+    case 'vr':
+      return g.componentLabel === 'Validation Error Message' && g.object ? ok({ kind: 'validationRule', object: g.object, name: g.rows?.[0] || '' }) : null;
+    case 'tab':
+      return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
+    case 'app':
+      // Standard and package apps carry a prefix in Translations that the key leaves out: only "App <Name>".
+      return g.componentLabel === 'App' && r.title === `App ${rest}` ? ok({ kind: 'customApplication', name: rest }) : null;
+    case 'section':
+      return g.componentLabel === 'Layout Section' && after ? ok({ kind: 'layoutSection', object, section: after }) : null;
+    case 'area': {
+      if (rest !== 'layoutSection' || !g.object || !g.rows?.length) return null;
+      return ok({ kind: 'layoutSection', object: g.object, section: g.rows[0] });
+    }
+    default:
+      return null;
+  }
+}
+
+/** The page layouts of `object` that hold a section named `section` (master name), read from a CustomObjectTranslation. */
+export function layoutsWithSection(xml, section) {
+  return xmlBlocks(xml, 'layouts')
+    .filter((b) => xmlBlocks(b, 'sections').some((s) => xmlValue(s, 'section') === section))
+    .map((b) => xmlValue(dropBlocks(b, ['sections']), 'layout'))
+    .filter(Boolean);
+}
+
+const asPlain = (e) => (e?.status === 401 || !(e instanceof SfError) ? e : new SfError(e.status, plainWorkbenchError(e), e.code));
+
+/**
+ * Everything the panel editor shows, read fresh: the languages to offer (active, not the org default) and,
+ * for each place the text lives, its translation in each language. A layout section can be in several page
+ * layouts, each with its own translation: one item per layout.
+ * Returns { languages: [{ code, name }], items: [{ layout, target, values: { [code]: value or null } }] }.
+ */
+export async function loadWorkbenchEditor(session, target) {
+  const [[org], rows] = await Promise.all([queryAll(session, 'SELECT LanguageLocaleKey FROM Organization'), queryAll(session, 'SELECT Language, IsActive FROM Translation')]).catch((e) => {
+    if (e?.code === 'INVALID_TYPE') throw new SfError(400, 'Translation Workbench is off in this org, so there are no translation languages.');
+    throw e;
+  });
+  const languages = activeLanguages(rows, org?.LanguageLocaleKey);
+  if (!languages.length) return { languages, items: [] };
+  let targets = [target];
+  if (target.kind === 'standardValueSetValue' && !target.valueSet) {
+    const valueSet = await standardValueSetName(session, target.object, target.field).catch((e) => {
+      throw asPlain(e);
+    });
+    if (!valueSet) throw new SfError(404, `${target.object}.${target.field} has no standard value set, so the panel cannot save its values. Use Go to translation.`);
+    targets = [{ ...target, valueSet }];
+  }
+  if (target.kind === 'layoutSection' && !target.layout) {
+    if (!API.test(target.object || '')) throw new Error('Unexpected object for a Workbench translation.');
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${escapeXml(`${target.object}-${languages[0].code}`)}</s:fullNames></s:readMetadata>`).catch((e) => {
+      throw asPlain(e);
+    });
+    targets = layoutsWithSection(xml, target.section).map((layout) => ({ ...target, layout }));
+    if (!targets.length) throw new SfError(404, `No page layout of ${target.object} has a section named "${target.section}". Click Refresh org data.`);
+  }
+  const codes = languages.map((l) => l.code);
+  const items = [];
+  for (const t of targets) {
+    const values = await loadWorkbenchTranslations(session, t, codes);
+    const limit = workbenchLimit(t);
+    if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
+    items.push({ layout: t.layout || null, target: t, max: limit.max, tooLong: limit.message, values: Object.fromEntries(codes.map((c) => [c, values[c] ?? null])) });
+  }
+  return { languages, items };
+}
+
+/** Saves one language's translation, then reads the editor back. Returns { editor, language, saved, readBack }. */
+export async function saveWorkbenchEdit(session, target, language, value) {
+  const res = await saveWorkbenchTranslation(session, target, language, value);
+  if (target.kind === 'layoutSection') forgetSectionTranslations(session.host, language);
+  const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
+  return { ...res, editor };
+}
+
+// ---------- guided Remove (issue #102) ----------
+// The Metadata API cannot clear a Workbench translation (dev org, Dec 2026): upsertMetadata with an empty, nil,
+// blank or left-out value, and a deploy of the translation file with an empty entry or without it, all keep the
+// value. Only the Translate page clears one, so Remove opens it at that one value and the panel reads it again.
+
+const LANGUAGE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
+
+/**
+ * The Translate page that clears one language's translation of a Workbench card: Go to translation's page with
+ * its filters (language, setup component, object, aspect) and `remove` for the steps it shows. A layout
+ * section is in each layout that has it: `layout` picks the one row to clear. Null when there is no such page.
+ * Pure, unit tested.
+ */
+export function workbenchRemoveLink(goto, language, layout = null) {
+  if (goto?.page !== 'workbench' || !LANGUAGE.test(language || '')) return null;
+  const built = buildGotoUrl(goto, language);
+  if (!built?.autofill) return null;
+  return { path: built.path, autofill: { ...built.autofill, remove: true, ...(layout ? { parent: layout } : {}) } };
+}
+
+/** After a guided Remove: forgets what was read of the org's texts, then reads the editor again. */
+export async function rereadAfterRemove(session, target, language) {
+  forgetOrgCaches(session.host);
+  if (target?.kind === 'layoutSection' && LANGUAGE.test(language || '')) forgetSectionTranslations(session.host, language);
+  return loadWorkbenchEditor(session, target);
+}

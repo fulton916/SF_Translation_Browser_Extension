@@ -1,0 +1,1222 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+import { PAGE_COMPONENT_KINDS, namespaceOf, personContactField } from './locator.js';
+import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
+import { workbenchLimit } from './workbenchLimits.js';
+
+// Salesforce API access from the extension service worker.
+// Session: reuse the browser's existing login (sid cookie), the same approach
+// Salesforce Inspector uses. Nothing is stored outside memory.
+
+// One fixed, tested version for every org, one release behind the newest so any org offers it. Raising it: README, "Develop".
+export const API_VERSION = 'v67.0';
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const orgCache = new Map();
+const describeCache = new Map();
+
+export class SfError extends Error {
+  /** `code`: Salesforce's errorCode (e.g. INVALID_TYPE), when the reply has one. */
+  constructor(status, message, code = null) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Finds an API-usable session for the org open at pageUrl. */
+export async function getSession(pageUrl) {
+  const { hostname } = new URL(pageUrl);
+  const pageSid = await chrome.cookies.get({ url: `https://${hostname}`, name: 'sid' });
+  if (!pageSid) {
+    throw new SfError(401, 'No Salesforce session found in this tab. Log in, reload the page, and try again.');
+  }
+  if (hostname.endsWith('.my.salesforce.com')) return { host: hostname, sid: pageSid.value };
+
+  // Lightning (*.lightning.force.com) and Setup (*.my.salesforce-setup.com) cookies
+  // are not valid for the API. Find the My Domain cookie for the same org.
+  const orgId = pageSid.value.split('!')[0];
+  const all = await chrome.cookies.getAll({ name: 'sid', domain: 'salesforce.com', secure: true });
+  const match = all.find((c) => c.domain.endsWith('.my.salesforce.com') && c.value.startsWith(orgId + '!'));
+  if (match) return { host: match.domain.replace(/^\./, ''), sid: match.value };
+
+  const guess = hostname
+    .replace(/\.lightning\.force\.com$/, '.my.salesforce.com')
+    .replace(/\.my\.salesforce-setup\.com$/, '.my.salesforce.com');
+  const guessed = await chrome.cookies.get({ url: `https://${guess}`, name: 'sid' });
+  if (guessed) return { host: guess, sid: guessed.value };
+  throw new SfError(401, `Could not find an API session for ${hostname}. Open Setup once in this org, then retry.`);
+}
+
+/**
+ * Runs `work(signal)`, one read and its whole reply. A session may carry `signal` (an AbortSignal: the user clicked
+ * Cancel) and `limitMs` (the longest one read may take); without them the read has no limit, as before.
+ */
+async function limited(session, work) {
+  const limit = session.limitMs ? AbortSignal.timeout(session.limitMs) : null;
+  const signals = [session.signal, limit].filter(Boolean);
+  if (!signals.length) return work(undefined);
+  try {
+    return await work(AbortSignal.any(signals));
+  } catch (e) {
+    if (limit?.aborted && !session.signal?.aborted) throw new SfError(408, `Salesforce did not answer within ${session.limitMs >= 60_000 ? `${Math.round(session.limitMs / 60_000)} minutes` : `${session.limitMs / 1000} seconds`}`);
+    throw e;
+  }
+}
+
+export function sfFetch(session, path) {
+  return limited(session, async (signal) => {
+    const res = await fetch(`https://${session.host}${path}`, {
+      headers: { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    });
+    if (!res.ok) throw await sfErrorFrom(res);
+    return res.json();
+  });
+}
+
+/**
+ * POST / PATCH / DELETE with the same session as sfFetch. `body` is sent as JSON.
+ * Returns the reply JSON (POST: { id, success, errors }), or null for 204 No Content (PATCH, DELETE).
+ */
+export async function sfWrite(session, method, path, body = null) {
+  if (!['POST', 'PATCH', 'DELETE'].includes(method)) throw new Error(`sfWrite: ${method} is not a write method.`);
+  const headers = { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' };
+  if (body != null) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`https://${session.host}${path}`, { method, headers, ...(body != null ? { body: JSON.stringify(body) } : {}) });
+  if (!res.ok) throw await sfErrorFrom(res);
+  if (res.status === 204) return null;
+  const text = await res.text().catch(() => '');
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null; // written; the reply just is not JSON
+  }
+}
+
+/** An SfError from a failed reply: Salesforce sends [{ message, errorCode, fields }]. */
+async function sfErrorFrom(res) {
+  const body = await res.text().catch(() => '');
+  let msg = body;
+  let code = null;
+  try {
+    const first = JSON.parse(body)[0];
+    msg = first?.message || body;
+    code = first?.errorCode || null;
+  } catch {}
+  // userinfo answers an expired session with 403 and the plain text Bad_OAuth_Token (dev org, Nov 2026).
+  if (res.status === 401 || body.trim() === 'Bad_OAuth_Token') msg = 'Session expired or API access is off for your user (needs "API Enabled"). Reload Salesforce and retry.';
+  return new SfError(res.status, String(msg).slice(0, 300), code);
+}
+
+export async function queryAll(session, soql, { tooling = false } = {}) {
+  const base = `/services/data/${API_VERSION}${tooling ? '/tooling' : ''}/query/?q=`;
+  let page = await sfFetch(session, base + encodeURIComponent(soql));
+  const records = [...page.records];
+  while (!page.done && page.nextRecordsUrl) {
+    page = await sfFetch(session, page.nextRecordsUrl);
+    records.push(...page.records);
+  }
+  return records.map(stripAttributes);
+}
+
+export function stripAttributes(r) {
+  if (!r || typeof r !== 'object') return r;
+  // Keep arrays as arrays (bug: FlexiPage Metadata.flexiPageRegions became a plain object).
+  if (Array.isArray(r)) return r.map(stripAttributes);
+  const { attributes, ...rest } = r;
+  for (const k of Object.keys(rest)) if (rest[k] && typeof rest[k] === 'object') rest[k] = stripAttributes(rest[k]);
+  return rest;
+}
+
+// Each source loads independently; one failure (e.g. no Tooling access) only adds a warning.
+const ORG_SOURCES = {
+  customLabels: {
+    what: 'Custom labels',
+    load: (s) => queryAll(s, 'SELECT Id, Name, MasterLabel, NamespacePrefix, Value, Language FROM ExternalString', { tooling: true }),
+  },
+  objects: {
+    what: 'Object names',
+    load: (s) =>
+      sfFetch(s, `/services/data/${API_VERSION}/sobjects`).then((r) =>
+        r.sobjects.map((o) => ({ name: o.name, label: o.label, labelPlural: o.labelPlural, custom: o.custom }))
+      ),
+  },
+  tabs: {
+    what: 'Tabs',
+    load: (s) => queryAll(s, 'SELECT Name, Label, IsCustom, SobjectName FROM TabDefinition'),
+  },
+  apps: {
+    what: 'Apps',
+    load: (s) => queryAll(s, 'SELECT Label, Name, NamespacePrefix, Type FROM AppMenuItem'),
+  },
+  validationRules: {
+    what: 'Validation messages',
+    // ErrorDisplayField: the field the message shows under (empty: top of the page). A translated message
+    // is never in ErrorMessage, so the field is what ties a message under a field to its rules.
+    // Without that column (older API, other access): the rules without it.
+    load: (s) => {
+      const q = (cols) => queryAll(s, `SELECT Id, ValidationName, ErrorMessage, ${cols}NamespacePrefix, EntityDefinition.QualifiedApiName FROM ValidationRule WHERE Active = true`, { tooling: true });
+      return q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : q('')));
+    },
+  },
+  // Path "Guidance for Success" (rich text HTML, one row per step) and the paths they belong to.
+  pathSteps: {
+    what: 'Path guidance',
+    load: (s) => queryAll(s, 'SELECT Id, DeveloperName, MasterLabel, Language, Info FROM PathAssistantStepInfo', { tooling: true }),
+  },
+  paths: {
+    what: 'Paths',
+    load: (s) =>
+      queryAll(s, 'SELECT Id, DeveloperName, MasterLabel, SobjectType, SobjectProcessField, RecordTypeId, IsActive FROM PathAssistant', { tooling: true }).then((paths) =>
+        withObjectIds(s, paths)
+      ),
+  },
+  userLanguage: {
+    what: 'Your language',
+    load: (s) => sfFetch(s, '/services/oauth2/userinfo').then((u) => u.language || null),
+  },
+  defaultLanguage: {
+    what: 'Org default language',
+    load: (s) => queryAll(s, 'SELECT LanguageLocaleKey FROM Organization').then((r) => r[0]?.LanguageLocaleKey || null),
+  },
+};
+
+/**
+ * A custom object's path steps name the object by its Id (EntityDefinition DurableId, 01I…), not its API
+ * name (dev org, checked live). Adds SobjectId to each custom object's path; one query, none without one.
+ */
+export async function withObjectIds(session, paths) {
+  const custom = [...new Set(paths.map((p) => p.SobjectType).filter((o) => /^[A-Za-z0-9_]+__c$/.test(o || '')))];
+  if (!custom.length) return paths;
+  const ents = await queryAll(session, `SELECT DurableId, QualifiedApiName FROM EntityDefinition WHERE QualifiedApiName IN ('${custom.join("','")}')`, {
+    tooling: true,
+  }).catch(() => []);
+  return paths.map((p) => ({ ...p, SobjectId: ents.find((e) => e.QualifiedApiName === p.SobjectType)?.DurableId || null }));
+}
+
+// Sources whose labels come back in the user's language (sobjects, TabDefinition and AppMenuItem labels).
+// Custom labels, validation messages, path guidance and metadata come back in the master language.
+const LANGUAGE_SOURCES = ['objects', 'tabs', 'apps'];
+
+async function loadSources(session, keys, org) {
+  const settled = await Promise.allSettled(keys.map((k) => ORG_SOURCES[k].load(session)));
+  session.signal?.throwIfAborted(); // cancelled: not a failed source, and nothing to keep
+  const whats = keys.map((k) => ORG_SOURCES[k].what);
+  org.warnings = (org.warnings || []).filter((w) => !whats.some((what) => w.startsWith(`${what} not searched:`)));
+  settled.forEach((r, i) => {
+    const k = keys[i];
+    if (r.status === 'fulfilled') org[k] = r.value;
+    else {
+      org[k] = null;
+      if (r.reason?.status === 401) throw r.reason;
+      org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${r.reason?.message || r.reason}`);
+    }
+  });
+  return org;
+}
+
+/**
+ * Org data, cached 5 minutes. `language`: the user's language now (loadUserLanguage). When it differs from
+ * the language the cached data was read in, only the language-dependent sources are read again (dev org:
+ * after a switch to French the panel said "Viewing in English" and missed "Brouillon" for 5 minutes).
+ */
+export function loadOrgData(session, { refresh = false, language = null } = {}) {
+  const hit = orgCache.get(session.host);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    if (!language) return hit.promise;
+    return hit.promise.then((org) => {
+      if (!org.userLanguage) org.userLanguage = language; // userinfo failed in the full load
+      if (org.userLanguage === language) return org;
+      const now = orgCache.get(session.host);
+      if (now !== hit) return now ? now.promise : loadOrgData(session, { language });
+      // The other sources keep their own expiry time.
+      const promise = loadSources(session, LANGUAGE_SOURCES, { ...org, warnings: [...(org.warnings || [])], userLanguage: language });
+      orgCache.set(session.host, { at: hit.at, promise });
+      promise.catch(() => orgCache.delete(session.host));
+      return promise;
+    });
+  }
+  const promise = loadSources(session, Object.keys(ORG_SOURCES), { warnings: [] });
+  orgCache.set(session.host, { at: Date.now(), promise });
+  promise.catch(() => orgCache.delete(session.host));
+  return promise;
+}
+
+const LANGUAGE_TTL_MS = 15 * 1000;
+const languageCache = new Map();
+
+/** The user's language now (userinfo), cached 15 s: a change in personal settings shows on the next lookup. */
+export function loadUserLanguage(session, { refresh = false } = {}) {
+  const hit = languageCache.get(session.host);
+  if (!refresh && hit && Date.now() - hit.at < LANGUAGE_TTL_MS) return hit.promise;
+  const promise = sfFetch(session, '/services/oauth2/userinfo')
+    .then((u) => u.language || null)
+    .catch(() => null);
+  languageCache.set(session.host, { at: Date.now(), promise });
+  return promise;
+}
+
+/** The language just saved for this user (myLanguage.js) replaces the cached one: the next lookup uses it. */
+export function setUserLanguage(session, language) {
+  languageCache.set(session.host, { at: Date.now(), promise: Promise.resolve(language) });
+}
+
+/** Escapes text for a SOQL string literal used with LIKE. */
+export function soqlLike(text) {
+  return String(text).replace(/[\\'%_]/g, (c) => '\\' + c);
+}
+
+/**
+ * Custom label translations, searched per lookup. Big orgs have very many of these
+ * (one per label per language), so they are never loaded in full.
+ * Returns translations of the given labels plus any translation whose value contains the text, and every
+ * translation of a label found through one of its translations (dev org: "Bienvenue À L'atelier" listed
+ * French only, the label has German too).
+ */
+export async function loadLabelTranslations(session, text, labelIds = []) {
+  const term = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const where = [];
+  if (term.length >= 3) where.push(`Value LIKE '%${soqlLike(term)}%'`);
+  else if (term) where.push(`Value = '${soqlLike(term).replace(/\\([%_])/g, '$1')}'`);
+  const validId = (id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '');
+  const ids = labelIds.filter(validId).slice(0, 300);
+  if (ids.length) where.push(`ExternalStringId IN ('${ids.join("','")}')`);
+  if (!where.length) return [];
+  const query = (w) => queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ${w} LIMIT 2000`, { tooling: true });
+  const rows = await query(where.join(' OR '));
+  // Labels found by a translation's text: their other languages, in one more query.
+  const more = [...new Set(rows.map((r) => r.ExternalStringId))].filter((id) => validId(id) && !ids.includes(id)).slice(0, 300);
+  if (!more.length) return rows;
+  const extra = await query(`ExternalStringId IN ('${more.join("','")}')`).catch(() => []);
+  const seen = new Set(rows.map((r) => r.Id));
+  return [...rows, ...extra.filter((r) => !seen.has(r.Id))];
+}
+
+/**
+ * Data Translation for one record. The feature creates a "<Object>DataTranslation" object
+ * (e.g. Product2DataTranslation) once it is enabled; its text fields are the translatable ones.
+ * Returns null when the object has no data translation in this org.
+ */
+export async function loadDataTranslation(session, org, objectName, recordId) {
+  const dtObject = `${objectName}DataTranslation`;
+  if (!(org.objects || []).some((o) => o.name === dtObject)) return null;
+  const base = `/services/data/${API_VERSION}/sobjects`;
+  const dt = await sfFetch(session, `${base}/${dtObject}/describe`);
+  const SYSTEM = /^(Id|ParentId|Language|IsOutOfDate|IsDeleted|OwnerId|CreatedDate|CreatedById|LastModifiedDate|LastModifiedById|SystemModstamp)$/;
+  const fields = dt.fields.filter((f) => !SYSTEM.test(f.name) && ['string', 'textarea', 'url'].includes(f.type)).map((f) => ({ name: f.name, label: f.label }));
+  const out = { object: objectName, dtObject, fields, recordId: null, parent: null, rows: [] };
+  if (!fields.length || !/^[a-zA-Z0-9]{15,18}$/.test(recordId || '')) return out;
+  const names = fields.map((f) => f.name);
+  const hasLanguage = dt.fields.some((f) => f.name === 'Language');
+  const [parent, rows] = await Promise.all([
+    sfFetch(session, `${base}/${objectName}/${recordId}?fields=${names.join(',')}`).catch(() => null),
+    queryAll(session, `SELECT Id, ${hasLanguage ? 'Language, ' : ''}${names.join(', ')} FROM ${dtObject} WHERE ParentId = '${recordId}'`).catch(() => []),
+  ]);
+  return { ...out, recordId, parent, rows };
+}
+
+const flexiCache = new Map();
+
+/** The FlexiPage DeveloperNames a generated page tag can stand for (with the object suffix dropped first). */
+function flexiPageNames(flexipageTag, objects = []) {
+  const m = /^forcegenerated-flexipage_(.+?)__(?:view|create|edit|clone)(?:_|$)/.exec(flexipageTag || '');
+  if (!m || !/^[A-Za-z0-9_]+$/.test(m[1])) return [];
+  const names = [m[1]];
+  for (const o of objects) {
+    const sfx = '_' + String(o).toLowerCase();
+    if (m[1].endsWith(sfx)) names.unshift(m[1].slice(0, -sfx.length));
+  }
+  return names;
+}
+
+/** One FlexiPage with its Metadata (Tooling API), cached 5 minutes; null when there is none by that name. */
+async function loadFlexiPage(session, name) {
+  const key = `${session.host}|${name}`;
+  let hit = flexiCache.get(key);
+  if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
+    hit = { at: Date.now(), promise: queryAll(session, `SELECT DeveloperName, MasterLabel, Metadata FROM FlexiPage WHERE DeveloperName = '${name}' LIMIT 1`, { tooling: true }) };
+    flexiCache.set(key, hit);
+    hit.promise.catch(() => flexiCache.delete(key));
+  }
+  return (await hit.promise)[0] || null;
+}
+
+/**
+ * Reads one Lightning App Builder component (e.g. a Dynamic Forms field section) from a record
+ * page's metadata. The page's generated tag is "forcegenerated-flexipage_<dev name>_<object>__view_js…", and
+ * "…__create_js…" on the New form of a Dynamic Forms page (checked live, Nov 2026);
+ * SOQL DeveloperName comparisons ignore case. Returns { page, id, component, label } or null.
+ */
+export async function loadFlexiPageComponent(session, flexipageTag, componentId, objects = []) {
+  if (!/^[A-Za-z0-9_]+$/.test(componentId || '')) return null;
+  for (const name of flexiPageNames(flexipageTag, objects)) {
+    const page = await loadFlexiPage(session, name);
+    if (!page) continue;
+    // A tab's page element is "flexipage_tab2Tab" for the component "flexipage_tab2" (checked live, Nov 2026).
+    const ids = /Tab$/.test(componentId) ? [componentId, componentId.slice(0, -3)] : [componentId];
+    for (const id of ids) {
+      for (const region of page.Metadata?.flexiPageRegions || []) {
+        for (const item of region.itemInstances || []) {
+          const ci = item.componentInstance;
+          if (ci?.identifier !== id) continue;
+          const props = Object.fromEntries((ci.componentInstanceProperties || []).filter((p) => p.name).map((p) => [p.name, p.value ?? null]));
+          // The property that holds the shown text depends on the component (label, relatedListLabel, title).
+          const prop = PAGE_COMPONENT_KINDS[ci.componentName]?.prop || 'label';
+          const label = props[prop] ?? props.label ?? props.title ?? null;
+          return { page: page.MasterLabel || page.DeveloperName, id, component: ci.componentName, label, props };
+        }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * The nearest of the pointed element's component ids (nearest first) that the page metadata knows.
+ * content.js keeps every identifier-shaped name, since a page deployed from metadata can use any
+ * identifier (dev org: sftl_tab_greetingTab, sftl_tabset). One FlexiPage query, cached.
+ * `kind` (optional RegExp on componentName): components of another kind are skipped, so a nearer one
+ * (e.g. the tab set around a field section) does not hide the one the text belongs to.
+ */
+export async function loadNearestFlexiPageComponent(session, flexipageTag, componentIds = [], objects = [], kind = null) {
+  for (const id of componentIds.slice(0, 5)) {
+    const pc = await loadFlexiPageComponent(session, flexipageTag, id, objects);
+    if (pc && (!kind || kind.test(pc.component || ''))) return pc;
+  }
+  return null;
+}
+
+/** A cached promise per key (5 minutes); a failed load is dropped so the next lookup tries again. */
+function cached(cache, key, refresh, load) {
+  const hit = cache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = load();
+  cache.set(key, { at: Date.now(), promise });
+  promise.catch(() => cache.delete(key));
+  return promise;
+}
+
+/** The items of one utility bar FlexiPage: label = the "label" decorator typed in App Manager (null: Salesforce's own name). */
+export function utilityItems(page) {
+  const items = [];
+  for (const region of page?.Metadata?.flexiPageRegions || []) {
+    for (const item of region.itemInstances || []) {
+      const ci = item.componentInstance;
+      if (!ci?.identifier) continue;
+      const decorators = (ci.componentInstanceProperties || []).filter((p) => p.type === 'decorator' && p.name);
+      const label = decorators.find((p) => p.name === 'label')?.value ?? null;
+      items.push({ id: ci.identifier, component: ci.componentName || null, label: label || null });
+    }
+  }
+  return items;
+}
+
+const utilityAppsCache = new Map();
+const utilityBarCache = new Map();
+
+/**
+ * The apps that have a utility bar, the user's current app first (UserAppInfo holds the app the user last
+ * opened; dev org, checked live). AppDefinition.UtilityBar is the FlexiPage name, "ns__Name" for a package
+ * (dev org: devedapp__Developer_Edition_UtilityBar). Returns [{ appId, app, bar, current }].
+ */
+export function loadUtilityApps(session, { refresh = false } = {}) {
+  return cached(utilityAppsCache, session.host, refresh, async () => {
+    const user = await sfFetch(session, '/services/oauth2/userinfo').catch(() => null);
+    const userId = /^[a-zA-Z0-9]{15,18}$/.test(user?.user_id || '') ? user.user_id : null;
+    const [apps, recent] = await Promise.all([
+      queryAll(session, 'SELECT DurableId, Label, UtilityBar FROM AppDefinition WHERE UtilityBar != null'),
+      userId ? queryAll(session, `SELECT AppDefinitionId FROM UserAppInfo WHERE UserId = '${userId}' AND FormFactor = 'Large' LIMIT 1`).catch(() => []) : [],
+    ]);
+    const currentId = recent[0]?.AppDefinitionId || null;
+    return apps
+      .map((a) => ({ appId: a.DurableId, app: a.Label, bar: a.UtilityBar, current: !!currentId && a.DurableId === currentId }))
+      .sort((a, b) => Number(b.current) - Number(a.current));
+  });
+}
+
+/** One app's utility bar: { app, page, current, items: [{ id, component, label }] } or null. One Tooling query, cached. */
+export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
+  const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+)$/.exec(appEntry?.bar || '');
+  if (!m) return Promise.resolve(null);
+  const [, ns, name] = m;
+  const where = `DeveloperName = '${name}' AND NamespacePrefix = ${ns ? `'${ns}'` : 'null'}`;
+  return cached(utilityBarCache, `${session.host}|${appEntry.bar}`, refresh, () =>
+    queryAll(session, `SELECT DeveloperName, MasterLabel, Metadata FROM FlexiPage WHERE ${where} LIMIT 1`, { tooling: true })
+  ).then((rows) => (rows[0] ? { app: appEntry.app, page: rows[0].MasterLabel || rows[0].DeveloperName, current: appEntry.current, items: utilityItems(rows[0]) } : null));
+}
+
+const metricCache = new Map();
+
+/**
+ * Pipeline Inspection metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped): one PipelineInspMetricConfig
+ * row per renamed metric, MasterLabel = the name on the tile, Metric = which tile (OpenPipeline, ClosedWon…).
+ * Checked live: REST and Tooling both answer. An org without Pipeline Inspection has no such
+ * object (dev org: "not supported"): that is an empty list, not an error.
+ */
+export function loadPipelineMetrics(session, { refresh = false } = {}) {
+  return cached(metricCache, session.host, refresh, () =>
+    queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Language, Metric FROM PipelineInspMetricConfig').catch((e) => {
+      if (e?.status === 401) throw e;
+      if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+      throw e;
+    })
+  );
+}
+
+/**
+ * readMetadata Translations response → the renamed Pipeline Inspection metric names in that language:
+ * [{ name (DeveloperName), label }]. Translations.pipelineInspMetricConfigs { name, label, description }
+ * (Metadata API describeValueType, dev org, Nov 2026). A row with no translation has a comment as its
+ * label (<label><!-- Name --></label>) and is left out.
+ */
+export function parsePipelineMetricTranslations(xml) {
+  return xmlBlocks(xml, 'pipelineInspMetricConfigs')
+    .map((b) => ({ name: xmlValue(b, 'name'), label: (xmlValue(b, 'label') || '').trim() }))
+    .filter((t) => t.name && t.label);
+}
+
+const metricTranslationCache = new Map();
+
+/**
+ * The renamed metric names translated into `language` (Translation Workbench → Pipeline Inspection Metric
+ * Configuration), from the Metadata API readMetadata Translations "<language>". Cached; a failed read is not.
+ */
+export function loadPipelineMetricTranslations(session, language, { refresh = false } = {}) {
+  if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
+  return cached(metricTranslationCache, `${session.host}|${language}`, refresh, () =>
+    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type><s:fullNames>${language}</s:fullNames></s:readMetadata>`).then(parsePipelineMetricTranslations)
+  );
+}
+
+/**
+ * readMetadata OpportunitySettings response → how Pipeline Inspection rolls up its forecast category tiles:
+ * 'single' (enablePipelineInspectionSingleCategoryRollup true), 'cumulative' (false), null when the setting is
+ * not in the response. Pure.
+ */
+export function parsePipelineRollup(xml) {
+  const v = xmlValue(xml || '', 'enablePipelineInspectionSingleCategoryRollup');
+  return v === 'true' ? 'single' : v === 'false' ? 'cumulative' : null;
+}
+
+const rollupCache = new Map();
+
+/**
+ * Pipeline Inspection forecast category rollup (Setup → Pipeline Inspection Setup → Define How Metrics Are
+ * Grouped). Checked live (issue #137): with single category rollups a tile shows the Forecast Category picklist
+ * value; with cumulative rollups it shows the PipelineInspMetricConfig name. The tiles carry the same page
+ * markers in both, so the setting decides. Metadata API; cached.
+ */
+export function loadPipelineRollup(session, { refresh = false } = {}) {
+  return cached(rollupCache, session.host, refresh, () =>
+    soapCall(session, 'metadata', '', '<s:readMetadata><s:type>OpportunitySettings</s:type><s:fullNames>Opportunity</s:fullNames></s:readMetadata>').then(parsePipelineRollup)
+  );
+}
+
+const forecastColumnCache = new Map();
+
+/**
+ * Custom columns of the Forecasts page (Setup → Forecasts Settings → a forecast type → Manage Custom Columns):
+ * ForecastingColumnDefinition { Id, DeveloperName, MasterLabel } with `translations` [{ Language, Value }] from
+ * ForecastingColumnDefinitionLocalization (Translation Workbench → Forecasting Column Definition). Both answer
+ * over REST (scratch org, Dec 2026). An org without forecasts has no such object: an empty list.
+ */
+export function loadForecastColumns(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(forecastColumnCache, session.host, refresh, async () => {
+    const columns = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel FROM ForecastingColumnDefinition').catch(none);
+    if (!columns.length) return [];
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ForecastingColumnDefinitionLocalization').catch(none);
+    return columns.map((c) => ({ ...c, translations: local.filter((l) => l.ParentId === c.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
+  });
+}
+
+/**
+ * Prompt rows + PromptVersion rows + PromptVersionLocalization rows → the org's In-App Guidance prompts:
+ * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, Title, Header, Body, ActionButtonLabel,
+ * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A localization row names no field
+ * (dev org, Dec 2026: ParentId = the version, Language, Value only), so its Value is kept per version. Pure.
+ */
+export function groupPrompts(prompts, versions, local) {
+  // A republished prompt keeps its older versions: only the newest version of each step is shown.
+  const newest = new Map();
+  for (const v of versions || []) {
+    const k = `${v.ParentId}.${v.StepNumber ?? ''}`;
+    if (!newest.has(k) || (v.VersionNumber ?? 0) > (newest.get(k).VersionNumber ?? 0)) newest.set(k, v);
+  }
+  return (prompts || []).map((p) => ({
+    ...p,
+    versions: [...newest.values()]
+      .filter((v) => v.ParentId === p.Id)
+      .map((v) => ({ ...v, translations: (local || []).filter((l) => l.ParentId === v.Id).map((l) => ({ Language: l.Language, Value: l.Value })) })),
+  }));
+}
+
+const promptCache = new Map();
+
+/**
+ * The org's own In-App Guidance prompts and walkthroughs (Setup → In-App Guidance), with every translation
+ * (Translation Workbench → Prompt Version). REST answers (dev org, Dec 2026, issue #139); the prompts Salesforce
+ * ships (standard__…) are not returned. A walkthrough has one PromptVersion per step (StepNumber 1, 2…). An org
+ * without In-App Guidance has no such object: an empty list.
+ */
+export function loadPrompts(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(promptCache, session.host, refresh, async () => {
+    const prompts = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none);
+    if (!prompts.length) return [];
+    const [versions, local] = await Promise.all([
+      queryAll(session, 'SELECT Id, ParentId, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber FROM PromptVersion').catch(none),
+      queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(none),
+    ]);
+    return groupPrompts(prompts, versions, local);
+  });
+}
+
+/**
+ * Identifiers of a record page's tabs that are the Translations tab: the standard title key
+ * Standard.Tab.translations, or a title an admin typed as "Translations" (the same text in every language). Pure.
+ */
+export function translationsTabIds(page) {
+  const ids = [];
+  for (const region of page?.Metadata?.flexiPageRegions || []) {
+    for (const item of region.itemInstances || []) {
+      const ci = item.componentInstance;
+      if (ci?.componentName !== 'flexipage:tab' || !ci.identifier) continue;
+      const title = (ci.componentInstanceProperties || []).find((p) => p.name === 'title')?.value;
+      if (title === 'Standard.Tab.translations' || /^\s*translations?\s*$/i.test(title || '')) ids.push(ci.identifier);
+    }
+  }
+  return ids;
+}
+
+/**
+ * The Translations tab of a record page, by its App Builder identifier (the tab element's data-tab-value).
+ * Lightning shows the tab title Standard.Tab.translations in the user's language (dev org, French:
+ * "Traductions", a[data-tab-value=flexipage_tab2]), so only the page metadata names it in every language.
+ */
+export async function loadTranslationsTabIds(session, flexipageTag, objects = []) {
+  for (const name of flexiPageNames(flexipageTag, objects)) {
+    const page = await loadFlexiPage(session, name);
+    if (page) return translationsTabIds(page);
+  }
+  return [];
+}
+
+const flowCache = new Map();
+
+/**
+ * The flow on the page: its active version (else its latest), with every text Translation Workbench → Flow
+ * translates (flowVersionFromMetadata in reportFlows.js, the shape the report reads), for the text you point at.
+ * Tooling FlowDefinition → Flow.Metadata (one row at a time). Returns { name, label, versionLabel, id, version, processType,
+ * active, newest, screens, choices, stages, customErrors } or null. `id`: the FlowDefinition Id (Translation
+ * Workbench lists flows by it); `newest`: no newer version than the one read.
+ */
+export function loadFlowScreens(session, flowName) {
+  const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+)$/.exec(flowName || '');
+  if (!m) return Promise.resolve(null);
+  const key = `${session.host}|${flowName}`;
+  const hit = flowCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const [, ns, dev] = m;
+  const promise = (async () => {
+    // No namespace: the org's own flow, not a packaged flow with the same DeveloperName.
+    const def = (await queryAll(session, `SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND NamespacePrefix = ${ns ? `'${ns}'` : 'null'} LIMIT 1`, { tooling: true }))[0];
+    const id = def?.ActiveVersionId || def?.LatestVersionId;
+    if (!/^[a-zA-Z0-9]{15,18}$/.test(id || '')) return null;
+    const v = (await queryAll(session, `SELECT MasterLabel, VersionNumber, Metadata FROM Flow WHERE Id = '${id}'`, { tooling: true }))[0];
+    const flow = flowVersionFromMetadata(v?.Metadata);
+    if (!flow) return null;
+    return {
+      ...flow,
+      name: flowName,
+      label: def.MasterLabel || v.MasterLabel || flowName,
+      // The version's own label (Translation Workbench → Version Name), apart from the flow's.
+      versionLabel: flow.label,
+      id: def.Id || null,
+      version: v.VersionNumber ?? null,
+      active: !!def.ActiveVersionId,
+      newest: !def.LatestVersionId || id === def.LatestVersionId,
+    };
+  })().catch(() => null);
+  flowCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+const valueSetCache = new Map();
+
+/**
+ * Picklist values from field or value set metadata, inactive ones included. Tooling names the value
+ * valueName (its keys: color, default, description, isActive, label, urls, valueName); the Metadata API
+ * names it fullName. Either can be URL-encoded. Active values come back with isActive null.
+ */
+function valueList(raw) {
+  const decode = (s) => {
+    try {
+      return decodeURIComponent(String(s ?? ''));
+    } catch {
+      return String(s ?? '');
+    }
+  };
+  return (raw || [])
+    .map((v) => ({ v, name: v?.valueName ?? v?.fullName }))
+    .filter(({ name }) => name)
+    .map(({ v, name }) => ({ value: decode(name), label: v.label ?? decode(name), active: v.isActive !== false }));
+}
+
+// Standard picklists whose StandardValueSet name is not "<Object><Field>" or "<Field>".
+// Account Source shares Lead Source's values (dev org: no StandardValueSet "AccountSource").
+const STANDARD_VALUE_SET_NAMES = { 'Opportunity.StageName': 'OpportunityStage', 'Lead.Rating': 'AccountRating', 'Account.AccountSource': 'LeadSource' };
+
+/**
+ * The StandardValueSet name of a standard picklist (Lead.LeadSource → "LeadSource", Opportunity.StageName →
+ * "OpportunityStage"), or null when it has none. Names tried in order: known name, "<Object><Field>", the field name.
+ */
+export async function standardValueSetName(session, objectName, fieldName) {
+  if (!/^[A-Za-z0-9]+$/.test(objectName || '') || !/^[A-Za-z0-9]+$/.test(fieldName || '')) return null;
+  const names = [...new Set([STANDARD_VALUE_SET_NAMES[`${objectName}.${fieldName}`], objectName + fieldName, fieldName].filter(Boolean))];
+  const rows = await queryAll(session, `SELECT MasterLabel FROM StandardValueSet WHERE MasterLabel IN ('${names.join("','")}')`, { tooling: true });
+  return names.find((n) => rows.some((r) => r.MasterLabel === n)) || null;
+}
+
+/**
+ * A standard picklist's values from its StandardValueSet (checked live: MasterLabel 'LeadSource',
+ * Metadata.standardValue[] with valueName, label, isActive). Names tried in order: known name,
+ * "<Object><Field>" (AccountType, CaseStatus), the field name (LeadSource, Industry).
+ * Returns { name: null, values } or null.
+ */
+async function loadStandardValueSet(session, objectName, fieldName) {
+  const name = await standardValueSetName(session, objectName, fieldName);
+  if (!name) return null;
+  // Read Metadata by MasterLabel, not by Id: Salesforce (checked live, v62.0) returns the placeholder Id
+  // '000000000000000AAA' for every StandardValueSet, and `WHERE Id = ...` fails with MALFORMED_QUERY
+  // "filtered column Id not found". `name` is one of `names`, which are [A-Za-z0-9_] only.
+  const full = await queryAll(session, `SELECT Metadata FROM StandardValueSet WHERE MasterLabel = '${name}'`, { tooling: true });
+  const values = valueList(full[0]?.Metadata?.standardValue);
+  return values.length ? { name: null, values } : null;
+}
+
+/**
+ * The Global Value Set a custom picklist field uses, or null (REST describe does not say).
+ * Tooling CustomField Metadata can only be read one row at a time, so: find the Id, then read it.
+ * Checked live (Nov 2026), e.g. Account.Demo_Markets__c → valueSetName "Demo_Market_List" (label "Demo Market").
+ * Returns { name, label, namespace }, { name: null, values } (the field's own values, or a standard
+ * picklist's StandardValueSet values) or null.
+ */
+export function loadValueSet(session, objectName, fieldName) {
+  if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z0-9_]+$/.test(fieldName || '')) return Promise.resolve(null);
+  // A person account's Contact field (Account.Color__pc) is defined on Contact as Color__c (#136).
+  const own = personContactField(objectName, fieldName);
+  if (own) return loadValueSet(session, 'Contact', own);
+  const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+?)__c$/.exec(fieldName);
+  const key = `${session.host}|${objectName}.${fieldName}`;
+  const hit = valueSetCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  if (!m) {
+    if (fieldName.includes('__')) return Promise.resolve(null);
+    const promise = loadStandardValueSet(session, objectName, fieldName).catch(() => null);
+    valueSetCache.set(key, { at: Date.now(), promise });
+    return promise;
+  }
+  const [, ns, dev] = m;
+  const promise = (async () => {
+    const nsWhere = ns ? `NamespacePrefix = '${ns}'` : 'NamespacePrefix = null';
+    const rows = await queryAll(
+      session,
+      `SELECT Id FROM CustomField WHERE EntityDefinition.QualifiedApiName = '${objectName}' AND DeveloperName = '${dev}' AND ${nsWhere} LIMIT 1`,
+      { tooling: true }
+    );
+    if (!rows[0]?.Id) return null;
+    const full = await queryAll(session, `SELECT Metadata FROM CustomField WHERE Id = '${rows[0].Id}'`, { tooling: true });
+    const meta = full[0]?.Metadata?.valueSet;
+    const name = meta?.valueSetName;
+    if (!name) {
+      // The field's own values, inactive ones included (REST describe lists active values only;
+      // seen live: an inactive Contact picklist value).
+      const values = valueList(meta?.valueSetDefinition?.value);
+      return values.length ? { name: null, values } : null;
+    }
+    if (!/^[A-Za-z0-9_]+$/.test(name)) return null;
+    const vsNs = namespaceOf(name);
+    const dn = vsNs ? name.slice(vsNs.length + 2) : name;
+    const gvs = await queryAll(session, `SELECT MasterLabel, NamespacePrefix FROM GlobalValueSet WHERE DeveloperName = '${dn}' LIMIT 1`, { tooling: true }).catch(() => []);
+    return { name, label: gvs[0]?.MasterLabel || name, namespace: gvs[0]?.NamespacePrefix || vsNs || null };
+  })().catch(() => null);
+  valueSetCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+const recordTypeCache = new Map();
+
+/**
+ * RecordTypeId of one record: an Id, null (no record type), or undefined when it could not be read.
+ * Paths belong to one record type, so the open record's type decides which path the page shows.
+ */
+export function loadRecordTypeId(session, objectName, recordId, { refresh = false } = {}) {
+  if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[a-zA-Z0-9]{15,18}$/.test(recordId || '')) return Promise.resolve(undefined);
+  const key = `${session.host}|${objectName}/${recordId}`;
+  const hit = recordTypeCache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/${recordId}?fields=RecordTypeId`)
+    .then((r) => r?.RecordTypeId ?? null)
+    .catch(() => undefined);
+  recordTypeCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+// ---------- highlights panel labels (compact layouts) ----------
+// The highlights panel shows a field by its layout label, which is not always the describe label, and the
+// difference depends on the language (dev org, French, #89: Account.Phone "N° de téléphone du compte" shows as
+// "Téléphone", OwnerId "ID du propriétaire" as "Propriétaire du compte"). The compact layout describe gives
+// these labels in the user's language.
+
+const compactCache = new Map();
+
+/** Field labels of an object's compact layouts, by field API name: { Phone: ['Téléphone'] }. */
+export function compactLayoutLabels(resp) {
+  const out = {};
+  for (const layout of resp?.compactLayouts || []) {
+    for (const item of layout?.fieldItems || []) {
+      const label = String(item?.label || '').trim();
+      const field = (item?.layoutComponents || []).find((c) => c?.type === 'Field' && c.value)?.value;
+      if (!label || !field) continue;
+      if (!(out[field] ||= []).includes(label)) out[field].push(label);
+    }
+  }
+  return out;
+}
+
+/** compactLayoutLabels of one object in the user's language (cached), or null when it could not be read. */
+export function loadCompactLayoutLabels(session, objectName, { refresh = false, language = null } = {}) {
+  if (!/^[A-Za-z0-9_]+$/.test(objectName || '')) return Promise.resolve(null);
+  const key = `${session.host}|${language || ''}|${objectName}`;
+  const hit = compactCache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/describe/compactLayouts`)
+    .then(compactLayoutLabels)
+    .catch(() => null);
+  compactCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+// ---------- master-language labels (the Translation Workbench lists rows by them) ----------
+
+const XML_ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+export const decodeXml = (s) =>
+  String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] !== '#') return XML_ENT[e.toLowerCase()] ?? m;
+    const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+  });
+export const escapeXml = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
+const tagRe = (tag, flags) => new RegExp(`<(?:[\\w-]+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?${tag}>`, flags);
+export const xmlBlocks = (xml, tag) => [...String(xml || '').matchAll(tagRe(tag, 'g'))].map((m) => m[1]);
+export const dropBlocks = (xml, tags) => tags.reduce((x, t) => x.replace(tagRe(t, 'g'), ''), String(xml || ''));
+export function xmlValue(xml, tag) {
+  const m = new RegExp(`<(?:[\\w-]+:)?${tag}(?:\\s[^>]*)?>([^<]*)</(?:[\\w-]+:)?${tag}>`).exec(String(xml || ''));
+  return m ? decodeXml(m[1]) : null;
+}
+
+/** One SOAP call (partner API, or the Metadata API with kind 'metadata'). Returns the response XML. */
+export async function soapCall(session, kind, header, body) {
+  const v = API_VERSION.slice(1);
+  const [path, ns] = kind === 'metadata' ? [`/services/Soap/m/${v}`, 'http://soap.sforce.com/2006/04/metadata'] : [`/services/Soap/u/${v}`, 'urn:partner.soap.sforce.com'];
+  const envelope =
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    `<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s="${ns}">` +
+    `<env:Header><s:SessionHeader><s:sessionId>${escapeXml(session.sid)}</s:sessionId></s:SessionHeader>${header}</env:Header>` +
+    `<env:Body>${body}</env:Body></env:Envelope>`;
+  const [res, text] = await limited(session, async (signal) => {
+    const r = await fetch(`https://${session.host}${path}`, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8', SOAPAction: '""' }, body: envelope, ...(signal ? { signal } : {}) });
+    return [r, await r.text()];
+  });
+  // faultcode "sf:INSUFFICIENT_ACCESS" → code INSUFFICIENT_ACCESS, as REST replies name it.
+  if (!res.ok) throw new SfError(res.status, (xmlValue(text, 'faultstring') || text).slice(0, 300), (xmlValue(text, 'faultcode') || '').replace(/^\w+:/, '') || null);
+  return text;
+}
+
+/**
+ * describeSObject response → the labels the Workbench shows in its first column: object label, field
+ * labels, picklist value labels and record type names. Pure, unit tested.
+ */
+export function parseSoapDescribe(xml) {
+  const fields = xmlBlocks(xml, 'fields').map((b) => {
+    const own = dropBlocks(b, ['picklistValues', 'filteredLookupInfo', 'referenceTo']);
+    return {
+      name: xmlValue(own, 'name'),
+      label: xmlValue(own, 'label'),
+      picklistValues: xmlBlocks(b, 'picklistValues').map((p) => ({ label: xmlValue(p, 'label'), value: xmlValue(p, 'value') })),
+    };
+  });
+  const recordTypeInfos = xmlBlocks(xml, 'recordTypeInfos').map((b) => ({ developerName: xmlValue(b, 'developerName'), name: xmlValue(b, 'name') }));
+  const top = dropBlocks(xml, ['fields', 'childRelationships', 'recordTypeInfos', 'supportedScopes', 'namedLayoutInfos', 'actionOverrides', 'urls']);
+  const result = xmlBlocks(top, 'result')[0] ?? top;
+  return { name: xmlValue(result, 'name'), label: xmlValue(result, 'label'), labelPlural: xmlValue(result, 'labelPlural'), fields: fields.filter((f) => f.name), recordTypeInfos };
+}
+
+const masterDescribeCache = new Map();
+
+/**
+ * An object's labels in `language` (the org default), whatever the user's language. SOAP describeSObject with
+ * the LocaleOptions header (SOAP API Developer Guide: "Specifies the language of the labels returned"); REST
+ * describe only answers in the user's language. Returns null when it cannot be read.
+ */
+export function loadMasterDescribe(session, objectName, language) {
+  if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
+  const key = `${session.host}|${language}|${objectName}`;
+  const hit = masterDescribeCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = soapCall(session, 'partner', `<s:LocaleOptions><s:language>${language}</s:language></s:LocaleOptions>`, `<s:describeSObject><s:sObjectType>${objectName}</s:sObjectType></s:describeSObject>`)
+    .then(parseSoapDescribe)
+    .then((d) => (d.fields.length ? d : null))
+    .catch(() => null);
+  masterDescribeCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+/** readMetadata CustomObjectTranslation response → layout section translations [{ layout, section (master name), label }]. */
+export function parseSectionTranslations(xml) {
+  return xmlBlocks(xml, 'layouts').flatMap((b) => {
+    const layout = xmlValue(dropBlocks(b, ['sections']), 'layout');
+    return xmlBlocks(b, 'sections')
+      .map((s) => ({ layout, section: xmlValue(s, 'section'), label: xmlValue(s, 'label') }))
+      .filter((s) => s.section && s.label);
+  });
+}
+
+/** Validation rule messages in a CustomObjectTranslation: [{ name, errorMessage }]. */
+export function parseValidationTranslations(xml) {
+  return xmlBlocks(xml, 'validationRules')
+    .map((b) => ({ name: xmlValue(b, 'name'), errorMessage: xmlValue(b, 'errorMessage') }))
+    .filter((v) => v.name && v.errorMessage);
+}
+
+const sectionCache = new Map();
+
+/**
+ * Page layout section names translated into `language` for one object (Metadata API readMetadata
+ * CustomObjectTranslation "<Object>-<language>", as read in the dev org for SFTL_Widget__c-de). The
+ * Workbench Layout Section tree lists sections by their master name. Returns [] when it cannot be read.
+ */
+export function loadSectionTranslations(session, objectName, language) {
+  return loadObjectTranslation(session, objectName, language).then((t) => t.sections);
+}
+
+/**
+ * One object's CustomObjectTranslation in `language` (Metadata API readMetadata, cached): its layout
+ * section names and validation rule messages. Both are empty when it cannot be read (needs Modify Metadata
+ * or Modify All Data).
+ */
+export function loadObjectTranslation(session, objectName, language) {
+  const none = { sections: [], validationRules: [] };
+  if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(none);
+  const key = `${session.host}|${language}|${objectName}`;
+  const hit = sectionCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${objectName}-${language}</s:fullNames></s:readMetadata>`)
+    .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml) }))
+    .catch(() => none);
+  sectionCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+/**
+ * Describe + quick actions for one object. Returns null if the object is not visible.
+ * Its labels are in the user's language, so the cache keeps one copy per `language`.
+ */
+export function loadDescribe(session, objectName, { refresh = false, language = null } = {}) {
+  const key = `${session.host}|${language || ''}|${objectName}`;
+  const hit = describeCache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = (async () => {
+    const base = `/services/data/${API_VERSION}/sobjects/${encodeURIComponent(objectName)}`;
+    const [d, qa] = await Promise.all([
+      sfFetch(session, `${base}/describe`),
+      sfFetch(session, `${base}/quickActions`).catch(() => []),
+    ]);
+    return {
+      name: d.name,
+      label: d.label,
+      labelPlural: d.labelPlural,
+      custom: d.custom,
+      fields: d.fields.map((f) => ({
+        name: f.name,
+        label: f.label,
+        custom: f.custom,
+        type: f.type,
+        calculated: !!f.calculated, // formula field: its value is computed, not typed
+        autoNumber: !!f.autoNumber, // auto-number: Salesforce generates the value
+        inlineHelpText: f.inlineHelpText,
+        picklistValues: (f.picklistValues || []).map((p) => ({ label: p.label, value: p.value, active: p.active })),
+      })),
+      recordTypeInfos: (d.recordTypeInfos || []).map((rt) => ({ name: rt.name, developerName: rt.developerName, master: rt.master, recordTypeId: rt.recordTypeId })),
+      quickActions: (Array.isArray(qa) ? qa : []).map((a) => ({ label: a.label, name: a.name, type: a.type })),
+      // Related lists name a child relationship (relatedListApiName): which child object and lookup field.
+      childRelationships: (d.childRelationships || [])
+        .filter((c) => c.relationshipName && c.childSObject && c.field)
+        .map((c) => ({ childSObject: c.childSObject, field: c.field, relationshipName: c.relationshipName })),
+      // Org-built translation objects, e.g. Demo_Translations__c (not the standard *DataTranslation).
+      translationChildren: (d.childRelationships || [])
+        .filter((c) => c.relationshipName && /__c$/.test(c.childSObject) && /translat/i.test(c.childSObject))
+        .map((c) => ({ object: c.childSObject, relationship: c.relationshipName, label: null })),
+    };
+  })().catch((e) => {
+    // Cancelled or given up (issue #120): the object can be read, so the next read asks again.
+    if (session.signal?.aborted || e?.status === 408) describeCache.delete(key);
+    return null;
+  });
+  describeCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+// ---------- saving a Translation Workbench translation (issue #29) ----------
+// Metadata API upsertMetadata with a partial CustomObjectTranslation or Translations record: Salesforce merges it,
+// so only the entry sent changes (dev org, Dec 2026: the whole record read before and after differs only there,
+// even the same field's help text stays). Synchronous, no zip, no deploy to poll.
+// An empty value does not clear a translation, so there is no remove here.
+// Global and standard value set values (issue #103) save the same way through GlobalValueSetTranslation and
+// StandardValueSetTranslation "<value set>-<language>": one <valueTranslation> sent, the set's other values keep
+// their translations (dev org, Dec 2026). A master label not in the set is refused (FIELD_INTEGRITY_EXCEPTION).
+// Permission (dev org test user): Manage Translation alone is refused. Saving needs "Modify Metadata Through
+// Metadata API Functions" or Modify All Data; field items also need read access to the field.
+
+const LANGUAGE_CODE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
+const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const FREE_TEXT = new Set(['layout', 'section', 'value']);
+
+export const WORKBENCH_MESSAGES = {
+  noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
+  noField: 'Salesforce did not find this field for you. Either your user cannot read it (field-level security), or it was renamed or deleted: click Refresh org data.',
+  empty: 'Type a translation before saving.',
+  notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',
+  notKept: 'Salesforce accepted the save but did not keep it: this item is translated in another place. Use Go to translation.',
+};
+
+/**
+ * Where one translation lives. `kind` and its names:
+ * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
+ * recordType / quickAction / validationRule / webLink { object, name }, layoutSection { object, layout, section },
+ * globalQuickAction / customTab / customApplication { name } (these live in the Translations record),
+ * globalValueSetValue / standardValueSetValue { valueSet (API name), value (master label) }.
+ * Returns { type, fullName, xml (the upsert entry), read (record XML → current value or null) }.
+ * Throws an Error with plain words when the target is not one this can save.
+ */
+export function workbenchEntry(target, language, value = '') {
+  const t = target || {};
+  if (!LANGUAGE_CODE.test(language || '')) throw new Error('Pick a language.');
+  // Control characters are not allowed in XML 1.0: Salesforce would answer with a parse fault.
+  const val = (tag) => `<s:${tag}>${escapeXml(String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''))}</s:${tag}>`;
+  const name = (n) => `<s:name>${escapeXml(n)}</s:name>`;
+  const need = (...keys) => {
+    // Layout, section and picklist value are master labels (free text); the rest are API names.
+    for (const k of keys) if (typeof t[k] !== 'string' || !t[k] || (!FREE_TEXT.has(k) && !API_NAME.test(t[k]))) throw new Error(`Unexpected ${k} for a Workbench translation.`);
+  };
+  const named = (blocks, n, drop = []) => blocks.find((b) => xmlValue(dropBlocks(b, drop), 'name') === n);
+  // An untranslated entry reads as an XML comment (<label><!-- Widget --></label>): null. An entry that is not in
+  // the record at all: undefined (Salesforce ignored the save, e.g. a value of a global value set).
+  const own = (b, tag, drop = []) => (b == null ? undefined : xmlValue(dropBlocks(b, drop), tag));
+  const cot = (xml, read) => ({ type: 'CustomObjectTranslation', fullName: `${t.object}-${language}`, xml, read });
+  const tr = (xml, read) => ({ type: 'Translations', fullName: language, xml, read });
+  // Entries follow the Metadata API schema order (the value tag before <name>, except relationshipLabel).
+  const field = (tag) => cot(`<s:fields>${tag === 'relationshipLabel' ? name(t.field) + val(tag) : val(tag) + name(t.field)}</s:fields>`, (x) => own(named(xmlBlocks(x, 'fields'), t.field, ['picklistValues']), tag, ['picklistValues']));
+  const item = (block, tag) => cot(`<s:${block}>${val(tag)}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), tag));
+  const valueSetValue = (type) => {
+    need('valueSet', 'value');
+    return {
+      type,
+      fullName: `${t.valueSet}-${language}`,
+      xml: `<s:valueTranslation><s:masterLabel>${escapeXml(t.value)}</s:masterLabel>${val('translation')}</s:valueTranslation>`,
+      read: (x) => own(xmlBlocks(x, 'valueTranslation').find((v) => xmlValue(v, 'masterLabel') === t.value), 'translation'),
+    };
+  };
+  const global = (block) => tr(`<s:${block}>${val('label')}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), 'label'));
+  switch (t.kind) {
+    case 'fieldLabel': return need('object', 'field'), field('label');
+    case 'fieldHelp': return need('object', 'field'), field('help');
+    case 'relationshipLabel': return need('object', 'field'), field('relationshipLabel');
+    case 'picklistValue':
+      need('object', 'field', 'value');
+      return cot(
+        `<s:fields>${name(t.field)}<s:picklistValues><s:masterLabel>${escapeXml(t.value)}</s:masterLabel>${val('translation')}</s:picklistValues></s:fields>`,
+        (x) => {
+          const f = named(xmlBlocks(x, 'fields'), t.field, ['picklistValues']);
+          return own(xmlBlocks(f, 'picklistValues').find((p) => xmlValue(p, 'masterLabel') === t.value), 'translation');
+        }
+      );
+    case 'recordType': return need('object', 'name'), item('recordTypes', 'label');
+    case 'quickAction': return need('object', 'name'), item('quickActions', 'label');
+    case 'webLink': return need('object', 'name'), item('webLinks', 'label');
+    case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
+    case 'layoutSection':
+      need('object', 'layout', 'section');
+      return cot(
+        `<s:layouts><s:layout>${escapeXml(t.layout)}</s:layout><s:sections>${val('label')}<s:section>${escapeXml(t.section)}</s:section></s:sections></s:layouts>`,
+        (x) => {
+          const l = xmlBlocks(x, 'layouts').find((b) => xmlValue(dropBlocks(b, ['sections']), 'layout') === t.layout);
+          return own(xmlBlocks(l, 'sections').find((s) => xmlValue(s, 'section') === t.section), 'label');
+        }
+      );
+    case 'globalQuickAction': return need('name'), global('quickActions');
+    case 'customTab': return need('name'), global('customTabs');
+    case 'customApplication': return need('name'), global('customApplications');
+    case 'globalValueSetValue': return valueSetValue('GlobalValueSetTranslation');
+    case 'standardValueSetValue': return valueSetValue('StandardValueSetTranslation');
+    case 'flowText': return flowTextEntry(t, val, tr);
+    default: throw new Error('This kind of translation cannot be saved from the panel.');
+  }
+}
+
+// Flow text (issue #84): one element of a flow's entry in the Translations file of a language (`flowDefinitions`).
+// The file holds the flow's newest version only; the report lists a flow's text only when that is the active one.
+// Elements follow the Metadata API schema order, which is alphabetical (as sf retrieve writes them, dev org).
+const FLOW_SCREEN_TAGS = ['backButtonLabel', 'helpText', 'nextOrFinishButtonLabel', 'pauseButtonLabel', 'pausedText'];
+const FLOW_PARTS = {
+  version: ['label'],
+  screen: FLOW_SCREEN_TAGS,
+  screenField: ['fieldText', 'helpText', 'errorMessage'],
+  choice: ['choiceText', 'promptText', 'errorMessage'],
+  stage: ['label'],
+  customError: ['errorMessage'],
+};
+
+/**
+ * The Translations entry of one flow text. `t`: { kind: 'flowText', flow, part, tag, screen, field, name }:
+ * part version (the version label), screen (`screen`'s own text `tag`), screenField (`field` of `screen`), choice,
+ * stage and customError (`name`; a custom error on a record field also has `field`). Reads back the translation.
+ */
+function flowTextEntry(t, val, tr) {
+  const api = (k) => {
+    if (typeof t[k] !== 'string' || !API_NAME.test(t[k])) throw new Error(`Unexpected ${k} for a flow translation.`);
+    return escapeXml(t[k]);
+  };
+  const tags = FLOW_PARTS[t.part];
+  if (!tags || !tags.includes(t.tag)) throw new Error('This flow text cannot be saved.');
+  const flow = api('flow');
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  const nameTag = (k) => tag('name', api(k));
+  const flows = (inner) => tag('flowDefinitions', tag('flows', inner) + tag('fullName', flow));
+  const slotOf = (entry) => (entry === undefined ? undefined : entry?.translation ?? null);
+  const read = (pick) => (x) => {
+    const entry = parseFlowTranslations(x).get(t.flow);
+    return entry ? slotOf(pick(entry)) : undefined;
+  };
+  switch (t.part) {
+    case 'version':
+      // The version's label is in `flows` (parseFlowTranslations); the definition's own `label` is the flow's name.
+      return tr(flows(val('label')), read((e) => e.versionLabel ?? null));
+    case 'screen': {
+      const before = t.tag === 'backButtonLabel' || t.tag === 'helpText';
+      return tr(flows(tag('screens', before ? val(t.tag) + nameTag('screen') : nameTag('screen') + val(t.tag))), read((e) => (e.screens.has(t.screen) ? e.screens.get(t.screen)[t.tag] : undefined)));
+    }
+    case 'screenField': {
+      const inner = t.tag === 'errorMessage' ? nameTag('field') + tag('validationRule', val('errorMessage')) : val(t.tag) + nameTag('field');
+      return tr(flows(tag('screens', tag('fields', inner) + nameTag('screen'))), read((e) => {
+        const f = e.screens.get(t.screen)?.fields.get(t.field);
+        return f ? f[t.tag] : undefined;
+      }));
+    }
+    case 'choice': {
+      const inner = t.tag === 'choiceText' ? val('choiceText') + nameTag('name') : nameTag('name') + tag('userInput', t.tag === 'promptText' ? val('promptText') : tag('validationRule', val('errorMessage')));
+      return tr(flows(tag('choices', inner)), read((e) => (e.choices.has(t.name) ? e.choices.get(t.name)[t.tag] : undefined)));
+    }
+    case 'stage':
+      return tr(flows(tag('stages', val('label') + nameTag('name'))), read((e) => e.stages.get(t.name)));
+    case 'customError': {
+      if (t.field != null) api('field');
+      const key = `${t.name}|${t.field || ''}`;
+      return tr(flows(tag('customErrorMessages', tag('developerName', api('name')) + val('errorMessage') + (t.field ? tag('field', escapeXml(t.field)) : ''))), read((e) => e.customErrors.get(key)));
+    }
+  }
+}
+
+/** upsertMetadata response → nothing when it saved; throws an SfError (code: Salesforce's statusCode) when not. */
+export function checkUpsertResult(xml) {
+  const result = xmlBlocks(xml, 'result')[0];
+  if (result == null) throw new SfError(500, 'Salesforce did not answer the save.');
+  if (xmlValue(dropBlocks(result, ['errors']), 'success') === 'true') return;
+  const err = xmlBlocks(result, 'errors')[0] || '';
+  throw new SfError(400, (xmlValue(err, 'message') || 'Salesforce refused the save.').slice(0, 300), xmlValue(err, 'statusCode'));
+}
+
+/** Forgets the describes and section names read for org `host`: a saved Workbench translation changes them. */
+export function forgetOrgCaches(host) {
+  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
+}
+
+/** Salesforce's refusal of a Workbench read or save in plain words. */
+export function plainWorkbenchError(e) {
+  const code = e?.code || '';
+  // "use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions" (dev org).
+  if (code === 'INSUFFICIENT_ACCESS' || /ModifyMetadata/.test(e?.message || '')) return WORKBENCH_MESSAGES.noPermission;
+  // A field the user cannot read, or one that is gone: "In field: fullName - no CustomField named Obj.Field__c found" (dev org).
+  if (code === 'INVALID_CROSS_REFERENCE_KEY' && /CustomField/.test(e?.message || '')) return WORKBENCH_MESSAGES.noField;
+  if (code === 'INVALID_CROSS_REFERENCE_KEY') return WORKBENCH_MESSAGES.notFound;
+  // "Invalid picklist value: X in picklist value set translations: Set-fr", "The value set Set-fr doesn't exist
+  // and can't be translated." (dev org, value set translations).
+  if (code === 'FIELD_INTEGRITY_EXCEPTION' && /value set/i.test(e?.message || '')) return WORKBENCH_MESSAGES.notFound;
+  return e?.message || String(e);
+}
+
+const asWorkbenchError = (e) => {
+  if (e?.status === 401) return e;
+  return new SfError(e?.status || 400, plainWorkbenchError(e), e?.code || null);
+};
+
+/**
+ * The current translation of one target in each of `languages`, read fresh (readMetadata, 10 records a call).
+ * Returns { [language]: value, null (no translation) or undefined (not in the record) }; a language code
+ * that is not one is left out. Throws an SfError in plain words (no permission, …).
+ */
+export async function loadWorkbenchTranslations(session, target, languages) {
+  languages = (languages || []).filter((l) => LANGUAGE_CODE.test(l || ''));
+  const entries = languages.map((l) => workbenchEntry(target, l));
+  const out = {};
+  for (let i = 0; i < entries.length; i += 10) {
+    const part = entries.slice(i, i + 10);
+    const names = part.map((e) => `<s:fullNames>${escapeXml(e.fullName)}</s:fullNames>`).join('');
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${part[0].type}</s:type>${names}</s:readMetadata>`).catch((e) => {
+      throw asWorkbenchError(e);
+    });
+    const records = new Map(xmlBlocks(xml, 'records').map((r) => [xmlValue(r, 'fullName'), r]));
+    part.forEach((e, j) => (out[languages[i + j]] = records.has(e.fullName) ? e.read(records.get(e.fullName)) : undefined));
+  }
+  return out;
+}
+
+/**
+ * Saves one Translation Workbench translation, then reads it back from the org.
+ * Returns { language, saved, readBack } where `saved` is the value Salesforce now has; `readBack` is false
+ * when the save worked but the read-back failed (then `saved` is null).
+ */
+export async function saveWorkbenchTranslation(session, target, language, value) {
+  const text = String(value ?? '').trim();
+  if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
+  const e = workbenchEntry(target, language, text);
+  // Each kind has its own limit (workbenchLimits.js); object translations over it would be stored as is.
+  const limit = workbenchLimit(target);
+  if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
+  if (text.length > limit.max) throw new Error(limit.message);
+  try {
+    checkUpsertResult(await soapCall(session, 'metadata', '', `<s:upsertMetadata><s:metadata xsi:type="s:${e.type}"><s:fullName>${escapeXml(e.fullName)}</s:fullName>${e.xml}</s:metadata></s:upsertMetadata>`));
+  } catch (err) {
+    throw asWorkbenchError(err);
+  }
+  forgetOrgCaches(session.host);
+  let back;
+  try {
+    back = (await loadWorkbenchTranslations(session, target, [language]))[language];
+  } catch {
+    return { language, saved: null, readBack: false }; // saved: only the read-back failed
+  }
+  if (back === undefined) throw new SfError(400, WORKBENCH_MESSAGES.notKept);
+  return { language, saved: back, readBack: true };
+}
