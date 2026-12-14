@@ -46,6 +46,17 @@ test('#98: a tile label finds its related list by the list title link, inside sh
   assert.equal(relatedListApiNear(pathOf(widgets.dt)), 'SFTL_Widgets__r');
 });
 
+test('issue #2: the empty part of a list title bar (beside the title link) finds the list by its link', () => {
+  const widgets = relatedList('SFTL_Widgets__r', 'Account Widgets');
+  el('lst-related-list-container', {}, [relatedList('Opportunities', 'Opportunities').single, widgets.single]);
+  // An element on the title bar that is not the link itself (the h2's padding or count badge).
+  const h2 = widgets.single.children[0].shadowRoot.children[0].children[0].shadowRoot.children[0];
+  const badge = el('span', {}, []);
+  h2.children.push(badge);
+  badge.parent = h2;
+  assert.equal(relatedListApiNear(pathOf(badge)), 'SFTL_Widgets__r');
+});
+
 test('#98: the whole Related Lists component (two lists) or no list element gives no name', () => {
   const a = relatedList('Opportunities', 'Opportunities');
   const b = relatedList('AccountPartnersFrom', 'Partners');
