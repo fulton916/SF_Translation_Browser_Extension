@@ -193,7 +193,10 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     // issue #2). Null when not read: the web tabs are then taken from TabDefinition.
     queryAll(session, "SELECT DeveloperName, NamespacePrefix FROM CustomTab WHERE Type != 'customObject'", { tooling: true })
       .then((r) => r.map((t) => (t.NamespacePrefix ? `${t.NamespacePrefix}__${t.DeveloperName}` : t.DeveloperName)))
-      .catch(() => null),
+      .catch((e) => {
+        if (e?.status === 401 || session.signal?.aborted) throw e;
+        return null;
+      }),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
