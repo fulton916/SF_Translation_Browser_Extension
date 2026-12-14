@@ -1848,9 +1848,11 @@
         warnings.push(`Pick ${f.left.join(', ')} yourself.`);
       }
     }
+    let objectListed = false;
     if (p.object) {
       await waitFor(() => q('assocEntSelect') && q('assocEntSelect').options.length > 1, 8000).catch(() => null);
-      if (!(await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]))) {
+      objectListed = await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]);
+      if (!objectListed) {
         warnings.push(`Object "${p.objectLabel || p.object}" is not listed for ${p.componentLabel}.`);
       }
     }
@@ -1885,7 +1887,7 @@
     // The Object list counts too: set again after the component list changed, it falls back to its first option
     // ("Activité" for a Widget field in French, issue #2).
     const objectSet = () => {
-      if (!p.object) return true;
+      if (!p.object || !objectListed) return true; // not in the list: already said, nothing to wait for
       const sel = q('assocEntSelect');
       const o = sel?.selectedOptions?.[0];
       return !sel || sel.value === p.object || (!!o && !!p.objectLabel && norm(o.text) === norm(p.objectLabel));
@@ -1918,7 +1920,7 @@
     // A tree hit counts only while the Object list shows the target object: a section like "System
     // Information" is in every object's layouts, so a hit in the previous object's tree is not the row.
     const objectShown = () => {
-      if (!p.object) return true;
+      if (!p.object || !objectListed) return true; // not in the list: already said, nothing to wait for
       const sel = q('assocEntSelect');
       const o = sel?.selectedOptions?.[0];
       return !!sel && (sel.value === p.object || (!!o && !!p.objectLabel && norm(o.text) === norm(p.objectLabel)));
@@ -1940,6 +1942,14 @@
       const loaded = await waitFor(() => filtersShown() && !busy() && document.querySelector('.x-grid3-row'), 15000).then(() => quiet(), () => false);
       if (loaded === false && p.rowId) warnings.push('The language or aspect list changed on its own: check them before you translate.');
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
+      // A one-page grid can still show the previous object's rows when it is searched: once more after it settles
+      // (issue #2: 1 of 4 French runs missed "Account Widgets" with every list already right).
+      const onePage = () => !document.querySelector('#nextBtn:not(.x-item-disabled), #prevBtn:not(.x-item-disabled)');
+      if (!row && p.rows?.length && filtersShown() && onePage()) {
+        await sleep(1500);
+        await quiet();
+        row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, null);
+      }
       // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
       const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
       if (sameText > 1) warnings.push(`${sameText} rows on this page show this text: each belongs to another report, and other pages can have more. The first one is marked.`);
