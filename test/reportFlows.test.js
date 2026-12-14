@@ -264,7 +264,7 @@ test('flow rows: "what changed" keys hold across versions; the scope keeps them,
   assert.match(s.why, /Run Flows/);
 
   const csv = toCsv([fr.find((r) => r.name === 'Demo_Intake.Ask.Serial: Help Text')], { languageNames: { fr: 'French' }, pageOf: () => 'https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home' });
-  assert.equal(csv.slice(1).split('\r\n')[1], 'fr,French,Flow text,Flow Demo Intake,Demo_Intake.Ask.Serial: Help Text,<p>Printed under it.</p>,,https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home,');
+  assert.equal(csv.slice(1).split('\r\n')[1], 'fr,French,Flow text,Flow Demo Intake,Demo_Intake.Ask.Serial: Help Text,<p>Printed under it.</p>,,https://demo.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home,,');
 });
 
 // ---------- the report's reads ----------

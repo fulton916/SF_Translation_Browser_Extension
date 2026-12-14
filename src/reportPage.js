@@ -465,7 +465,7 @@ function filtered() {
   const rows = base.filter(
     (i) =>
       (!lang || i.language === lang) &&
-      (show === 'changed' ? !!cmp && !!i.change : show === 'all' || (show === 'missing') === !i.translated) &&
+      (show === 'changed' ? !!cmp && !!i.change : show === 'grammar' ? !!i.grammar?.missing.length : show === 'all' || (show === 'missing') === !i.translated) &&
       (!type || i.type === type) &&
       (!q || [i.objectLabel, i.object, i.name, i.master, i.translation].some((v) => String(v || '').toLowerCase().includes(q)))
   );
@@ -555,11 +555,17 @@ function translationCell(i, names) {
       b.title = 'Saved from this report and read back from Salesforce';
       td.append(b);
     }
+    if (i.grammar?.text) td.append(el('div', 'grammar', i.grammar.text));
+    td.append(...grammarBadge(i));
     return td;
   }
   if (i.translated !== false) return el('td');
   const target = saveTarget(i);
-  if (!target) return el('td', 'missing', 'Missing');
+  if (!target) {
+    const td = el('td', 'missing', 'Missing');
+    td.append(...grammarBadge(i));
+    return td;
+  }
   const key = rowKey(i);
   const td = el('td', 'edit');
   const box = el('textarea');
@@ -605,8 +611,22 @@ function translationCell(i, names) {
   });
   const line = el('div', 'edit-line');
   line.append(box, save);
-  td.append(line, count, msg);
+  td.append(line, count, ...grammarBadge(i), msg);
   return td;
+}
+
+/**
+ * Rename Tabs and Labels names (issue #21): a badge when the language asks for a gender or starts-with and none is
+ * saved. Salesforce builds articles (le/la, der/die/das) from them.
+ */
+function grammarBadge(i) {
+  const missing = i.grammar?.missing || [];
+  if (!missing.length) return [];
+  const b = el('span', 'badge warn', `No ${missing.join(' or ')} saved`);
+  b.title = i.translated
+    ? `Salesforce builds articles (le/la, der/die/das) from the ${missing.join(' and ')}. Go to translation opens Rename Tabs and Labels: pick it there, then Save.`
+    : `Without a name in this language, Salesforce shows its own name with its own ${missing.join(' and ')}, and builds articles (le/la, der/die/das) from them. Save the name on Rename Tabs and Labels with its ${missing.join(' and ')}.`;
+  return [b];
 }
 
 /** Draws one row's Translation and Go cells again, when the row is on the page. */

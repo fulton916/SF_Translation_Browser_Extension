@@ -81,6 +81,8 @@
     .row-msg:empty { display: none; }
     .row-msg.error { color: var(--risk); }
     .badge.ok { color: var(--good); border-color: var(--good); }
+    .badge.warn { color: var(--warn); border-color: var(--warn); }
+    td .grammar { color: var(--muted); font-size: 12px; }
   </style>
 </head>
 <body>
@@ -110,6 +112,7 @@
         <option value="missing" selected>Missing only</option>
         <option value="translated">Translated only</option>
         <option value="all">Missing and translated</option>
+        <option value="grammar">Renamed, no gender or starts-with saved</option>
         <option value="changed" disabled>Changed since the last run</option>
       </select>
       <select id="f-type" aria-label="Type"></select>

@@ -1408,8 +1408,9 @@ const asWorkbenchError = (e) => {
  * The current translation of one target in each of `languages`, read fresh (readMetadata, 10 records a call).
  * Returns { [language]: value, null (no translation) or undefined (not in the record) }; a language code
  * that is not one is left out. Throws an SfError in plain words (no permission, …).
+ * A Rename Tabs name (issue #21): `grammarOut`, when given, gets { [language]: renameGrammar } from the same records.
  */
-export async function loadWorkbenchTranslations(session, target, languages) {
+export async function loadWorkbenchTranslations(session, target, languages, grammarOut = null) {
   languages = (languages || []).filter((l) => LANGUAGE_CODE.test(l || ''));
   const entries = languages.map((l) => workbenchEntry(target, l));
   const out = {};
@@ -1420,7 +1421,11 @@ export async function loadWorkbenchTranslations(session, target, languages) {
       throw asWorkbenchError(e);
     });
     const records = new Map(xmlBlocks(xml, 'records').map((r) => [xmlValue(r, 'fullName'), r]));
-    part.forEach((e, j) => (out[languages[i + j]] = records.has(e.fullName) ? e.read(records.get(e.fullName)) : undefined));
+    part.forEach((e, j) => {
+      const record = records.get(e.fullName);
+      out[languages[i + j]] = record != null ? e.read(record) : undefined;
+      if (grammarOut && RENAME_KINDS.has(target?.kind)) grammarOut[languages[i + j]] = renameGrammar(record || '', target);
+    });
   }
   return out;
 }

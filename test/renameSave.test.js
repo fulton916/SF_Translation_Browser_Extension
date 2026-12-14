@@ -205,6 +205,8 @@ test('the panel editor finds the field key, shows each language, and saves one',
   assert.deepEqual(ed.languages.map((l) => l.code).sort(), ['de', 'fr']);
   assert.equal(ed.items[0].target.renameKey, 'account_number');
   assert.deepEqual(ed.items[0].values, { de: 'Kundennummer', fr: null });
+  // Issue #21: each translated language's gender and starts-with; a language without a name has none.
+  assert.deepEqual(ed.items[0].grammar, { de: { text: 'Gender: feminine', missing: [] } });
   assert.equal(ed.items[0].max, 80);
   const res = await saveWorkbenchEdit(session, ed.items[0].target, 'de', 'Kundennr.');
   assert.equal(res.saved, 'Kundennr.');
