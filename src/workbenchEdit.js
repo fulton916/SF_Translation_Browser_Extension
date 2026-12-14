@@ -19,7 +19,8 @@ const CUSTOM_FIELD = /__c$/;
  * The save target of one locator result, or null when the panel cannot save it (Override page, package
  * items, standard fields, standard apps). Pure, unit tested.
  * Result keys: field:Obj.Field, help:Obj.Field, rellist:Obj.Field (a related list title, issue #90),
- * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection.
+ * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection,
+ * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message).
  */
 export function workbenchTarget(r) {
   const g = r?.goto;
@@ -72,6 +73,12 @@ export function workbenchTarget(r) {
     }
     case 'vr':
       return g.componentLabel === 'Validation Error Message' && g.object ? ok({ kind: 'validationRule', object: g.object, name: g.rows?.[0] || '' }) : null;
+    case 'lf': {
+      // A lookup filter message (issue #17): lf:Obj.Field.error or lf:Obj.Field.info.
+      const [field, part] = after.split('.');
+      const tag = { error: 'errorMessage', info: 'informationalMessage' }[part];
+      return g.componentLabel === 'Lookup Filter' && tag && g.object === object ? ok({ kind: 'lookupFilter', object, field, tag }) : null;
+    }
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
