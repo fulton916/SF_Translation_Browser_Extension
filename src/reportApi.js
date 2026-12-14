@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, SfError } from './sfApi.js';
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadVerificationFields, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { layoutName, loadButtons } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
@@ -17,6 +17,7 @@ import {
   parseValueSetTranslation,
   labelItems,
   timelineItems,
+  verificationItems,
   objectItems,
   tabItems,
   valueSetItems,
@@ -169,7 +170,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, timelines, verificationFields] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -200,6 +201,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
       }),
     // Industries Timeline setup names (issue #31). An org without an Industries cloud has none: an empty list, no warning.
     loadTimelines(session, { refresh: true }).catch(soft('Timeline names')),
+    // Identity verification field labels (issue #26). An org without the feature has none: an empty list, no warning.
+    loadVerificationFields(session, { refresh: true }).catch(soft('Identity verification fields')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -220,7 +223,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
   const timelineRows = timelines ? codes.flatMap((c) => timelineItems(timelines, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows, timelineRows);
+  const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
+  const items = labelRows.concat(objectRows, fileRows.tabs, setRows, fileRows.flows, timelineRows, verificationRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 

@@ -41,6 +41,7 @@ export const ITEM_TYPE = {
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
+  VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
 
@@ -390,6 +391,30 @@ export function timelineItems(timelines, language) {
         translated: !!tr,
         translation: tr ? tr.Value : null,
         goto: wb({ component: 'Timeline Object Definition', row: t.MasterLabel, rows: [t.MasterLabel, t.DeveloperName] }),
+      };
+    });
+}
+
+/**
+ * Identity verification field labels (issue #26): one row per field with a Custom Field Label and language.
+ * `fields`: sfApi groupVerificationFields rows. A field without a Custom Field Label has no Translation Workbench row;
+ * package fields and inactive ones are left out.
+ */
+export function verificationItems(fields, language) {
+  return (fields || [])
+    .filter((f) => f?.Id && f.CustomFieldLabel && !f.NamespacePrefix && f.IsActive !== false)
+    .map((f) => {
+      const tr = (f.translations || []).find((x) => x.Language === language && x.Value);
+      return {
+        language,
+        type: ITEM_TYPE.VERIFICATION,
+        object: null,
+        objectLabel: f.process ? `Verification: ${f.process}` : null,
+        name: f.DeveloperName,
+        master: f.CustomFieldLabel,
+        translated: !!tr,
+        translation: tr ? tr.Value : null,
+        goto: wb({ component: 'Identity Verification Process Custom Field Label', row: f.CustomFieldLabel }),
       };
     });
 }
