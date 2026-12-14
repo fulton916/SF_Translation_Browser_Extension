@@ -306,6 +306,8 @@ async function report({ defs = DEFS, failFlow = false, fail = null, failDefs = f
       rows = defs;
     }
     else if (/FROM TabDefinition/.test(url)) rows = tabs;
+    // Tooling CustomTab: every tab of no object (issue #2).
+    else if (/FROM CustomTab /.test(url)) rows = tabs.filter((t) => t.IsCustom && !/^[A-Za-z]/.test(t.SobjectName || '')).map((t) => ({ DeveloperName: t.Name, NamespacePrefix: null }));
     return { ok: true, json: async () => ({ records: rows, done: true }) };
   };
   const steps = [];
@@ -341,14 +343,14 @@ test('no active flow and no web tab of its own: the Translations files are not r
 });
 
 test('a failed flow read is a warning, and a web tab of its own still reads the org default file for its master text', async () => {
-  const { out, posts } = await report({ failFlow: true, tabs: [{ Name: 'Demo_Help', Label: 'Help', IsCustom: true, SobjectName: null }] });
+  const { out, posts } = await report({ failFlow: true, tabs: [{ Name: 'Demo_Help', Label: 'Help', IsCustom: true, SobjectName: '000000000000000' }] });
   assert.deepEqual(posts.filter((p) => p[0] === 'Translations').map((p) => p[1]).sort(), ['de', 'en_US', 'fr']);
   assert.equal(out.warnings.filter((w) => /^Flow text not checked: no access/.test(w)).length, 1);
   assert.deepEqual([...new Set(out.items.map((i) => i.type))], [ITEM_TYPE.TAB]);
 });
 
 test('a failed Translations read names web tabs and flow text; a failed flow query is a warning of its own', async () => {
-  const tabs = [{ Name: 'Demo_Help', Label: 'Help', IsCustom: true, SobjectName: null }];
+  const tabs = [{ Name: 'Demo_Help', Label: 'Help', IsCustom: true, SobjectName: '000000000000000' }];
   const tr = await report({ tabs, fail: /^Translations$/ });
   assert.deepEqual(tr.out.warnings, ['Web tabs and flow text not checked: no access']);
   assert.equal(tr.out.items.length, 0);

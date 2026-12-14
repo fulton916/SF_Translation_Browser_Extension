@@ -25,7 +25,8 @@ async function run(options) {
     if (/FROM Organization/.test(url)) records = [{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US' }];
     else if (/FROM Translation$/.test(url)) records = ['fr', 'de', 'es'].map((Language) => ({ Language, IsActive: true }));
     else if (/FROM ExternalString$/.test(url)) records = [{ Id: '101000000000001AAA', Name: 'Demo_Bye', NamespacePrefix: null, Value: 'Bye', Language: 'en_US' }];
-    else if (/FROM TabDefinition/.test(url)) records = [{ Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: null }];
+    else if (/FROM TabDefinition/.test(url)) records = [{ Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: '000000000000000' }];
+    else if (/FROM CustomTab /.test(url)) records = [{ DeveloperName: 'Demo_Help', NamespacePrefix: null }];
     return { ok: true, json: async () => ({ records, done: true }) };
   };
   const out = await loadMissingTranslations({ host: `languages${++n}.my.salesforce.com`, sid: 's' }, options);
