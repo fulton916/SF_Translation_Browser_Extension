@@ -1870,8 +1870,8 @@
     await waitFor(() => q('setupEntSelect'), 10000);
     // A list changed before the page has loaded and built its grid is lost: the page kept its first component
     // (Action) while the list showed Field Set (dev org, French, Dec 2026, issue #18). This script starts at
-    // document_idle, which can be earlier.
-    await waitFor(() => document.readyState === 'complete' && document.querySelector('.x-grid3-hd-row'), 15000).catch(() => null);
+    // document_idle, which can be earlier. Both pages open on Action, whose grid shows within a second (dev org).
+    await waitFor(() => document.readyState === 'complete' && document.querySelector('.x-grid3-hd-row'), 5000).catch(() => null);
     await quiet();
     const warnings = [];
 
