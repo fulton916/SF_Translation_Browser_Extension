@@ -15,7 +15,7 @@ import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
-import { WORKBENCH_MESSAGES, saveWorkbenchTranslation } from './sfApi.js';
+import { WORKBENCH_MESSAGES, RENAME_KINDS, saveWorkbenchTranslation } from './sfApi.js';
 import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
@@ -680,7 +680,8 @@ async function saveOne(target, value) {
   if (target.kind === SAVE_KIND.WORKBENCH) {
     const res = await saveWorkbenchTranslation(session, target.target, target.language, value);
     if (!res.readBack) throw new Error('Saved, but the read-back did not return it. Run again to see it.');
-    if (res.saved == null) throw new Error(WORKBENCH_MESSAGES.notKept);
+    // A Rename Tabs name is in its object's record: no text read back means not shown yet, not saved elsewhere (#32).
+    if (res.saved == null) throw new Error(RENAME_KINDS.has(target.target?.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
     return { saved: res.saved, existing: null };
   }
   throw new Error('This row cannot be saved from the report.');
