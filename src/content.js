@@ -743,7 +743,7 @@
       );
       panel.append(actions);
     }
-    panel.append(myLanguage(), languagePicker(p.language, true));
+    panel.append(myLanguage(), languagePicker(p.language));
 
     const list = el('div', 'list');
     for (const r of rows) list.append(checkRow(r));
@@ -1258,15 +1258,18 @@
   let targetLang = '';
   let lastLanguage = null;
 
-  /** Defaults to the org's default language; English and every other language can be picked. */
-  // viewingFirst: "Check this page" lists the gaps of the language viewed, so Go to translation picks that one.
-  function languagePicker(language, viewingFirst = false) {
+  /**
+   * Defaults to the language the user views the page in, as the cards say ("Language: French (the language you
+   * are viewing now)"), else the org's default language; every other language can be picked. Issue #2: it was the
+   * org default, so a French user's Go to translation opened the English rows.
+   */
+  function languagePicker(language) {
     lastLanguage = language || null;
     const orgDefault = language?.orgDefault || '';
     const wrap = el('label', 'lang', 'Translate into ');
     const sel = el('select', 'lang-select');
-    for (const [text, code] of languageOptions(orgDefault, viewingFirst ? language?.user : null)) sel.append(new Option(text, code));
-    targetLang = (viewingFirst && language?.user) || orgDefault;
+    for (const [text, code] of languageOptions(orgDefault, language?.user || null)) sel.append(new Option(text, code));
+    targetLang = language?.user || orgDefault;
     sel.value = targetLang;
     sel.addEventListener('change', () => {
       targetLang = sel.value || '';
@@ -1879,7 +1882,15 @@
     }
     // The page can load the previous session's language and aspect after they were set (dev org, a new browser
     // profile: the grid showed another language's report descriptions, #138). Set them again if a list changed.
-    const filtersShown = () => (!langSet || q('langSelect')?.value === p.lang) && q('setupEntSelect')?.value === p.component && (!p.aspect || !q('aspectSelect') || q('aspectSelect').value === p.aspect);
+    // The Object list counts too: set again after the component list changed, it falls back to its first option
+    // ("Activité" for a Widget field in French, issue #2).
+    const objectSet = () => {
+      if (!p.object) return true;
+      const sel = q('assocEntSelect');
+      const o = sel?.selectedOptions?.[0];
+      return !sel || sel.value === p.object || (!!o && !!p.objectLabel && norm(o.text) === norm(p.objectLabel));
+    };
+    const filtersShown = () => (!langSet || q('langSelect')?.value === p.lang) && q('setupEntSelect')?.value === p.component && objectSet() && (!p.aspect || !q('aspectSelect') || q('aspectSelect').value === p.aspect);
     for (let i = 0; i < 2 && !filtersShown(); i++) {
       await quiet();
       if (langSet) await choose(q, 'langSelect', [p.lang]);
@@ -1888,6 +1899,10 @@
       if (p.messageDefPart) {
         await choose(q, 'messageDefSelect', [p.messageDef].filter(Boolean), [p.messageDefLabel]);
         await choose(q, 'messageDefCompSelect', [p.messageDefPart]);
+      }
+      if (p.object && !objectSet()) {
+        await waitFor(() => q('assocEntSelect') && q('assocEntSelect').options.length > 1, 5000).catch(() => null);
+        await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]);
       }
       if (p.aspect) await choose(q, 'aspectSelect', [p.aspect]);
     }
