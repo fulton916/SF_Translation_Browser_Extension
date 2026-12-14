@@ -137,6 +137,9 @@ export function parseObjectTranslation(body) {
     caseValues: caseValues(dropBlocks(body, ['fields'])),
     // The object's name grammar (issue #21): null when none is saved.
     grammar: { gender: text(top, 'gender'), startsWith: text(top, 'startsWith') },
+    // A custom object's Name field label ("Record Name" on Rename Tabs and Labels, issue #11). Untranslated it
+    // holds only a comment with the master text (dev org: `<nameFieldLabel><!-- Widget Name --></nameFieldLabel>`).
+    nameFieldLabel: slot(top, 'nameFieldLabel'),
     fields: blocks(body, 'fields').map((b) => {
       const own = dropBlocks(b, ['picklistValues', 'caseValues']);
       return {
@@ -222,7 +225,7 @@ export const isOwnItem = (apiName) => !namespaceOf(apiName);
  * label (the file's comment holds the button's API name, not its label). `activeRules`: Set of "Object.Name" (null: not
  * known, every rule counts); the message of an inactive rule never shows. `ownLayouts`: Set of names of the org's own layouts.
  */
-export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, ownLayouts = new Set() }) {
+export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, ownLayouts = new Set(), nameLabel = null, labelPlural = null }) {
   if (!translation) return [];
   const label = objectLabel || object;
   const masterField = (name) => master?.fields?.find((f) => f.name === name) || null;
@@ -231,6 +234,8 @@ export function objectItems({ object, objectLabel = null, language, translation,
     const t = (typeof found === 'string' ? found : found?.translation) || null;
     return { language, type, object, objectLabel: label, name, master: masterText ?? '', translated: !!t, translation: t, goto };
   };
+  // German lists every grammatical case: the Nominative plural is the tab's text.
+  const plural = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
   const out = [];
   for (const f of translation.fields || []) {
     if (!f.name || !isOwnItem(f.name)) continue;
@@ -317,10 +322,18 @@ export function objectItems({ object, objectLabel = null, language, translation,
         wb({ component: 'Button and Link Label', object, objectLabel: label, row: b.name }))
     );
   }
+  // A custom object's Name field label (issue #11): Rename Tabs and Labels → Custom Tabs → Edit shows it as
+  // "Record Name" on the object's own page, as the lookup card does (locator.js fieldLabelResult). Objects without
+  // a tab are listed there too, by their plural (dev org, Dec 2026: "ZZ Regions" under Custom Tabs). The org
+  // default file has none (dev org, SFTL_Widget__c-en_US): the master text is the comment in this language's file,
+  // else `nameLabel` (recordNameMaster: the comment in another language's file), else the API name.
+  if (/__c$/.test(object) && translation.nameFieldLabel) {
+    const nameMaster = master?.nameFieldLabel?.translation || translation.nameFieldLabel.master || master?.nameFieldLabel?.master || nameLabel || 'Name';
+    const tabLabel = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || labelPlural || label;
+    out.push(item(ITEM_TYPE.FIELD_LABEL, `${object}.Name`, nameMaster, translation.nameFieldLabel, { page: 'rename', object, custom: true, tabLabel, recordName: true, recordNameLabel: nameMaster }));
+  }
   // A custom object's tab shows its plural name: translated when any of its name forms is (Rename Tabs and Labels).
   if (hasTab && (translation.caseValues || []).length) {
-    // German lists every grammatical case: the Nominative plural is the tab's text.
-    const plural = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
     const tabMaster = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || label;
     const tabText = plural(translation.caseValues)?.translation || translation.caseValues.find((c) => c.value?.translation)?.value.translation || null;
     const tab = item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true });
@@ -328,6 +341,12 @@ export function objectItems({ object, objectLabel = null, language, translation,
   }
   return out;
 }
+
+/**
+ * A custom object's Record Name master text (issue #11), from its parsed language files: the first comment, which
+ * an untranslated `<nameFieldLabel>` holds. Null when every language has it translated. Pure.
+ */
+export const recordNameMaster = (translations) => (translations || []).map((t) => t?.nameFieldLabel?.master).find(Boolean) || null;
 
 // ---------- renamed standard objects and fields (issue #83) ----------
 // Rename Tabs and Labels keeps a standard object's or field's new name in the object's CustomObjectTranslation

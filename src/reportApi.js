@@ -21,6 +21,7 @@ import {
   explanationItems,
   verificationItems,
   objectItems,
+  recordNameMaster,
   tabItems,
   valueSetItems,
   isOwnItem,
@@ -271,6 +272,7 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
   ].sort();
   const withTab = new Set((org.tabs || []).filter((t) => t.IsCustom && t.SobjectName).map((t) => t.SobjectName));
   const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
+  const pluralOf = new Map((org.objects || []).map((o) => [o.name, o.labelPlural]));
   // The org default file of a rename-only object was read by the probe already.
   const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
   const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => part('objects', `object translations ${d} of ${n}`)).catch(
@@ -291,9 +293,11 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
     );
     for (const o of objects) {
       const master = masters.get(o);
+      const translations = new Map(codes.map((c) => [c, parseObjectTranslation(objectXml[`${o}-${c}`])]));
+      const nameLabel = recordNameMaster([...translations.values()]);
       for (const c of codes) {
-        const translation = parseObjectTranslation(objectXml[`${o}-${c}`]);
-        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, ownLayouts }));
+        const translation = translations.get(c);
+        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, ownLayouts, nameLabel, labelPlural: pluralOf.get(o) }));
         items.push(...renamedItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, fieldNames: fieldNames.get(o) }));
       }
     }
