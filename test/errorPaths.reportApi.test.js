@@ -21,7 +21,9 @@ const QUERIES = [
   [/FROM Organization/, [{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US' }]],
   [/FROM Translation$/, [{ Language: 'fr', IsActive: true }]],
   [/FROM ExternalString$/, [{ Id: '101000000000001AAA', Name: 'Demo_Bye', NamespacePrefix: null, Value: 'Bye', Language: 'en_US' }]],
-  [/FROM TabDefinition/, [{ Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: null }]],
+  // A web tab: Salesforce sends SobjectName '000000000000000', not null (dev org, Dec 2026, issue #2).
+  [/FROM TabDefinition/, [{ Name: 'Demo_Help', Label: 'Help Desk', IsCustom: true, SobjectName: '000000000000000' }]],
+  [/FROM CustomTab /, [{ DeveloperName: 'Demo_Help', NamespacePrefix: null }]],
   [/FROM GlobalValueSet /, [{ DeveloperName: 'Demo_Region', MasterLabel: 'Region' }]],
 ];
 const restFail = (status, message) => ({ ok: false, status, text: async () => JSON.stringify([{ message, errorCode: 'X' }]) });

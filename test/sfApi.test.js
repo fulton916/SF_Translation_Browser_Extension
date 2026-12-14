@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { soqlLike, loadLabelTranslations, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds } from '../src/sfApi.js';
+import { soqlLike, loadLabelTranslations, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject } from '../src/sfApi.js';
 
 test('soqlLike escapes quotes, backslash, % and _', () => {
   assert.equal(soqlLike(String.raw`it's 50%_x\y`), String.raw`it\'s 50\%\_x\\y`);
@@ -230,4 +230,14 @@ test('#23: the Translations tab is found by its title key in the page metadata, 
   assert.deepEqual(ids, ['flexipage_tab2']);
   assert.match(urls[0], /FROM FlexiPage WHERE DeveloperName = 'sftl_product_record_page'/);
   assert.deepEqual(await loadTranslationsTabIds(session, 'not-a-page', []), []);
+});
+
+test('tabObject: an object tab names its object; web and Lightning component tabs name none (issue #2)', () => {
+  // TabDefinition.SobjectName as the dev org sends it (Dec 2026): never empty.
+  assert.equal(tabObject('Account'), 'Account');
+  assert.equal(tabObject('SFTL_Widget__c'), 'SFTL_Widget__c');
+  assert.equal(tabObject('000000000000000'), null); // web tab
+  assert.equal(tabObject('0Rbaj000006bo8r'), null); // Lightning component tab
+  assert.equal(tabObject(null), null);
+  assert.equal(tabObject(''), null);
 });

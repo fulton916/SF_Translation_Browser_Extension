@@ -109,6 +109,16 @@ async function sfErrorFrom(res) {
   return new SfError(res.status, String(msg).slice(0, 300), code);
 }
 
+/**
+ * The object a TabDefinition row's tab shows, or null for a tab of no object (web, Visualforce, Lightning
+ * component or page tab). Salesforce does not leave SobjectName empty there (dev org, Dec 2026, issue #2): a web
+ * tab has '000000000000000' and a Lightning component tab the Id of its component (0Rb…). Object names never
+ * start with a digit. Pure, unit tested.
+ */
+export function tabObject(sobjectName) {
+  return sobjectName && !/^\d/.test(sobjectName) ? sobjectName : null;
+}
+
 export async function queryAll(session, soql, { tooling = false } = {}) {
   const base = `/services/data/${API_VERSION}${tooling ? '/tooling' : ''}/query/?q=`;
   let page = await sfFetch(session, base + encodeURIComponent(soql));
@@ -144,7 +154,7 @@ const ORG_SOURCES = {
   },
   tabs: {
     what: 'Tabs',
-    load: (s) => queryAll(s, 'SELECT Name, Label, IsCustom, SobjectName FROM TabDefinition'),
+    load: (s) => queryAll(s, 'SELECT Name, Label, IsCustom, SobjectName FROM TabDefinition').then((rows) => rows.map((t) => ({ ...t, SobjectName: tabObject(t.SobjectName) }))),
   },
   apps: {
     what: 'Apps',
