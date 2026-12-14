@@ -743,7 +743,7 @@
       );
       panel.append(actions);
     }
-    panel.append(myLanguage(), languagePicker(p.language, true));
+    panel.append(myLanguage(), languagePicker(p.language));
 
     const list = el('div', 'list');
     for (const r of rows) list.append(checkRow(r));
@@ -1258,15 +1258,18 @@
   let targetLang = '';
   let lastLanguage = null;
 
-  /** Defaults to the org's default language; English and every other language can be picked. */
-  // viewingFirst: "Check this page" lists the gaps of the language viewed, so Go to translation picks that one.
-  function languagePicker(language, viewingFirst = false) {
+  /**
+   * Defaults to the language the user views the page in, as the cards say ("Language: French (the language you
+   * are viewing now)"), else the org's default language; every other language can be picked. Issue #2: it was the
+   * org default, so a French user's Go to translation opened the English rows.
+   */
+  function languagePicker(language) {
     lastLanguage = language || null;
     const orgDefault = language?.orgDefault || '';
     const wrap = el('label', 'lang', 'Translate into ');
     const sel = el('select', 'lang-select');
-    for (const [text, code] of languageOptions(orgDefault, viewingFirst ? language?.user : null)) sel.append(new Option(text, code));
-    targetLang = (viewingFirst && language?.user) || orgDefault;
+    for (const [text, code] of languageOptions(orgDefault, language?.user || null)) sel.append(new Option(text, code));
+    targetLang = language?.user || orgDefault;
     sel.value = targetLang;
     sel.addEventListener('change', () => {
       targetLang = sel.value || '';
@@ -1845,9 +1848,11 @@
         warnings.push(`Pick ${f.left.join(', ')} yourself.`);
       }
     }
+    let objectListed = false;
     if (p.object) {
       await waitFor(() => q('assocEntSelect') && q('assocEntSelect').options.length > 1, 8000).catch(() => null);
-      if (!(await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]))) {
+      objectListed = await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]);
+      if (!objectListed) {
         warnings.push(`Object "${p.objectLabel || p.object}" is not listed for ${p.componentLabel}.`);
       }
     }
@@ -1879,7 +1884,15 @@
     }
     // The page can load the previous session's language and aspect after they were set (dev org, a new browser
     // profile: the grid showed another language's report descriptions, #138). Set them again if a list changed.
-    const filtersShown = () => (!langSet || q('langSelect')?.value === p.lang) && q('setupEntSelect')?.value === p.component && (!p.aspect || !q('aspectSelect') || q('aspectSelect').value === p.aspect);
+    // The Object list counts too: set again after the component list changed, it falls back to its first option
+    // ("Activité" for a Widget field in French, issue #2).
+    const objectSet = () => {
+      if (!p.object || !objectListed) return true; // not in the list: already said, nothing to wait for
+      const sel = q('assocEntSelect');
+      const o = sel?.selectedOptions?.[0];
+      return !sel || sel.value === p.object || (!!o && !!p.objectLabel && norm(o.text) === norm(p.objectLabel));
+    };
+    const filtersShown = () => (!langSet || q('langSelect')?.value === p.lang) && q('setupEntSelect')?.value === p.component && objectSet() && (!p.aspect || !q('aspectSelect') || q('aspectSelect').value === p.aspect);
     for (let i = 0; i < 2 && !filtersShown(); i++) {
       await quiet();
       if (langSet) await choose(q, 'langSelect', [p.lang]);
@@ -1888,6 +1901,10 @@
       if (p.messageDefPart) {
         await choose(q, 'messageDefSelect', [p.messageDef].filter(Boolean), [p.messageDefLabel]);
         await choose(q, 'messageDefCompSelect', [p.messageDefPart]);
+      }
+      if (p.object && !objectSet()) {
+        await waitFor(() => q('assocEntSelect') && q('assocEntSelect').options.length > 1, 5000).catch(() => null);
+        await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]);
       }
       if (p.aspect) await choose(q, 'aspectSelect', [p.aspect]);
     }
@@ -1923,8 +1940,16 @@
       // By Id alone when the row text is not known (a report read failed in another language, #138).
       // By Id only while the lists show this row's filters: a stale grid holds the same Id under another aspect.
       const loaded = await waitFor(() => filtersShown() && !busy() && document.querySelector('.x-grid3-row'), 15000).then(() => quiet(), () => false);
-      if (loaded === false && p.rowId) warnings.push('The language or aspect list changed on its own: check them before you translate.');
+      if (loaded === false && p.rowId) warnings.push('A list on this page changed on its own: check the language, object and aspect before you translate.');
       row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
+      // A one-page grid can still show the previous object's rows when it is searched: once more after it settles
+      // (issue #2: 1 of 4 French runs missed "Account Widgets" with every list already right).
+      const onePage = () => !document.querySelector('#nextBtn:not(.x-item-disabled), #prevBtn:not(.x-item-disabled)');
+      if (!row && p.rows?.length && filtersShown() && onePage()) {
+        await sleep(1500);
+        await quiet();
+        row = await findGridRow(p.rows, p.rowMatch === 'richText' ? richTextMatcher(p.rows) : null, p.rowWith || null, loaded === false ? null : p.rowId || null);
+      }
       // A bucket field, formula or chart title has no Id to tell rows of the same text apart (#138).
       const sameText = row && !p.rowId && SAME_TEXT_COMPONENTS.has(p.component) ? sameTextRows(row) : 0;
       if (sameText > 1) warnings.push(`${sameText} rows on this page show this text: each belongs to another report, and other pages can have more. The first one is marked.`);
