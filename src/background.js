@@ -532,6 +532,9 @@ function logLookup(text, url, hints, result) {
 }
 
 // batch: one text of "Check this page", which skips record data, so Data Translation is not read.
+// Orgs whose Decision Explainer templates could not be read (issue #25): host → when.
+const explanationUnread = new Map();
+
 async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
   let objects = contextObjects(urls, hints);
@@ -858,8 +861,10 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   // Nothing confirmed: a Decision Explainer message is searched too (issue #25). An explanation can show on any page
   // an Industries app builds, its tokens filled in. One cached read per org.
-  if (orgWide && !explanationTemplates && needle) {
-    explanationTemplates = await readExplanationTemplates();
+  // Not warned here: on an unrelated page a failed read only means no card. A failure is kept 5 minutes, so lookups
+  // in an org whose templates cannot be read do not try again each time.
+  if (orgWide && !explanationTemplates && needle && (refresh || !(Date.now() - (explanationUnread.get(session.host) || 0) < 300000))) {
+    explanationTemplates = await loadExplanationTemplates(session, { refresh }).catch(() => (explanationUnread.set(session.host, Date.now()), null));
     if (explanationTemplates?.length) {
       input.org = { ...input.org, explanationTemplates };
       located = locate(input);

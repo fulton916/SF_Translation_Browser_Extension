@@ -56,6 +56,9 @@ test('#25: explanationMatch: as typed, tokens filled in, and a message too short
   assert.equal(explanationMatch('{Reason}.', 'Anything at all.'), null);
   assert.equal(explanationMatch('{Reason}.', '{Reason}.'), 'typed');
   assert.equal(explanationMatch('Income check passed.', 'Income check passed.'), 'typed');
+  // A message ending in a token in parentheses: "(18)" is no record count here.
+  assert.equal(explanationMatch('The applicant is below the minimum age ({MinimumAge})', 'The applicant is below the minimum age (18)'), 'filled');
+  assert.equal(explanationMatch('Accounts checked (2)', 'Accounts checked (2)'), 'typed');
   assert.equal(explanationMatch('', 'x'), null);
   assert.equal(explanationMatch(null, 'x'), null);
 });

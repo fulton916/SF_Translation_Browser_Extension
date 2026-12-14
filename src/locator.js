@@ -2467,8 +2467,10 @@ const RESULT_WORDS = { Passed: 'passed', Failed: 'failed', NoResult: 'no result'
  * outside its tokens are fewer than 8 letters is matched as typed only: "{Reason}" alone would match any text.
  */
 export function explanationMatch(message, text) {
-  const m = normalize(message);
-  const t = normalize(text);
+  // Not normalize(): it drops a trailing "(18)" as a record count, and a message can end in "({MinimumAge})".
+  const norm = (s) => String(s ?? '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+  const m = norm(message);
+  const t = norm(text);
   if (!m || !t) return null;
   if (m === t) return 'typed';
   const parts = m.split(EXPLANATION_TOKEN);
