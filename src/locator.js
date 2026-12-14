@@ -516,6 +516,7 @@ export const WB_COMPONENT = {
   'Pipeline Inspection Metric Configuration': 'PipelineInspMetricConfig',
   'Forecasting Column Definition': 'ForecastingColumnDefinition',
   'Timeline Object Definition': 'TimelineObjectDefinition',
+  'Product Specification Type': 'ProductSpecificationType',
   'Identity Verification Process Custom Field Label': 'IdentityVerificationProcFld',
   // Reports and dashboards (#138, dev org).
   Report: 'Report',
@@ -2380,6 +2381,74 @@ function addVerificationResults(org, needle, hints, results, add) {
   return true;
 }
 
+// ---------- Product specification types (issue #27) ----------
+
+/**
+ * True on Setup → Product Specification Type (Lightning Setup, or its classic frame: key prefix 7zi), where the
+ * Label column is each type's name (Health Cloud org, Dec 2026).
+ */
+export function isSpecTypeSetupPage(urls = []) {
+  return urls.filter(Boolean).some((u) => {
+    try {
+      const { host, pathname } = new URL(u);
+      if (pathname.startsWith('/lightning/setup/ProductSpecificationType/')) return true;
+      return /\.(salesforce-setup|my\.salesforce)\.com$/.test(host) && /^\/7zi(\w{12}(\w{3})?)?(\/|$)/.test(pathname);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * A product specification type's name (Product Catalog Management, Setup → Product Specification Type): its
+ * Workbench row (Product Specification Type, one column: the name). `shown`: the language whose translation is the
+ * text, or null for the name as typed.
+ */
+function specTypeResult(org, t, shown, confidence, onSetupPage) {
+  const wb = workbench(org, { component: 'Product Specification Type', row: t.MasterLabel, rows: [t.MasterLabel, t.DeveloperName], pkg: t.NamespacePrefix || null });
+  const langs = (t.translations || []).filter((x) => x.Value).map((x) => x.Language);
+  const notes = [langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.'];
+  const mine = org.userLanguage && (t.translations || []).find((x) => x.Language === org.userLanguage && x.Value);
+  if (shown) notes.unshift(`The text is this row's ${languageName(shown)} translation.`);
+  // Health Cloud org, Dec 2026: Setup → Product Specification Type showed the name as typed to a French user whose
+  // language had a translation.
+  else if (onSetupPage && mine && normalize(mine.Value) !== normalize(t.MasterLabel)) {
+    notes.unshift(`This Setup page shows the name as typed, not its ${languageName(org.userLanguage)} translation "${mine.Value}".`);
+  }
+  if (!onSetupPage) notes.unshift('Same words as this product specification type\'s name.');
+  return {
+    key: `spectype:${t.Id}`,
+    ...wb,
+    confidence,
+    title: `Product specification type: ${t.MasterLabel}`,
+    subtitle: `Product Catalog Management (Setup → Product Specification Type, API name ${t.DeveloperName})`,
+    copy: t.MasterLabel,
+    notes,
+  };
+}
+
+/**
+ * The product specification types whose name, or a translation of it, is the text. On their Setup page the match
+ * is confirmed; elsewhere it is the same words (another page may show the type's name, or a record type with the
+ * same name: the Health Cloud org names each type's Product record type alike).
+ */
+function addSpecTypeResults(org, needle, pageUrls, add) {
+  const onSetupPage = isSpecTypeSetupPage(pageUrls);
+  const confidence = onSetupPage ? 'confirmed' : 'exact';
+  const list = (org.specTypes || []).filter((t) => t.MasterLabel);
+  const byName = list.filter((t) => normalize(t.MasterLabel) === needle);
+  if (byName.length) {
+    for (const t of byName) add(specTypeResult(org, t, null, confidence, onSetupPage));
+    return;
+  }
+  for (const t of list) {
+    const tr = (t.translations || []).find((x) => x.Value && normalize(x.Value) === needle);
+    // A user viewing the org's default language sees names as typed: another language's translation is a coincidence.
+    const coincidence = tr && org.userLanguage && org.userLanguage === org.defaultLanguage && tr.Language !== org.userLanguage;
+    if (tr) add(specTypeResult(org, t, tr.Language, coincidence ? 'partial' : confidence, onSetupPage));
+  }
+}
+
 // ---------- In-App Guidance (issue #139) ----------
 
 // The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
@@ -3403,6 +3472,10 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       if (mt) add(appResult(org, app, mt));
     }
 
+    // 4b. Product specification type names (issue #27): read on their Setup pages, or org-wide when nothing else
+    // on the page confirmed the text (background.js).
+    if (org.specTypes) addSpecTypeResults(org, needle, pageUrls, add);
+
     // 5. Validation rule messages (org-wide)
     for (const vr of org.validationRules || []) {
       const mt = matchType(needle, vr.ErrorMessage);
@@ -3742,7 +3815,8 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     const ownMetadata = (r) =>
       ['exact', 'confirmed'].includes(r.confidence) &&
       ([...own].some((o) => new RegExp(`^(field|help|picklist|rt|qa):${o}\\.`).test(r.key)) || (r.key.startsWith('vr:') && own.has(r.goto?.object)));
-    if (!(inObjectManager && results.some(ownMetadata))) add(setupTextResult());
+    const specTypeName = results.some((r) => r.key.startsWith('spectype:') && r.confidence === 'confirmed');
+    if (!(inObjectManager && results.some(ownMetadata)) && !specTypeName) add(setupTextResult());
   }
 
   const idx = org.orgIndex;

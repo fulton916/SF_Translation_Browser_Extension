@@ -579,6 +579,38 @@ export function loadTimelines(session, { refresh = false } = {}) {
 }
 
 /**
+ * ProductSpecificationType rows + ProductSpecificationTypeLocalization rows → [{ Id, DeveloperName, MasterLabel,
+ * NamespacePrefix, translations: [{ Language, Value }] }]. A localization row translates the type's name (Health
+ * Cloud org, Dec 2026: ParentId, Language, Value; an API insert shows in Translation Workbench). Pure.
+ */
+export function groupSpecTypes(types, local) {
+  return (types || []).map((t) => ({ ...t, translations: (local || []).filter((l) => l.ParentId === t.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
+}
+
+const specTypeCache = new Map();
+
+/**
+ * The product specification types (Product Catalog Management, Setup → Product Specification Type) with every
+ * translation of their names (Translation Workbench → Product Specification Type), issue #27. REST answers (Health
+ * Cloud org, Dec 2026). An org without Product Catalog Management has no such object (Developer Edition: "not
+ * supported"): an empty list.
+ */
+export function loadSpecTypes(session, { refresh = false } = {}) {
+  const none = (e) => {
+    if (e?.status === 401) throw e;
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
+    throw e;
+  };
+  return cached(specTypeCache, session.host, refresh, async () => {
+    const types = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM ProductSpecificationType').catch(none);
+    if (!types.length) return [];
+    // Types read but their translations refused: an error (the caller warns), not every name untranslated.
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ProductSpecificationTypeLocalization');
+    return groupSpecTypes(types, local);
+  });
+}
+
+/**
  * IdentityVerificationProcFld rows (with their search step and verification process) + their Localization rows →
  * [{ Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldName, FieldType, IsActive, NamespacePrefix, step, process,
  * object, translations: [{ Language, Value }] }]. A localization row translates the field's Custom Field Label
