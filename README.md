@@ -56,7 +56,7 @@ Log in to Salesforce. Your user needs:
   without one of these two. Salesforce requires View Setup and Configuration and View Roles and Role Hierarchy with
   Modify Metadata. It is needed:
   - To save a Translation Workbench translation in the panel (field labels, help text, picklist values, record types,
-    actions, validation messages, page layout sections, custom tabs, apps). Field items also need read access to that
+    actions, validation messages, lookup filter messages, page layout sections, custom tabs, apps). Field items also need read access to that
     field (field-level security). Without the permission, the panel says which one is missing and nothing is saved.
     Tested on a Developer Edition org with a Minimum Access user.
   - To search page layouts and screen flows org-wide.
@@ -115,7 +115,7 @@ passed. **Cancel** stops the report. One read that gets no answer for 5 minutes 
 To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
-messages of active validation rules, page layout sections, object quick actions, buttons and links, tabs, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, tabs, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, global quick actions, and help texts of standard fields.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
@@ -173,7 +173,7 @@ The report lists missing translations by default. **Show** switches to translate
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
-the org's own: custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, layout
+the org's own: custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, lookup filter messages, layout
 sections, quick actions, buttons and links, web tabs, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
@@ -193,7 +193,7 @@ read the same parts of the org; otherwise the card says why it is not compared. 
 **Only what [language] users can see** hides rows that no active user with that language (or one of its regional variants,
 such as French (Canada) for French) can see. It reads their profiles,
 permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
-labels, help texts, picklist values and related list labels need Read on the field, and validation messages need Create or Edit on
+labels, help texts, picklist values and related list labels need Read on the field, and validation and lookup filter messages need Create or Edit on
 the object. Record types and renamed standard objects need Read on the object, and renamed standard fields Read on the field: a record shows its record type's name to everyone who can read it, whether or not
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
@@ -242,7 +242,7 @@ To test a language, switch to it first (**Switch my language**), then check the 
 ### Edit a Translation Workbench translation in the panel
 
 1. On a Translation Workbench card (custom field label or help text, related list title, picklist value, record type,
-   action, validation message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
+   action, validation message, lookup filter message, page layout section, custom tab, app), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
    Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
@@ -282,7 +282,7 @@ first.
 |---|---|
 | Field label, web tab label, app label, global value set value | 40 |
 | Related list label, record type, layout section, action label, Rename Tabs and Labels name | 80 |
-| Picklist value (custom field or standard picklist), flow version name, flow stage label, flow custom error message | 255 |
+| Picklist value (custom field or standard picklist), lookup filter message, flow version name, flow stage label, flow custom error message | 255 |
 | Button and link label | 240 |
 | Help text | 510 |
 | Validation error message | 765 |
@@ -357,6 +357,7 @@ This is the core rule set, coded in [src/locator.js](src/locator.js).
 | Record type | **Translation Workbench** → Record Type | Yes (current object) |
 | Quick action | **Translation Workbench** → Action; feed actions (`FeedItem.*`, e.g. New Note, Post) and standard global actions (NewTask, NewContact, NewCase, NewEvent, LogACall…) are Salesforce text: TW → Action does not list them | Yes (current object) |
 | Validation error message | **Translation Workbench** → Validation Error Message | Yes (all objects, master message). Confirmed when you point at the error message under a field (`.slds-form-element__help`) and an active rule of that object has this message. Viewing a language other than the org default, a message under a field that matches no master message gives that object's active rules whose error location is that field (`ErrorDisplayField`, which Salesforce returns as the API name or as the field label): confirmed when the rule's translation in that language (CustomObjectTranslation) is the text, otherwise listed from the page area (the text can also be Salesforce's own required-field message), with the master message in a note |
+| Lookup filter error or informational message | **Translation Workbench** → Lookup Filter → Object → Aspect Error Message or Informational Message; the row shows the master message and the Lookup Filter Name (the field's API name without `__c`) | Yes (lookup fields of the objects on the page that have a filter: describe `filteredLookupInfo`, messages from Metadata API `readMetadata` CustomField). Confirmed when you point at the error under that lookup field. Viewing another language, the translated message (CustomObjectTranslation) finds it too. Lightning shows the error under the field on Save; the informational message shows in Classic's lookup search, not in the Lightning dropdown |
 | App name | **Translation Workbench** → App | Yes |
 | Web / Visualforce / Lightning tab | **Translation Workbench** → Web Tab | Yes |
 | Custom button / link | **Translation Workbench** → Button and Link Label | From page metadata. Org-wide: a button or link label of any object (one `WebLink` query) is an exact match |
