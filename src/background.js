@@ -319,7 +319,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })
     .catch((e) => {
       log('error', 'workbench-edit', `${op} failed: ${e.message || e}`, { page, details: { target, language, code: e.code || null }, stack: e.stack });
-      sendResponse({ error: e.message || String(e) });
+      sendResponse({ error: e.message || String(e), ...(e.code === 'RENAME_FIRST' ? { code: e.code } : {}) });
     });
   return true;
 });
@@ -364,9 +364,11 @@ async function currentGoto(goto, url) {
   }
 }
 
-async function openTranslation({ goto, lang, orgDefault }, fromTab) {
+async function openTranslation({ goto, lang, orgDefault, value }, fromTab) {
   const built = buildGotoUrl(await currentGoto(goto, fromTab.url), lang, orgDefault);
   if (!built) throw new Error('No direct page for this result.');
+  // A Rename Tabs name the API could not save alone (issue #32): the page gets the text typed in the panel.
+  if (goto?.page === 'rename' && built.autofill && typeof value === 'string' && value.trim()) built.autofill = { ...built.autofill, value: value.trim().slice(0, 80) };
   return openBuilt(built, fromTab, { goto, lang: lang || null });
 }
 

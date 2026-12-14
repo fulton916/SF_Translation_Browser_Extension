@@ -988,7 +988,7 @@
           remove.dataset.armed = '';
           remove.textContent = 'Remove';
         }
-        onError?.(op, e);
+        onError?.(op, e, status, ta.value);
       });
     }
 
@@ -998,6 +998,27 @@
   }
 
   // ---------- Translation Workbench editor (issue #29): save through the Metadata API ----------
+
+  const RENAME_EDIT_KINDS = new Set(['renamedObject', 'renamedField']);
+
+  /** Go to translation for a Rename Tabs name Salesforce takes only with more picked (issue #32): the page opens with `typed` filled in. */
+  function renameFillButton(r, lang, typed) {
+    const b = button('Go to translation', 'btn secondary', `Open Rename Tabs and Labels in ${lang.name} with your text filled in`, () => {
+      b.disabled = true;
+      ask({ type: 'sftl:goto', goto: r.goto, lang: lang.code, orgDefault: lastLanguage?.orgDefault, value: typed })
+        .then((res) => {
+          if (res?.error) throw new Error(res.error);
+        })
+        .catch((e) => {
+          showCardError(b, e.message);
+          logEvent('error', 'panel', `Go to translation failed: ${e.message}`, { title: r.title, goto: r.goto, lang: lang.code });
+        })
+        .finally(() => (b.disabled = false));
+    });
+    const wrap = el('div', 'actions');
+    wrap.append(b);
+    return wrap;
+  }
 
   const WORKBENCH_CACHE_NOTE = 'Salesforce pages in that language show the new text after a reload; Lightning can take a few minutes to refresh its label cache.';
 
@@ -1047,11 +1068,12 @@
           current: item.values[lang.code],
           max: item.max,
           tooLong: item.tooLong,
-          removable: item.values[lang.code] != null,
+          // Rename Tabs names (issue #32): only the page's Reset clears one, and it clears the object's every name.
+          removable: item.values[lang.code] != null && !RENAME_EDIT_KINDS.has(item.target.kind),
           onRemove: (status, b) => guidedRemove(box, r, item, i, lang, status, b),
           send: (op, text) =>
             ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
-              if (res?.error) throw new Error(res.error);
+              if (res?.error) throw Object.assign(new Error(res.error), { code: res.code || null });
               dropPendingRemove(box, i, lang.code); // a new value replaces a Remove not done yet
               const message = !res.readBack
                 ? 'Saved, but the read-back failed. Click Reload.'
@@ -1065,7 +1087,10 @@
                 show();
               } else loadWorkbenchEditor(box, r, show);
             }),
-          onError: (op, e) => logEvent('error', 'panel', `Workbench save failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target }),
+          onError: (op, e, status, typed) => {
+            if (e.code === 'RENAME_FIRST') status.append(renameFillButton(r, lang, typed));
+            logEvent('error', 'panel', `Workbench save failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target });
+          },
         });
         row.dataset.group = String(i);
         box.append(row);
@@ -1767,8 +1792,13 @@
       const byId = (i) => document.getElementById(`val___${i}`) || document.getElementById(`val___${i}-n`);
       const input = p.plural ? byId(1) || byLabel(/plural/i) : byId(0) || byLabel(/singular/i);
       if (input) {
+        const typed = typeIn(input, p.value);
         pointAt(input);
         focusInput(input);
+        if (typed) {
+          toast(`Your text is in the ${p.plural ? 'Plural' : 'Singular'} name (marked). Fill in the other name, check the gender and other choices, then Save.`);
+          return finish();
+        }
       }
       toast(`Change the ${p.plural ? 'Plural' : 'Singular'} name${input ? ' (marked)' : ''}, then Save.`);
       return finish();
@@ -1791,10 +1821,20 @@
       toast(`Could not find the "${p.fieldLabel}" field on Step 2. Look for it in the list.`, true);
       return finish();
     }
+    const typed = typeIn(input, p.value);
     pointAt(input);
     focusInput(input);
-    toast(`Found "${rowName(input) || p.fieldLabel}" (marked). Change it, then Save.`);
+    toast(typed ? `Your text is in "${rowName(input) || p.fieldLabel}" (marked). Check its gender and other choices, then Save.` : `Found "${rowName(input) || p.fieldLabel}" (marked). Change it, then Save.`);
     finish();
+  }
+
+  /** Types `value` (text from the panel or the report, issue #32) into a Rename Tabs box. Nothing is saved. */
+  function typeIn(input, value) {
+    if (typeof value !== 'string' || !value.trim()) return false;
+    input.value = value.trim().slice(0, input.maxLength > 0 ? input.maxLength : 80);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
   }
 
   /**

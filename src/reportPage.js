@@ -15,7 +15,7 @@ import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
-import { WORKBENCH_MESSAGES, saveWorkbenchTranslation } from './sfApi.js';
+import { WORKBENCH_MESSAGES, RENAME_KINDS, saveWorkbenchTranslation } from './sfApi.js';
 import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
@@ -680,7 +680,8 @@ async function saveOne(target, value) {
   if (target.kind === SAVE_KIND.WORKBENCH) {
     const res = await saveWorkbenchTranslation(session, target.target, target.language, value);
     if (!res.readBack) throw new Error('Saved, but the read-back did not return it. Run again to see it.');
-    if (res.saved == null) throw new Error(WORKBENCH_MESSAGES.notKept);
+    // A Rename Tabs name is in its object's record: no text read back means not shown yet, not saved elsewhere (#32).
+    if (res.saved == null) throw new Error(RENAME_KINDS.has(target.target?.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
     return { saved: res.saved, existing: null };
   }
   throw new Error('This row cannot be saved from the report.');
@@ -718,7 +719,9 @@ async function goTo(item, button) {
   try {
     const me = await chrome.tabs.getCurrent();
     const tab = await chrome.tabs.create({ url: origin + built.path, ...(me ? { index: me.index + 1, openerTabId: me.id } : {}) });
-    if (built.autofill) await chrome.storage.session.set({ [PENDING_PREFIX + tab.id]: { ...built.autofill, created: Date.now() } });
+    // A Rename Tabs row (issue #32): the text typed in the row goes into the page's box, for the gender and the rest.
+    const typed = item.goto.page === 'rename' && !item.translated ? String(drafts.get(rowKey(item)) || '').trim().slice(0, 80) : '';
+    if (built.autofill) await chrome.storage.session.set({ [PENDING_PREFIX + tab.id]: { ...built.autofill, ...(typed ? { value: typed } : {}), created: Date.now() } });
     log('info', `Report: opened ${built.path.split('?')[0]}${built.autofill ? ` (auto-fill: ${built.autofill.page})` : ''}`, { type: item.type, name: item.name, lang: item.language });
   } catch (e) {
     notice('error', `Go to translation: ${e.message || e}`);

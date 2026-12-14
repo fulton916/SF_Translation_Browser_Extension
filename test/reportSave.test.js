@@ -78,7 +78,8 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
     [ITEM_TYPE.LAYOUT_SECTION, 'Demo_Gadget__c.Gadget (Sales) Layout: A & B', { kind: 'layoutSection', object: 'Demo_Gadget__c', layout: 'Gadget (Sales) Layout', section: 'A & B' }],
     [ITEM_TYPE.QUICK_ACTION, 'Demo_Gadget__c.Demo_Check', { kind: 'quickAction', object: 'Demo_Gadget__c', name: 'Demo_Check' }],
     [ITEM_TYPE.BUTTON_LINK, 'Demo_Gadget__c.Demo_Docs', { kind: 'webLink', object: 'Demo_Gadget__c', name: 'Demo_Docs' }],
-    [ITEM_TYPE.TAB, 'Demo_Gadget__c', null],
+    // A custom object's tab is its plural name in Rename Tabs and Labels (issue #32).
+    [ITEM_TYPE.TAB, 'Demo_Gadget__c', { kind: 'renamedObject', object: 'Demo_Gadget__c', form: 'plural' }],
   ]);
   for (const i of gadgetItems()) {
     const t = saveTarget(i);
@@ -86,7 +87,7 @@ test('each Workbench row type saves to its own Metadata API entry', () => {
     assert.equal(t.kind, SAVE_KIND.WORKBENCH);
     assert.equal(t.language, 'fr');
     // Each kind's own limit (issue #101), the same as the panel's.
-    const max = { fieldLabel: 40, relationshipLabel: 80, fieldHelp: 510, picklistValue: 255, recordType: 80, validationRule: 765, layoutSection: 80, quickAction: 80, webLink: 240 }[t.target.kind];
+    const max = { fieldLabel: 40, relationshipLabel: 80, fieldHelp: 510, picklistValue: 255, recordType: 80, validationRule: 765, layoutSection: 80, quickAction: 80, webLink: 240, renamedObject: 80 }[t.target.kind];
     assert.equal(t.max, max, t.target.kind);
     assert.match(t.tooLong, new RegExp(`hold at most ${max} characters\.$`));
     // The Workbench save takes every target the report builds.
@@ -112,12 +113,14 @@ test('a web tab saves to the Translations file; a global value set value to its 
   assert.equal(saveTarget(pkg), null, "a package's value set keeps Go to translation only");
 });
 
-test('renamed standard objects and fields keep Go to translation only (Rename Tabs and Labels)', () => {
-  const master = parseObjectTranslation('<caseValues><plural>false</plural><value>Client</value></caseValues>');
+test('renamed standard objects and fields save their Rename Tabs and Labels name (issue #32)', () => {
+  const master = parseObjectTranslation('<caseValues><plural>false</plural><value>Client</value></caseValues><fields><caseValues><plural>false</plural><value>Customer Number</value></caseValues><name>account_number</name></fields>');
   const fr = parseObjectTranslation('<caseValues><plural>false</plural><value><!-- Client --></value></caseValues>');
-  const [row] = renamedItems({ object: 'Account', language: 'fr', translation: fr, master });
+  const [row, field] = renamedItems({ object: 'Account', language: 'fr', translation: fr, master, fieldNames: new Map([['account_number', 'AccountNumber']]) });
   assert.equal(row.translated, false);
-  assert.equal(saveTarget(row), null);
+  assert.deepEqual(saveTarget(row).target, { kind: 'renamedObject', object: 'Account', form: 'singular' });
+  assert.deepEqual(saveTarget(field).target, { kind: 'renamedField', object: 'Account', renameKey: 'account_number' });
+  assert.equal(saveTarget(field).max, 80);
 });
 
 test('package items and standard fields keep Go to translation only', () => {

@@ -10,7 +10,7 @@ import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
 import { forgetSectionTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
-import { activeLanguages } from './report.js';
+import { activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField } from './report.js';
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CUSTOM_FIELD = /__c$/;
@@ -23,6 +23,7 @@ const CUSTOM_FIELD = /__c$/;
  */
 export function workbenchTarget(r) {
   const g = r?.goto;
+  if (g?.page === 'rename' && r.source === SOURCE.RENAME_TABS) return renameTarget(r);
   if (!g || g.page !== 'workbench' || r.source !== SOURCE.WORKBENCH || typeof r.key !== 'string') return null;
   const [kind, rest = ''] = [r.key.slice(0, r.key.indexOf(':')), r.key.slice(r.key.indexOf(':') + 1)];
   const dot = rest.indexOf('.');
@@ -87,6 +88,31 @@ export function workbenchTarget(r) {
   }
 }
 
+/**
+ * A Rename Tabs and Labels card's save target (issue #32), or null: an object's name (key object:Name; the form its
+ * card matched, singular or plural) or a standard field's (key field:Obj.Field). The field's Rename Tabs key is
+ * found when the editor loads (renameKeyOf): only a field renamed in the org default language has one. A custom
+ * object's record name and a label borrowed from another object (Account Name on a Contact) keep Go to translation.
+ */
+function renameTarget(r) {
+  const g = r.goto;
+  const api = (v) => typeof v === 'string' && API.test(v) && !/__/.test(v.replace(/__c$/, '')); // no package prefix
+  if (typeof r.key !== 'string' || !api(g.object)) return null;
+  if (r.key === `object:${g.object}`) return { kind: 'renamedObject', object: g.object, form: g.plural ? 'plural' : 'singular' };
+  if (g.recordName || !g.fieldName || g.custom || /__/.test(g.object) || r.key !== `field:${g.object}.${g.fieldName}`) return null;
+  return api(g.fieldName) && !CUSTOM_FIELD.test(g.fieldName) ? { kind: 'renamedField', object: g.object, field: g.fieldName } : null;
+}
+
+/**
+ * The Rename Tabs key (account_number) of standard field `field` of `object`, from the org default language's
+ * CustomObjectTranslation (`xml`, readMetadata): the key of a renamed field that names it. Null when the org
+ * did not rename it. Pure, unit tested.
+ */
+export function renameKeyOf(xml, field) {
+  const master = parseObjectTranslation(xmlBlocks(xml, 'records')[0] || '');
+  return renamedFieldKeys(master).find((k) => renameKeyField(k, [field]) === field) || null;
+}
+
 /** The page layouts of `object` that hold a section named `section` (master name), read from a CustomObjectTranslation. */
 export function layoutsWithSection(xml, section) {
   return xmlBlocks(xml, 'layouts')
@@ -125,6 +151,15 @@ export async function loadWorkbenchEditor(session, target) {
     });
     targets = layoutsWithSection(xml, target.section).map((layout) => ({ ...target, layout }));
     if (!targets.length) throw new SfError(404, `No page layout of ${target.object} has a section named "${target.section}". Click Refresh org data.`);
+  }
+  if (target.kind === 'renamedField' && !target.renameKey) {
+    if (!API.test(target.object || '') || !API.test(target.field || '')) throw new Error('Unexpected field for a Rename Tabs and Labels name.');
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${escapeXml(`${target.object}-${org?.LanguageLocaleKey}`)}</s:fullNames></s:readMetadata>`).catch((e) => {
+      throw asPlain(e);
+    });
+    const renameKey = renameKeyOf(xml, target.field);
+    if (!renameKey) throw new SfError(404, `${target.object}.${target.field} has Salesforce's own name in this org (Rename Tabs and Labels did not rename it), so the panel does not save it. Use Go to translation.`);
+    targets = [{ ...target, renameKey }];
   }
   const codes = languages.map((l) => l.code);
   const items = [];

@@ -136,6 +136,18 @@ test('Workbench editor: a refused save answers in plain words and logs the targe
   assert.deepEqual(entries[0].details.target, target);
 });
 
+test('Workbench editor: a Rename Tabs name Salesforce needs more for answers with its code, for Go to translation (issue #32)', async () => {
+  const target = { kind: 'renamedField', object: 'Account', renameKey: 'account_number' };
+  org((u, init) => {
+    if (init.method !== 'POST') return null;
+    const xml = /upsertMetadata/.test(init.body)
+      ? '<upsertMetadataResponse><result><errors><message>Gender is required for language GERMAN</message><statusCode>FIELD_INTEGRITY_EXCEPTION</statusCode></errors><success>false</success></result></upsertMetadataResponse>'
+      : '<readMetadataResponse><result><records><fullName>Account-de</fullName></records></result></readMetadataResponse>';
+    return { ok: true, status: 200, text: async () => xml };
+  });
+  assert.deepEqual(await send({ type: 'sftl:workbenchEdit', op: 'save', target, language: 'de', value: 'Kundennummer' }).response, { error: WORKBENCH_MESSAGES.renameFirst, code: 'RENAME_FIRST' });
+});
+
 test('language switch: a save on the session\'s own user is answered and logged; Switch back with nothing to go back to is an error', async () => {
   const from = await logLength();
   let language = 'en_US';

@@ -30,6 +30,9 @@ const KINDS = {
   validationRule: [765, 'Validation error message'],
   customTab: [40, 'Web tab label'],
   customApplication: [40, 'App label'],
+  // Rename Tabs and Labels (issue #32): every name box on its pages takes 80 (maxlength, dev org Dec 2026).
+  renamedObject: [80, 'Rename Tabs and Labels name'],
+  renamedField: [80, 'Rename Tabs and Labels field name'],
 };
 
 /** Flow text: "<part>.<tag>" (sfApi.js flowTextEntry) → [limit, what the message calls it]. */
