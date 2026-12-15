@@ -3,7 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
+import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, sharingReasonOf, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 
 // Shapes as read from the dev org (Nov 2026): SFTL_Widget__c-Widget Layout, SFTL_Widget_Intake.
 const LAYOUT = `<?xml version="1.0" encoding="UTF-8"?>
@@ -135,6 +135,14 @@ function fakeOrg() {
     const u = decodeURIComponent(url);
     if (opts.method === 'POST') {
       const soap = String(opts.body);
+      if (soap.includes('<s:listMetadata>') && soap.includes('<s:type>SharingReason</s:type>')) {
+        // Issue #19: a user without Modify Metadata is refused this list too.
+        calls.push('listSharingReasons');
+        if (listDenied) return { ok: false, status: 500, text: async () => ACCESS_FAULT };
+        const managed = '<result><fullName>acme__Gadget__c.acme__Partner__c</fullName><manageableState>installed</manageableState></result>';
+        const own = ['SFTL_Widget__c.SFTL_Partner_Access__c', 'SFTL_Widget__c.SFTL_Audit__c'].map((n) => `<result><fullName>${n}</fullName><manageableState>unmanaged</manageableState></result>`).join('');
+        return { ok: true, text: async () => `<result>${managed}${own}</result>` };
+      }
       if (soap.includes('<s:listMetadata>')) {
         calls.push('listLayouts');
         if (listDenied) return { ok: false, status: 500, text: async () => ACCESS_FAULT };
@@ -150,8 +158,13 @@ function fakeOrg() {
       assert.ok(names.length <= 10);
       if (type === 'Layout' && failOneBatch && names.length === 3) return { ok: false, status: 500, text: async () => '<faultstring>UNKNOWN_EXCEPTION</faultstring>' };
       if (type === 'Layout' && retrieveFails) return { ok: false, status: 500, text: async () => '<faultstring>INSUFFICIENT_ACCESS: no Modify Metadata</faultstring>' };
+      if (type === 'SharingReason') {
+        // readMetadata SharingReason (dev org, Dec 2026): fullName Object.Name__c and the master label.
+        const labels = { 'SFTL_Widget__c.SFTL_Partner_Access__c': 'SFTL Partner Access', 'SFTL_Widget__c.SFTL_Audit__c': 'Audit &amp; Review' };
+        return { ok: true, text: async () => body(names.map((n) => record('SharingReason', n, `<SharingReason><label>${labels[n]}</label></SharingReason>`)).join('')) };
+      }
       if (type === 'CustomObjectTranslation') {
-        const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><fieldSets><label>Résumé du widget</label><name>SFTL_Widget_Summary</name></fieldSets><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
+        const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><fieldSets><label>Résumé du widget</label><name>SFTL_Widget_Summary</name></fieldSets><sharingReasons><label>Accès partenaire SFTL</label><name>SFTL_Partner_Access</name></sharingReasons><sharingReasons><label><!-- Audit & Review --></label><name>SFTL_Audit</name></sharingReasons><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
         return { ok: true, text: async () => body(names.map((n) => record('CustomObjectTranslation', n, n === 'SFTL_Widget__c-fr' ? tr : '')).join('')) };
       }
       if (type === 'Flow') {
@@ -218,7 +231,7 @@ beforeEach(() => {
 
 test('loadOrgIndex reads layouts, flows and buttons once, then serves the cache', async () => {
   const first = await loadOrgIndex(session);
-  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
+  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'listSharingReasons', 'readFlow:2', 'readLayout:10', 'readLayout:3', 'readSharingReason:2']);
   assert.deepEqual(first.layouts.length, 1);
   assert.deepEqual(
     first.flows.map((f) => [f.name, f.label, f.id, f.version, f.active, f.newest]),
@@ -254,7 +267,7 @@ test('loadOrgIndex: a new browser session reads the stored copy, refresh reads a
   assert.equal(stored.at, first.at);
 
   const refreshed = await loadOrgIndex(session, { refresh: true });
-  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'readFlow:2', 'readLayout:10', 'readLayout:3']);
+  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'listSharingReasons', 'readFlow:2', 'readLayout:10', 'readLayout:3', 'readSharingReason:2']);
   assert.equal(refreshed.layouts.length, 1);
 });
 
@@ -335,8 +348,10 @@ test('loadOrgIndex: an access error is shown once and that source is not read ag
   assert.equal(first.layouts, null);
   assert.equal(first.buttons.length, 1);
   assert.deepEqual(first.warnings, []);
-  assert.equal(first.notices.length, 1);
+  assert.equal(first.notices.length, 2);
   assert.match(first.notices[0], /^Page layout sections not searched org-wide: INSUFFICIENT_ACCESS/);
+  assert.match(first.notices[1], /^Apex sharing reasons not searched org-wide: INSUFFICIENT_ACCESS/);
+  assert.equal(first.sharingReasons, null);
   assert.ok(store['sftl:orgIndex:' + session.host], 'the rest is kept 24 hours');
   assert.deepEqual(store['sftl:orgIndex:' + session.host].notices || [], []);
 
@@ -352,13 +367,14 @@ test('loadOrgIndex: an access error is shown once and that source is not read ag
   const later = await loadOrgIndex(session);
   assert.ok(calls.includes('buttons'));
   assert.ok(!calls.includes('listLayouts'));
+  assert.ok(!calls.includes('listSharingReasons'));
   assert.equal(later.layouts, null);
   assert.deepEqual([later.warnings, later.notices || []], [[], []]);
 
   calls = [];
   const refreshed = await loadOrgIndex(session, { refresh: true });
   assert.ok(calls.includes('listLayouts'), 'Refresh org data asks again');
-  assert.equal(refreshed.notices.length, 1);
+  assert.equal(refreshed.notices.length, 2);
   listDenied = false;
   const allowed = await loadOrgIndex(session, { refresh: true });
   assert.equal(allowed.layouts.length, 1);
@@ -429,5 +445,41 @@ test('loadOrgFieldSetTranslations: a failed read is warned with its own name (is
   globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
   const first = await loadOrgFieldSetTranslations(session, { at: 5, fieldSets: [{ object: 'Account', name: 'X', label: 'X' }] }, 'fr');
   assert.match(first.warning, /^Field set translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  globalThis.fetch = realFetch;
+});
+
+test('sharingReasonOf: object, name without "__c" (as the translation file names it), and label (issue #19)', () => {
+  assert.deepEqual(sharingReasonOf('SFTL_Widget__c.SFTL_Partner_Access__c', '<label>SFTL Partner Access</label>'), { object: 'SFTL_Widget__c', name: 'SFTL_Partner_Access', label: 'SFTL Partner Access' });
+  assert.deepEqual(sharingReasonOf('Demo__c.A__c', '<label>Audit &amp; Review</label>'), { object: 'Demo__c', name: 'A', label: 'Audit & Review' });
+  assert.equal(sharingReasonOf('Account.Reason__c', '<label>X</label>'), null, 'only custom objects have Apex sharing reasons');
+  assert.equal(sharingReasonOf('Demo__c.Reason__c', '<label> </label>'), null);
+  assert.equal(sharingReasonOf('Demo__c.Reason__c', ''), null);
+  assert.equal(sharingReasonOf(null, '<label>X</label>'), null);
+});
+
+test('loadOrgIndex reads the Apex sharing reasons: listMetadata, then readMetadata for their labels (issue #19)', async () => {
+  const index = await loadOrgIndex(session);
+  assert.deepEqual(index.sharingReasons, [
+    { object: 'SFTL_Widget__c', name: 'SFTL_Partner_Access', label: 'SFTL Partner Access' },
+    { object: 'SFTL_Widget__c', name: 'SFTL_Audit', label: 'Audit & Review' },
+  ]);
+});
+
+test('loadOrgSharingReasonTranslations reads the objects with a reason, translated ones only, dropped by a save (issue #19)', async () => {
+  const index = { at: 7, sharingReasons: [{ object: 'SFTL_Widget__c', name: 'SFTL_Partner_Access', label: 'SFTL Partner Access' }, { object: 'SFTL_Widget__c', name: 'SFTL_Audit', label: 'Audit & Review' }] };
+  const tr = await loadOrgSharingReasonTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:1'], 'one file per object');
+  assert.deepEqual(tr, { list: [{ object: 'SFTL_Widget__c', name: 'SFTL_Partner_Access', label: 'Accès partenaire SFTL' }], warning: null });
+  calls = [];
+  await loadOrgSharingReasonTranslations(session, index, 'fr');
+  assert.deepEqual(calls, [], 'kept in memory');
+  forgetSectionTranslations(session.host, 'fr');
+  await loadOrgSharingReasonTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:1']);
+  assert.deepEqual(await loadOrgSharingReasonTranslations(session, { at: 8 }, 'fr'), { list: [], warning: null }, 'no reasons: nothing read');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
+  const failed = await loadOrgSharingReasonTranslations(session, { at: 9, sharingReasons: index.sharingReasons }, 'de');
+  assert.match(failed.warning, /^Apex sharing reason translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
   globalThis.fetch = realFetch;
 });

@@ -29,6 +29,9 @@ const KINDS = {
   webLink: [240, 'Button and link label'],
   // The Translate page's Field Set box takes 80 (its fieldMaxLength, dev org Dec 2026, issue #18).
   fieldSet: [80, 'Field set label'],
+  // The Translate page's Apex Sharing Reason box takes 40 (its fieldMaxLength, dev org Dec 2026, issue #19). The
+  // Metadata API stored 256 there without an error: the page's limit is kept, as for the other kinds.
+  sharingReason: [40, 'Apex sharing reason label'],
   validationRule: [765, 'Validation error message'],
   lookupFilter: [255, 'Lookup filter message'],
   customTab: [40, 'Web tab label'],

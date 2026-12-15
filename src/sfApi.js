@@ -1059,6 +1059,17 @@ export function parseFieldSetTranslations(xml) {
     .filter((f) => f.name && f.label);
 }
 
+/**
+ * Apex sharing reason labels in a CustomObjectTranslation (issue #19): [{ name, label }], the translated ones only.
+ * The name has no "__c" and, untranslated, the label holds the master label as a comment (dev org:
+ * `<sharingReasons><label><!-- SFTL Partner Access --></label><name>SFTL_Partner_Access</name></sharingReasons>`).
+ */
+export function parseSharingReasonTranslations(xml) {
+  return xmlBlocks(xml, 'sharingReasons')
+    .map((b) => ({ name: xmlValue(b, 'name'), label: (xmlValue(b, 'label') || '').trim() || null }))
+    .filter((s) => s.name && s.label);
+}
+
 /** Validation rule messages in a CustomObjectTranslation: [{ name, errorMessage }]. */
 export function parseValidationTranslations(xml) {
   return xmlBlocks(xml, 'validationRules')
@@ -1233,7 +1244,7 @@ export const WORKBENCH_MESSAGES = {
 /**
  * Where one translation lives. `kind` and its names:
  * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
- * recordType / quickAction / validationRule / webLink / fieldSet { object, name }, layoutSection { object, layout, section },
+ * recordType / quickAction / validationRule / webLink / fieldSet / sharingReason { object, name }, layoutSection { object, layout, section },
  * lookupFilter { object, field, tag: errorMessage | informationalMessage },
  * globalQuickAction / customTab / customApplication { name } (these live in the Translations record),
  * globalValueSetValue / standardValueSetValue { valueSet (API name), value (master label) }.
@@ -1286,6 +1297,8 @@ export function workbenchEntry(target, language, value = '') {
     case 'quickAction': return need('object', 'name'), item('quickActions', 'label');
     case 'webLink': return need('object', 'name'), item('webLinks', 'label');
     case 'fieldSet': return need('object', 'name'), item('fieldSets', 'label');
+    // Issue #19: named without "__c" in the file (dev org: SFTL_Partner_Access for SFTL_Partner_Access__c).
+    case 'sharingReason': return need('object', 'name'), item('sharingReasons', 'label');
     case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
     case 'lookupFilter': {
       // Issue #17: <fields><lookupFilter><errorMessage/><informationalMessage/></lookupFilter><name/></fields>.

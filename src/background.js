@@ -5,7 +5,7 @@ import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTransl
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, forecastTile, botIdsOf } from './locator.js';
-import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
@@ -894,22 +894,27 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       // Viewing another language, a section header shows its translation: match the section translations
       // too, when the text is no master section name (read once per org and language).
       // A field set's label in a custom page shows its translation too (issue #18): read when no master label matches.
-      // Both reads run at the same time.
+      // So does an Apex sharing reason in a record's sharing details (issue #19). The reads run at the same time.
       const viewingOther = !!org.userLanguage && !!org.defaultLanguage && org.userLanguage !== org.defaultLanguage;
       const isMasterSection = (orgIndex.layouts || []).some((l) => [...l.sections, ...(l.standardSections || [])].some((s) => normalize(s) === needle));
       const isMasterFieldSet = (orgIndex.fieldSets || []).some((f) => normalize(f.label) === needle);
+      const isMasterReason = (orgIndex.sharingReasons || []).some((s) => normalize(s.label) === needle);
       const none = Promise.resolve({ list: null, warning: null });
-      const [sectionTr, fieldSetTr] = await Promise.all([
+      const [sectionTr, fieldSetTr, reasonTr] = await Promise.all([
         orgIndex.layouts && !isMasterSection && viewingOther
           ? loadOrgSectionTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Page layout section translations not searched org-wide: ${e.message || e}` }))
           : none,
         orgIndex.fieldSets?.length && !isMasterFieldSet && viewingOther
           ? loadOrgFieldSetTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Field set translations not searched org-wide: ${e.message || e}` }))
           : none,
+        orgIndex.sharingReasons?.length && !isMasterReason && viewingOther
+          ? loadOrgSharingReasonTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Apex sharing reason translations not searched org-wide: ${e.message || e}` }))
+          : none,
       ]);
       const sectionTranslations = sectionTr.list;
       const fieldSetTranslations = fieldSetTr.list;
-      for (const w of [sectionTr.warning, fieldSetTr.warning]) if (w) warnings.push(w);
+      const sharingReasonTranslations = reasonTr.list;
+      for (const w of [sectionTr.warning, fieldSetTr.warning, reasonTr.warning]) if (w) warnings.push(w);
       // Viewing another language, a flow text shows its translation: match the flows' translations too. Only for
       // text in a flow: the Translations file is large in a big org.
       let flows = orgIndex.flows;
@@ -917,7 +922,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         const map = await readFlowTranslations();
         flows = flows.map((f) => withFlowTranslations(f, org.userLanguage, map));
       }
-      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations, fieldSetTranslations } } });
+      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations, fieldSetTranslations, sharingReasonTranslations } } });
     }
   }
   return {
@@ -927,7 +932,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       const edit = workbenchTarget(r);
       return edit ? { ...r, edit } : r;
     }),
-    orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows, fieldSets: !!orgIndex.fieldSets } : null,
+    orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows, fieldSets: !!orgIndex.fieldSets, sharingReasons: !!orgIndex.sharingReasons } : null,
     hints,
     contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,
     warnings,

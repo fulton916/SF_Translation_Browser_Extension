@@ -535,6 +535,9 @@ export const WB_COMPONENT = {
   'Messaging Component': 'ConversationMessageDefinition',
   // Field set labels (issue #18, dev org): Object lists the objects with a field set; no Aspect; the row is the label.
   'Field Set': 'FieldSet',
+  // Apex sharing reasons (issue #19, dev org): Object lists custom objects with a reason, by label (values are key
+  // prefixes); no Aspect; the row is the master label.
+  'Apex Sharing Reason': 'CustomShareRowCause',
 };
 // Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
 const WB_ASPECT = {
@@ -3989,11 +3992,22 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       ['exact', 'confirmed'].includes(r.confidence) &&
       ([...own].some((o) => new RegExp(`^(field|help|picklist|rt|qa):${o}\\.`).test(r.key)) || (r.key.startsWith('vr:') && own.has(r.goto?.object)));
     const specTypeName = results.some((r) => r.key.startsWith('spectype:') && r.confidence === 'confirmed');
-    if (!(inObjectManager && results.some(ownMetadata)) && !specTypeName) add(setupTextResult());
+    // A record's Sharing Detail page is a Setup page (…salesforce-setup.com/p/share/…), but its Reason column shows an
+    // Apex sharing reason's label, which an admin typed (issue #19).
+    // Only there: elsewhere in Setup the same words are Salesforce's (a reason could be named "Read Only").
+    const sharingPage = pageUrls.some((u) => {
+      try {
+        return new URL(u).pathname.startsWith('/p/share/');
+      } catch {
+        return false;
+      }
+    });
+    const sharingReason = sharingPage && results.some((r) => r.key.startsWith('sr:') && r.confidence === 'exact');
+    if (!(inObjectManager && results.some(ownMetadata)) && !specTypeName && !sharingReason) add(setupTextResult());
   }
 
   const idx = org.orgIndex;
-  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets });
+  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons });
 }
 
 // ---------- reports, dashboards and report types (#138) ----------
@@ -4437,6 +4451,32 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
       ],
     });
   }
+
+  // Apex sharing reasons (TW → Apex Sharing Reason lists them by object, one row per master label, issue #19). A
+  // record's sharing details show the label in their Reason column; viewing another language, its translation
+  // (idx.sharingReasonTranslations: background.js reads them). The file names a reason without "__c".
+  const srTranslated = new Map((idx.sharingReasonTranslations || []).map((t) => [`${t.object}.${t.name}`, t.label]));
+  const srHits = (idx.sharingReasons || [])
+    .map((s) => {
+      const tr = srTranslated.get(`${s.object}.${s.name}`) || null;
+      return { ...s, tr, byTranslation: normalize(s.label) !== needle && !!tr && normalize(tr) === needle };
+    })
+    .filter((s) => normalize(s.label) === needle || s.byTranslation);
+  for (const s of srHits.slice(0, MAX_ORG_WIDE)) {
+    add({
+      key: `sr:${s.object}.${s.name}`,
+      confidence: 'exact',
+      title: `Apex sharing reason: ${s.label}`,
+      subtitle: `A sharing reason on ${objLabel(s.object)} (${s.name}__c)`,
+      ...workbench(org, { component: 'Apex Sharing Reason', object: s.object, objectLabel: objLabel(s.object), row: s.label, rows: [s.label] }),
+      copy: `${s.object}.${s.name}__c`,
+      notes: [
+        ...(s.byTranslation ? [`"${s.tr}" is the ${languageName(org.userLanguage)} translation of this sharing reason's label "${s.label}".`] : []),
+        "A record's sharing details show this label in the Reason column, for access that Apex code gave.",
+        'Found by the org-wide search of Apex sharing reasons.',
+      ],
+    });
+  }
 }
 
 // Managed-package labels with the same words as a field or object are usually a coincidence
@@ -4504,8 +4544,8 @@ function finalize(results, areas, orgWide = {}) {
     return false;
   });
   // Org-wide sources searched (#24) are named as searched, and no longer as places to check.
-  const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets'].filter(Boolean);
-  const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
+  const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets', orgWide.sharingReasons && 'Apex sharing reasons'].filter(Boolean);
+  const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Apex Sharing Reason', 'sharingReasons'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
   const notFoundHelp = unique.length
     ? null
     : [
