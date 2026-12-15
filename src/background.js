@@ -58,10 +58,12 @@ const OPTIONAL_SCRIPT_ID = 'sftl-optional-clouds';
 async function syncOptionalScripts() {
   const granted = await chrome.permissions.contains({ origins: OPTIONAL_ORIGINS }).catch(() => false);
   const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [OPTIONAL_SCRIPT_ID] }).catch(() => []);
-  if (granted && !registered.length) {
-    await chrome.scripting.registerContentScripts([
-      { id: OPTIONAL_SCRIPT_ID, matches: OPTIONAL_ORG_PAGES, js: CONTENT_FILES, allFrames: true, runAt: 'document_idle' },
-    ]);
+  const script = { id: OPTIONAL_SCRIPT_ID, matches: OPTIONAL_ORG_PAGES, js: CONTENT_FILES, allFrames: true, runAt: 'document_idle' };
+  if (granted && registered.length) {
+    // A registration outlives an extension update: keep its files the same as this version's.
+    await chrome.scripting.updateContentScripts([script]);
+  } else if (granted) {
+    await chrome.scripting.registerContentScripts([script]);
     // Tabs already open get the scripts now, without a reload (content.js skips a live copy).
     for (const t of await chrome.tabs.query({ url: OPTIONAL_ORG_PAGES })) {
       chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES }).catch(() => {});

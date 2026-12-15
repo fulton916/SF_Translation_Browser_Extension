@@ -131,6 +131,7 @@ test('org hosts: My Domain, Setup and the My Domain host of a Lightning or Setup
     ['demo.my.salesforce-setup.mil', 'demo.my.salesforce.mil'],
     ['demo.lightning.sfcrmapps.cn', 'demo.my.sfcrmproducts.cn'],
     ['demo--uat.sandbox.setup.sfcrmproducts.cn', 'demo--uat.sandbox.my.sfcrmproducts.cn'],
+    ['demo.my.setup.sfcrmproducts.cn', 'demo.my.sfcrmproducts.cn'],
     ['demo--c.vf.force.com', 'demo--c.vf.force.com'],
   ];
   for (const [page, api] of pairs) assert.equal(myDomainGuess(page), api, page);

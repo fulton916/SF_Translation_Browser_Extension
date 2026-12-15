@@ -45,7 +45,8 @@ export const CLOUDS = [
     pages: ['.sfcrmapps.cn', '.my.sfcrmproducts.cn', '.setup.sfcrmproducts.cn'],
     myDomain: '.my.sfcrmproducts.cn',
     cookieDomain: 'sfcrmproducts.cn',
-    toMyDomain: ['.lightning.sfcrmapps.cn', '.setup.sfcrmproducts.cn'],
+    // Alibaba Cloud names the Setup host my-domain.setup.sfcrmproducts.cn; the .my. form is mapped too.
+    toMyDomain: ['.lightning.sfcrmapps.cn', '.my.setup.sfcrmproducts.cn', '.setup.sfcrmproducts.cn'],
     setup: ['.setup.sfcrmproducts.cn'],
   },
 ];
