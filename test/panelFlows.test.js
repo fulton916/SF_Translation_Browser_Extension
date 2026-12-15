@@ -10,6 +10,8 @@ import { locate } from '../src/locator.js';
 import { parseFlow, loadFlowTranslations, withFlowTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 import { flowItems, flowTexts, flowVersionFromMetadata, parseFlowTranslations, parseFlowVersion } from '../src/reportFlows.js';
 import { rowFor } from '../src/pageCheck.js';
+import { workbenchTarget, saveWorkbenchEdit } from '../src/workbenchEdit.js';
+import { workbenchSaveTarget } from '../src/reportSave.js';
 
 // readMetadata Flow "Demo_Check-1": the active version.
 const CHECK_V1 = `<fullName>Demo_Check-1</fullName>
@@ -284,4 +286,81 @@ test('withFlowTranslations: a flow the Translations file does not list has none;
   const flow = { name: 'Demo_Check' };
   assert.equal(withFlowTranslations(flow, 'fr', null), flow);
   assert.equal(withFlowTranslations(null, 'fr', FR_MAP), null);
+});
+
+// ---------- Edit translations on a flow card (issue #12): the report's save target, for the version the card names ----------
+
+test('each kind of flow card gets Edit translations with the same save target as its report row', () => {
+  for (const [text, name] of KINDS) {
+    const r = flowCard(lookup(text, { hints: FOOTER_TEXTS.has(text) ? navHints : flowHints }));
+    assert.equal(r.flowNewest, true, text);
+    const edit = workbenchTarget(r);
+    assert.ok(edit, `${text}: the panel can save it`);
+    assert.deepEqual(edit, workbenchSaveTarget(reportRow(name)), text);
+  }
+  const target = (text, hints = flowHints) => workbenchTarget(flowCard(lookup(text, { hints })));
+  // A screen's own text, a screen component, a choice and a footer button.
+  assert.deepEqual(target('Choose the color you like best.'), { kind: 'flowText', flow: 'Demo_Check', part: 'screen', tag: 'helpText', screen: 'Pick_Screen' });
+  assert.deepEqual(target('Widget Color'), { kind: 'flowText', flow: 'Demo_Check', part: 'screenField', tag: 'fieldText', screen: 'Pick_Screen', field: 'Color_Pick' });
+  assert.deepEqual(target('Bright Red'), { kind: 'flowText', flow: 'Demo_Check', part: 'choice', tag: 'choiceText', name: 'Pick_Red' });
+  assert.deepEqual(target('Continue Check', navHints), { kind: 'flowText', flow: 'Demo_Check', part: 'screen', tag: 'nextOrFinishButtonLabel', screen: 'Pick_Screen' });
+  assert.deepEqual(target('Demo Check'), { kind: 'flowText', flow: 'Demo_Check', part: 'version', tag: 'label' });
+});
+
+test('in French, a card found by its translation can be edited too', () => {
+  const r = flowCard(lookup('Couleur du widget', { lang: 'fr' }));
+  assert.deepEqual(workbenchTarget(r), { kind: 'flowText', flow: 'Demo_Check', part: 'screenField', tag: 'fieldText', screen: 'Pick_Screen', field: 'Color_Pick' });
+});
+
+test('a card of a version that is not the newest keeps Go to translation only: a save would change the newer version', () => {
+  const r = flowCard(lookup('Widget Color', { flows: [{ ...FLOW, newest: false }] }));
+  assert.equal(r.flowNewest, false);
+  assert.equal(workbenchTarget(r), null);
+  // Not known: no edit either.
+  const unknown = flowCard(lookup('Widget Color', { flows: [{ ...FLOW, newest: undefined }] }));
+  assert.equal(workbenchTarget(unknown), null);
+  // A flow with no active version: the version read is the newest one, so it can be saved.
+  const draft = flowCard(lookup('Widget Color', { flows: [{ ...FLOW, active: false }] }));
+  assert.ok(workbenchTarget(draft));
+});
+
+test('a custom error message on a field gets the target the report saves; a package flow and other cards get none', () => {
+  const guard = { name: 'Demo_Guard', label: 'Demo Guard', id: '300000000000002AAA', version: 4, processType: 'AutoLaunchedFlow', active: true, newest: true, screens: [], choices: [], stages: [], customErrors: [{ name: 'Block_It', messages: [{ errorMessage: 'Pick another name.', field: 'Name' }] }] };
+  const pc = (flow) => ({ page: 'P', id: 'c1', component: 'flowruntime:interview', props: { flowName: flow.name }, flow });
+  const r = flowCard(locate({ text: 'Pick another name.', hints: flowHints, org: baseOrg, describes: [account], pageComponent: pc(guard) }));
+  assert.deepEqual(workbenchTarget(r), { kind: 'flowText', flow: 'Demo_Guard', part: 'customError', tag: 'errorMessage', name: 'Block_It', field: 'Name' });
+  const pkg = flowCard(locate({ text: 'Pick another name.', hints: flowHints, org: baseOrg, describes: [account], pageComponent: pc({ ...guard, name: 'acme__Guard' }) }));
+  assert.equal(pkg.key, 'flow:acme__Guard.Block_It.Name: Error Message');
+  assert.equal(workbenchTarget(pkg), null, 'a package flow keeps Go to translation');
+  // The generic flow card (no flow text found) has no target.
+  const generic = locate({ text: 'Nothing like it', hints: flowHints, org: baseOrg, describes: [account], pageComponent: pc(guard) }).results.find((x) => x.key === 'area:flow');
+  assert.equal(workbenchTarget(generic), null);
+  // A card that claims to be a flow text of another Workbench list is refused.
+  assert.equal(workbenchTarget({ ...r, goto: { ...r.goto, componentLabel: 'Custom Field' } }), null);
+});
+
+test('saving a flow text forgets the flow translations read in that language, so the next lookup finds the new text', async () => {
+  await loadFlowTranslations(session, 'fr');
+  assert.deepEqual(reads, ['fr']);
+  const saved = FR.replace('<choices><name>Pick_Blue</name></choices>', '<choices><choiceText>Bleu profond</choiceText><name>Pick_Blue</name></choices>');
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = decodeURIComponent(String(url));
+    if (/FROM Organization/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ LanguageLocaleKey: 'en_US' }] }) };
+    if (/FROM Translation/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ Language: 'fr', IsActive: true }] }) };
+    const soap = String(opts.body);
+    if (soap.includes('upsertMetadata')) {
+      assert.match(soap, /<s:fullName>fr<\/s:fullName><s:flowDefinitions><s:flows><s:choices><s:choiceText>Bleu profond<\/s:choiceText><s:name>Pick_Blue<\/s:name><\/s:choices><\/s:flows><s:fullName>Demo_Check<\/s:fullName><\/s:flowDefinitions>/);
+      return { ok: true, status: 200, text: async () => '<result><fullName>fr</fullName><success>true</success></result>' };
+    }
+    reads.push('fr');
+    return { ok: true, status: 200, text: async () => `<result><records xsi:type="Translations">${saved}</records></result>` };
+  };
+  const target = workbenchTarget(flowCard(lookup('Deep Blue')));
+  const res = await saveWorkbenchEdit(session, target, 'fr', 'Bleu profond');
+  assert.equal(res.saved, 'Bleu profond');
+  assert.equal(res.editor.items[0].values.fr, 'Bleu profond', 'the editor shows the new text');
+  const before = reads.length;
+  const after = await loadFlowTranslations(session, 'fr');
+  assert.equal(reads.length, before + 1, 'read again after the save');
+  assert.equal(after.map.get('Demo_Check').choices.get('Pick_Blue').choiceText.translation, 'Bleu profond');
 });

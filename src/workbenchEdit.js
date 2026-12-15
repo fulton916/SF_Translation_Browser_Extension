@@ -8,9 +8,10 @@
 
 import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches } from './sfApi.js';
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
-import { forgetSectionTranslations } from './orgIndex.js';
+import { forgetSectionTranslations, forgetFlowTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
-import { activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField, grammarLine } from './report.js';
+import { ITEM_TYPE, activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField, grammarLine } from './report.js';
+import { workbenchSaveTarget } from './reportSave.js';
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CUSTOM_FIELD = /__c$/;
@@ -22,7 +23,8 @@ export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet']);
  * items, standard fields, standard apps). Pure, unit tested.
  * Result keys: field:Obj.Field, help:Obj.Field, rellist:Obj.Field (a related list title, issue #90),
  * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection,
- * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message), fs:Obj.Name (a field set label).
+ * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message), fs:Obj.Name (a field set label),
+ * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it).
  */
 export function workbenchTarget(r) {
   const g = r?.goto;
@@ -84,6 +86,10 @@ export function workbenchTarget(r) {
     case 'fs':
       // A field set label (issue #18). A package's field set keeps Go to translation only.
       return g.componentLabel === 'Field Set' && g.object === object && !after.includes('__') ? ok({ kind: 'fieldSet', object, name: after }) : null;
+    case 'flow':
+      // The Translations file holds a flow's newest version only: a card of an older version (a newer one is not
+      // active yet) keeps Go to translation, so the save never lands on a version the card does not name.
+      return g.componentLabel === 'Flow' && r.flowNewest === true ? workbenchSaveTarget({ type: ITEM_TYPE.FLOW, name: rest, goto: g }) : null;
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
@@ -192,6 +198,8 @@ export async function loadWorkbenchEditor(session, target) {
 export async function saveWorkbenchEdit(session, target, language, value) {
   const res = await saveWorkbenchTranslation(session, target, language, value);
   if (ORG_WIDE_KINDS.has(target.kind)) forgetSectionTranslations(session.host, language);
+  // The next lookup in that language finds the flow text by its new translation.
+  if (target.kind === 'flowText') forgetFlowTranslations(session.host, language);
   const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
   return { ...res, editor };
 }
@@ -220,5 +228,6 @@ export function workbenchRemoveLink(goto, language, layout = null) {
 export async function rereadAfterRemove(session, target, language) {
   forgetOrgCaches(session.host);
   if (ORG_WIDE_KINDS.has(target?.kind) && LANGUAGE.test(language || '')) forgetSectionTranslations(session.host, language);
+  if (target?.kind === 'flowText' && LANGUAGE.test(language || '')) forgetFlowTranslations(session.host, language);
   return loadWorkbenchEditor(session, target);
 }

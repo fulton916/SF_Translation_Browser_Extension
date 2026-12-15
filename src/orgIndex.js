@@ -433,6 +433,11 @@ export function forgetSectionTranslations(host, language) {
   for (const k of translationMemory.keys()) if (k.startsWith(`${host}|${language}|`)) translationMemory.delete(k);
 }
 
+/** Forget one org's flow translations in `language`, after a save changed one (issue #12). */
+export function forgetFlowTranslations(host, language) {
+  flowTranslationMemory.delete(`${host}|${language}`);
+}
+
 /** Forget the copies in memory (tests). */
 export function clearOrgIndexMemory() {
   memory.clear();

@@ -1644,6 +1644,9 @@ function flowTextCard(org, flow, hit, text, where) {
     copy: t.goto.flow.screenComponent || t.goto.rowLabel,
     // Check this page (pageCheck.js): the master text and its translation in the language viewed.
     flowText: { master: t.text, translation: t.translation },
+    // The version read has no newer one: a save (Translations file, the newest version only) changes this version's
+    // text (workbenchEdit.js workbenchTarget, issue #12).
+    flowNewest: flow.newest === true,
     notes,
   };
 }

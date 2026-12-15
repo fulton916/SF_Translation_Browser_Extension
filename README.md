@@ -252,13 +252,17 @@ To test a language, switch to it first (**Switch my language**), then check the 
 ### Edit a Translation Workbench translation in the panel
 
 1. On a Translation Workbench card (custom field label or help text, related list title, picklist value, record type,
-   action, validation message, lookup filter message, field set label, page layout section, custom tab, app), click **Edit translations**. The editor reads the
+   action, validation message, lookup filter message, field set label, page layout section, custom tab, app, flow text), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
    Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
    Opportunity Stage: a global value set value is saved once for every field that uses the set, and a standard
    picklist value in its standard value set. A related list title is the **Related List Label** of the lookup
    field on the child object.
+   A flow text card (a screen's help text or footer button label, a screen component's label, display text, help
+   text or error message, a choice, a stage, a custom error message, the version label) saves the same way as the
+   report's **Save** on that row. Salesforce keeps flow translations for a flow's newest version only, so a card of
+   an older version (when a newer version is not active yet) keeps **Go to translation** only.
 2. Type the translation and click **Save**. The count under the box shows the characters typed and the limit
    for that kind of text (see the table below). Save is off while the box is empty, unchanged or over the limit,
    and the message under the box names the limit. Only that one translation is saved: the other translations of the object
