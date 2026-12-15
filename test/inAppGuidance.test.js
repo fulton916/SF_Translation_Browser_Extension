@@ -160,7 +160,59 @@ test('a packaged prompt says so; Edit translations is not offered (no save targe
   const pkg = [{ ...prompts[0], NamespacePrefix: 'acme' }];
   const r = run('Gadget tip', floating('title'), { ...org, prompts: pkg }).results[0];
   assert.match(r.notes[0], /^Comes from the "acme" package/);
-  assert.equal(workbenchTarget(run('Gadget tip', floating('title')).results[0]), null);
+  assert.equal(r.prompt, undefined);
+  assert.equal(workbenchTarget(r), null);
+});
+
+test('Edit translations on a prompt card: the text\'s Translations entry, named by version label and step (issue #15)', async () => {
+  const { workbenchTarget } = await import('../src/workbenchEdit.js');
+  // The version's MasterLabel is the name the Translations file gives it; without one, the prompt's label.
+  const labelled = [{ ...prompts[0], versions: [{ ...prompts[0].versions[0], MasterLabel: 'Demo Floating Tip v2' }] }, prompts[1], prompts[2]];
+  const at = (text, hints, o = org) => workbenchTarget(run(text, hints, o).results[0]);
+  assert.deepEqual(at('Gadget tip', floating('title'), { ...org, prompts: labelled }), { kind: 'prompt', name: 'Demo_Floating_Tip', tag: 'title', version: 'Demo Floating Tip v2', step: null });
+  assert.deepEqual(at('Gadget tip', floating('title')), { kind: 'prompt', name: 'Demo_Floating_Tip', tag: 'title', version: 'Demo Floating Tip', step: null });
+  // Each part saves its own tag: the rich-text body, the buttons, a docked prompt's header.
+  assert.equal(at('Check the gadget color first.', floating('body')).tag, 'body');
+  assert.equal(at('Read the guide', floating('action')).tag, 'actionButtonLabel');
+  assert.equal(at('Got it', floating('dismiss')).tag, 'dismissButtonLabel');
+  assert.deepEqual(at('Gadget help', docked('header')), { kind: 'prompt', name: 'Demo_Docked_Help', tag: 'header', version: 'Demo Docked Help', step: null });
+  // A walkthrough step is named by its number.
+  assert.deepEqual(at('Tour step two', floating('title', 'Tour step two')), { kind: 'prompt', name: 'Demo_Tour', tag: 'title', version: 'Demo Tour', step: 2 });
+  // Viewed in French: the translation found names the version and the part pointed at gives the tag.
+  const fr = { ...org, userLanguage: 'fr' };
+  assert.deepEqual(at('Compris', floating('dismiss', 'Astuce gadget'), fr), { kind: 'prompt', name: 'Demo_Floating_Tip', tag: 'dismissButtonLabel', version: 'Demo Floating Tip', step: null });
+  // Not known which text was pointed at: no edit box, Go to translation only.
+  assert.equal(at('Compris', floating(null, 'Astuce gadget'), fr), null);
+  // A card from elsewhere, or with a bad name, step or tag: no edit box.
+  const card = (prompt, componentLabel = 'Prompt Version') => ({ key: 'prompt:0bt000000000001AAA.title', source: SOURCE.WORKBENCH, goto: { page: 'workbench', componentLabel }, prompt });
+  const good = { name: 'Demo_Floating_Tip', version: 'Demo Floating Tip', step: null, tag: 'title' };
+  assert.deepEqual(workbenchTarget(card(good)), { kind: 'prompt', ...good });
+  assert.equal(workbenchTarget(card(good, 'Custom Report Type')), null, 'another Workbench component');
+  assert.equal(workbenchTarget(card(undefined)), null, 'no save data');
+  assert.equal(workbenchTarget(card({ ...good, name: 'acme__Tip' })), null, 'package prefix');
+  assert.equal(workbenchTarget(card({ ...good, name: 'Bad Name' })), null, 'not an API name');
+  assert.equal(workbenchTarget(card({ ...good, version: ' ' })), null, 'no version name');
+  assert.equal(workbenchTarget(card({ ...good, step: 0 })), null, 'step 0');
+  assert.equal(workbenchTarget(card({ ...good, step: '2' })), null, 'step not a number');
+  assert.equal(workbenchTarget(card({ ...good, tag: 'imageAltText' })), null, 'a text the panel does not save');
+});
+
+test('a saved Workbench translation drops the prompts read, so the next lookup reads them again (issue #15)', async () => {
+  const { forgetOrgCaches } = await import('../src/sfApi.js');
+  let calls = 0;
+  globalThis.fetch = async (u) => {
+    calls++;
+    const url = decodeURIComponent(u);
+    const records = url.includes('FROM PromptVersionLocalization') ? [] : url.includes('FROM PromptVersion') ? [{ Id: 'V1', ParentId: 'P1', MasterLabel: 'A v1', Title: 'T' }] : [{ Id: 'P1', DeveloperName: 'A', MasterLabel: 'A' }];
+    return { ok: true, json: async () => ({ done: true, records }) };
+  };
+  const session = { host: 'iag-forget.my.salesforce.com', sid: 's' };
+  assert.equal((await loadPrompts(session))[0].versions[0].MasterLabel, 'A v1');
+  await loadPrompts(session);
+  assert.equal(calls, 3, 'read once, then from the cache');
+  forgetOrgCaches(session.host);
+  await loadPrompts(session);
+  assert.equal(calls, 6);
 });
 
 test('groupPrompts and loadPrompts: versions and translations under their prompt; no In-App Guidance is an empty list', async () => {
@@ -220,4 +272,35 @@ test('groupPrompts: only the newest version of each step; a single-step prompt w
   assert.equal(r.confidence, 'confirmed');
   assert.equal(r.goto.rowId, '0bt000000000092AAA');
   assert.equal(r.title, 'In-App Guidance prompt Tip');
+});
+
+test('the editor names the version and step as the Translations file does (issue #15)', async () => {
+  const { promptFileVersion } = await import('../src/workbenchEdit.js');
+  const rec = (inner) => `<records><fullName>fr</fullName>${inner}</records>`;
+  const tour = rec('<prompts><label>Tour</label><name>Demo_Tour</name><promptVersions><name>Tour v3</name><stepNumber>1</stepNumber><title>Un</title></promptVersions><promptVersions><name>Tour v3</name><stepNumber>2</stepNumber></promptVersions></prompts>');
+  const tip = rec('<prompts><name>Demo_Tip</name><promptVersions><name>Tip file name</name><title>T</title></promptVersions></prompts>');
+  assert.deepEqual(promptFileVersion([tour], { name: 'Demo_Tour', version: 'Demo Tour', step: 2 }), { version: 'Tour v3', step: 2 });
+  // The file's own name wins over the card's label; a single prompt the API numbered as step 1 has no step in the file.
+  assert.deepEqual(promptFileVersion([tip], { name: 'Demo_Tip', version: 'Other label', step: null }), { version: 'Tip file name', step: null });
+  assert.deepEqual(promptFileVersion([tip], { name: 'Demo_Tip', version: 'Other label', step: 1 }), { version: 'Tip file name', step: null });
+  // Another prompt's entry, a step the file does not have, or no record: the card's own values stay.
+  assert.equal(promptFileVersion([tour, tip], { name: 'Demo_Other', step: null }), null);
+  assert.equal(promptFileVersion([tour], { name: 'Demo_Tour', step: 3 }), null);
+  assert.equal(promptFileVersion([], { name: 'Demo_Tour', step: 1 }), null);
+  // The first language without the prompt is passed over.
+  assert.deepEqual(promptFileVersion([rec(''), tour], { name: 'Demo_Tour', step: 1 }), { version: 'Tour v3', step: 1 });
+});
+
+test('an org that refuses PromptVersion.MasterLabel still gets its prompts (issue #15)', async () => {
+  const urls = [];
+  globalThis.fetch = async (u) => {
+    const url = decodeURIComponent(u);
+    urls.push(url);
+    if (url.includes('MasterLabel, Title')) return { ok: false, status: 400, text: async () => '[{"message":"No such column \'MasterLabel\' on entity \'PromptVersion\'.","errorCode":"INVALID_FIELD"}]' };
+    const records = url.includes('FROM PromptVersionLocalization') ? [] : url.includes('FROM PromptVersion') ? [{ Id: 'V1', ParentId: 'P1', Title: 'T' }] : [{ Id: 'P1', DeveloperName: 'A', MasterLabel: 'A' }];
+    return { ok: true, json: async () => ({ done: true, records }) };
+  };
+  const loaded = await loadPrompts({ host: 'iag-nolabel.my.salesforce.com', sid: 's' });
+  assert.equal(loaded[0].versions[0].Title, 'T');
+  assert.ok(urls.some((u) => u.includes('FROM PromptVersion') && !u.includes('MasterLabel')));
 });

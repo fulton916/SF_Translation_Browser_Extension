@@ -2955,12 +2955,13 @@ function addExplanationResults(org, text, results, add) {
 // The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
 // Aspect on Translation Workbench → Prompt Version (dev org, Dec 2026). With an Aspect chosen, a row shows that
 // text itself (the title, the body…), and the row's Id is the PromptVersion Id.
+// `tag`: the text's tag in the Translations file, which the panel's Edit saves (issue #15).
 const PROMPT_PARTS = {
-  title: { field: 'Title', aspect: 'Title', what: 'title' },
-  body: { field: 'Body', aspect: 'Body', what: 'body' },
-  action: { field: 'ActionButtonLabel', aspect: 'Action Button Label', what: 'action button' },
-  dismiss: { field: 'DismissButtonLabel', aspect: 'Dismiss Button Label', what: 'dismiss button' },
-  header: { field: 'Header', aspect: 'Header', what: 'header' },
+  title: { field: 'Title', aspect: 'Title', what: 'title', tag: 'title' },
+  body: { field: 'Body', aspect: 'Body', what: 'body', tag: 'body' },
+  action: { field: 'ActionButtonLabel', aspect: 'Action Button Label', what: 'action button', tag: 'actionButtonLabel' },
+  dismiss: { field: 'DismissButtonLabel', aspect: 'Dismiss Button Label', what: 'dismiss button', tag: 'dismissButtonLabel' },
+  header: { field: 'Header', aspect: 'Header', what: 'header', tag: 'header' },
 };
 
 /** A prompt text as the page shows it: the body is rich text. */
@@ -3022,6 +3023,10 @@ function promptResult(org, { p, v, part, language }, confidence) {
     // Prompt text is not an API name: a long one's button says "Copy text".
     copyLabel: 'text',
     notes,
+    // What the panel's Edit saves (issue #15, workbenchEdit.js workbenchTarget): the text's entry in the Translations
+    // file, named by the prompt's API name, the version's name (its MasterLabel) and a walkthrough step's number.
+    // Only a known part of the org's own prompt; a package prompt keeps Go to translation.
+    ...(info && !p.NamespacePrefix ? { prompt: { name: p.DeveloperName, version: v.MasterLabel || p.MasterLabel || null, step: v.StepNumber ?? null, tag: info.tag } } : {}),
   };
 }
 

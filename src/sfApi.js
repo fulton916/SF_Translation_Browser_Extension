@@ -694,8 +694,9 @@ export function loadExplanationTemplates(session, { refresh = false } = {}) {
 
 /**
  * Prompt rows + PromptVersion rows + PromptVersionLocalization rows → the org's In-App Guidance prompts:
- * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, Title, Header, Body, ActionButtonLabel,
- * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A localization row names no field
+ * [{ Id, DeveloperName, MasterLabel, NamespacePrefix, versions: [{ Id, MasterLabel, Title, Header, Body, ActionButtonLabel,
+ * DismissButtonLabel, StepNumber, translations: [{ Language, Value }] }] }]. A version's MasterLabel is the name the
+ * Translations file gives it (<promptVersions><name>), which a save names (issue #15). A localization row names no field
  * (dev org, Dec 2026: ParentId = the version, Language, Value only), so its Value is kept per version. Pure.
  */
 export function groupPrompts(prompts, versions, local) {
@@ -714,6 +715,7 @@ export function groupPrompts(prompts, versions, local) {
 }
 
 const promptCache = new Map();
+const PV_FIELDS = 'MasterLabel, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber';
 
 /**
  * The org's own In-App Guidance prompts and walkthroughs (Setup → In-App Guidance), with every translation
@@ -731,7 +733,11 @@ export function loadPrompts(session, { refresh = false } = {}) {
     const prompts = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none);
     if (!prompts.length) return [];
     const [versions, local] = await Promise.all([
-      queryAll(session, 'SELECT Id, ParentId, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber FROM PromptVersion').catch(none),
+      // MasterLabel names the version for the panel's Edit (issue #15). An org that refuses the column still gets its
+      // prompts: the card then names the version by the prompt's label.
+      queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS} FROM PromptVersion`)
+        .catch((e) => (/INVALID_FIELD/.test(`${e?.code || ''} ${e?.message || ''}`) ? queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS.replace('MasterLabel, ', '')} FROM PromptVersion`) : Promise.reject(e)))
+        .catch(none),
       queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(none),
     ]);
     return groupPrompts(prompts, versions, local);
@@ -1579,9 +1585,10 @@ export function checkUpsertResult(xml) {
   throw new SfError(400, (xmlValue(err, 'message') || 'Salesforce refused the save.').slice(0, 300), xmlValue(err, 'statusCode'));
 }
 
-/** Forgets the describes and section names read for org `host`: a saved Workbench translation changes them. */
+/** Forgets the describes, section names and prompts read for org `host`: a saved Workbench translation changes them. */
 export function forgetOrgCaches(host) {
   for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
+  promptCache.delete(host); // keyed by host alone (loadPrompts)
 }
 
 /** Salesforce's refusal of a Workbench read or save in plain words. */
