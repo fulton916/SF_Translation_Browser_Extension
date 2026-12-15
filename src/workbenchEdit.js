@@ -86,10 +86,15 @@ export function workbenchTarget(r) {
     case 'fs':
       // A field set label (issue #18). A package's field set keeps Go to translation only.
       return g.componentLabel === 'Field Set' && g.object === object && !after.includes('__') ? ok({ kind: 'fieldSet', object, name: after }) : null;
-    case 'flow':
+    case 'flow': {
       // The Translations file holds a flow's newest version only: a card of an older version (a newer one is not
       // active yet) keeps Go to translation, so the save never lands on a version the card does not name.
-      return g.componentLabel === 'Flow' && r.flowNewest === true ? workbenchSaveTarget({ type: ITEM_TYPE.FLOW, name: rest, goto: g }) : null;
+      // `version`: the version the card names, checked against the org again before the editor reads and each save
+      // (flowVersionProblem): what the card was read from can be kept for hours.
+      if (g.componentLabel !== 'Flow' || r.flowNewest !== true) return null;
+      const t = workbenchSaveTarget({ type: ITEM_TYPE.FLOW, name: rest, goto: g });
+      return t && Number.isInteger(r.flowVersion) ? { ...t, version: r.flowVersion } : t;
+    }
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
@@ -147,7 +152,35 @@ const asPlain = (e) => (e?.status === 401 || !(e instanceof SfError) ? e : new S
  * layouts, each with its own translation: one item per layout.
  * Returns { languages: [{ code, name }], items: [{ layout, target, values: { [code]: value or null } }] }.
  */
+/**
+ * Why a flow text save would not change the version its card names, or null. `def`: the flow's FlowDefinition row
+ * (Tooling: ActiveVersionId, LatestVersionId, LatestVersion.VersionNumber), read just now. The Translations file
+ * holds the newest version only: it must be the card's version (`target.version`, when the card knows it) and, for a
+ * flow with an active version, the active one. Pure, unit tested.
+ */
+export function flowVersionProblem(def, target) {
+  const flow = target?.flow;
+  if (!def) return `The flow ${flow} is not in this org any more. Click Refresh org data.`;
+  const newest = def.LatestVersion?.VersionNumber;
+  const changed = `The flow ${flow} has a newer version now${Number.isInteger(newest) ? ` (version ${newest})` : ''}, and Salesforce keeps translations for the newest version only, so a save would not change the version this card names. Look up the text again, or use Go to translation.`;
+  if (Number.isInteger(target.version) && newest !== target.version) return changed;
+  if (def.ActiveVersionId && def.LatestVersionId && def.ActiveVersionId !== def.LatestVersionId) return changed;
+  return null;
+}
+
+/** Reads the flow's versions again and refuses a flow text target whose version is no longer the newest. */
+async function checkFlowVersion(session, target) {
+  if (target?.kind !== 'flowText') return;
+  if (!API.test(target.flow || '') || target.flow.includes('__')) throw new Error('Unexpected flow for a flow translation.');
+  const [def] = await queryAll(session, `SELECT ActiveVersionId, LatestVersionId, LatestVersion.VersionNumber FROM FlowDefinition WHERE DeveloperName = '${target.flow}' AND NamespacePrefix = null LIMIT 1`, { tooling: true }).catch((e) => {
+    throw asPlain(e);
+  });
+  const problem = flowVersionProblem(def, target);
+  if (problem) throw new SfError(409, problem);
+}
+
 export async function loadWorkbenchEditor(session, target) {
+  await checkFlowVersion(session, target);
   const [[org], rows] = await Promise.all([queryAll(session, 'SELECT LanguageLocaleKey FROM Organization'), queryAll(session, 'SELECT Language, IsActive FROM Translation')]).catch((e) => {
     if (e?.code === 'INVALID_TYPE') throw new SfError(400, 'Translation Workbench is off in this org, so there are no translation languages.');
     throw e;
@@ -196,6 +229,7 @@ export async function loadWorkbenchEditor(session, target) {
 
 /** Saves one language's translation, then reads the editor back. Returns { editor, language, saved, readBack }. */
 export async function saveWorkbenchEdit(session, target, language, value) {
+  await checkFlowVersion(session, target);
   const res = await saveWorkbenchTranslation(session, target, language, value);
   if (ORG_WIDE_KINDS.has(target.kind)) forgetSectionTranslations(session.host, language);
   // The next lookup in that language finds the flow text by its new translation.

@@ -10,7 +10,7 @@ import { locate } from '../src/locator.js';
 import { parseFlow, loadFlowTranslations, withFlowTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 import { flowItems, flowTexts, flowVersionFromMetadata, parseFlowTranslations, parseFlowVersion } from '../src/reportFlows.js';
 import { rowFor } from '../src/pageCheck.js';
-import { workbenchTarget, saveWorkbenchEdit } from '../src/workbenchEdit.js';
+import { workbenchTarget, saveWorkbenchEdit, flowVersionProblem } from '../src/workbenchEdit.js';
 import { workbenchSaveTarget } from '../src/reportSave.js';
 
 // readMetadata Flow "Demo_Check-1": the active version.
@@ -296,20 +296,20 @@ test('each kind of flow card gets Edit translations with the same save target as
     assert.equal(r.flowNewest, true, text);
     const edit = workbenchTarget(r);
     assert.ok(edit, `${text}: the panel can save it`);
-    assert.deepEqual(edit, workbenchSaveTarget(reportRow(name)), text);
+    assert.deepEqual(edit, { ...workbenchSaveTarget(reportRow(name)), version: 1 }, `${text}: the report's target, with the version the card names`);
   }
   const target = (text, hints = flowHints) => workbenchTarget(flowCard(lookup(text, { hints })));
   // A screen's own text, a screen component, a choice and a footer button.
-  assert.deepEqual(target('Choose the color you like best.'), { kind: 'flowText', flow: 'Demo_Check', part: 'screen', tag: 'helpText', screen: 'Pick_Screen' });
-  assert.deepEqual(target('Widget Color'), { kind: 'flowText', flow: 'Demo_Check', part: 'screenField', tag: 'fieldText', screen: 'Pick_Screen', field: 'Color_Pick' });
-  assert.deepEqual(target('Bright Red'), { kind: 'flowText', flow: 'Demo_Check', part: 'choice', tag: 'choiceText', name: 'Pick_Red' });
-  assert.deepEqual(target('Continue Check', navHints), { kind: 'flowText', flow: 'Demo_Check', part: 'screen', tag: 'nextOrFinishButtonLabel', screen: 'Pick_Screen' });
-  assert.deepEqual(target('Demo Check'), { kind: 'flowText', flow: 'Demo_Check', part: 'version', tag: 'label' });
+  assert.deepEqual(target('Choose the color you like best.'), { kind: 'flowText', flow: 'Demo_Check', part: 'screen', tag: 'helpText', screen: 'Pick_Screen', version: 1 });
+  assert.deepEqual(target('Widget Color'), { kind: 'flowText', flow: 'Demo_Check', part: 'screenField', tag: 'fieldText', screen: 'Pick_Screen', field: 'Color_Pick', version: 1 });
+  assert.deepEqual(target('Bright Red'), { kind: 'flowText', flow: 'Demo_Check', part: 'choice', tag: 'choiceText', name: 'Pick_Red', version: 1 });
+  assert.deepEqual(target('Continue Check', navHints), { kind: 'flowText', flow: 'Demo_Check', part: 'screen', tag: 'nextOrFinishButtonLabel', screen: 'Pick_Screen', version: 1 });
+  assert.deepEqual(target('Demo Check'), { kind: 'flowText', flow: 'Demo_Check', part: 'version', tag: 'label', version: 1 });
 });
 
 test('in French, a card found by its translation can be edited too', () => {
   const r = flowCard(lookup('Couleur du widget', { lang: 'fr' }));
-  assert.deepEqual(workbenchTarget(r), { kind: 'flowText', flow: 'Demo_Check', part: 'screenField', tag: 'fieldText', screen: 'Pick_Screen', field: 'Color_Pick' });
+  assert.deepEqual(workbenchTarget(r), { kind: 'flowText', flow: 'Demo_Check', part: 'screenField', tag: 'fieldText', screen: 'Pick_Screen', field: 'Color_Pick', version: 1 });
 });
 
 test('a card of a version that is not the newest keeps Go to translation only: a save would change the newer version', () => {
@@ -328,7 +328,7 @@ test('a custom error message on a field gets the target the report saves; a pack
   const guard = { name: 'Demo_Guard', label: 'Demo Guard', id: '300000000000002AAA', version: 4, processType: 'AutoLaunchedFlow', active: true, newest: true, screens: [], choices: [], stages: [], customErrors: [{ name: 'Block_It', messages: [{ errorMessage: 'Pick another name.', field: 'Name' }] }] };
   const pc = (flow) => ({ page: 'P', id: 'c1', component: 'flowruntime:interview', props: { flowName: flow.name }, flow });
   const r = flowCard(locate({ text: 'Pick another name.', hints: flowHints, org: baseOrg, describes: [account], pageComponent: pc(guard) }));
-  assert.deepEqual(workbenchTarget(r), { kind: 'flowText', flow: 'Demo_Guard', part: 'customError', tag: 'errorMessage', name: 'Block_It', field: 'Name' });
+  assert.deepEqual(workbenchTarget(r), { kind: 'flowText', flow: 'Demo_Guard', part: 'customError', tag: 'errorMessage', name: 'Block_It', field: 'Name', version: 4 });
   const pkg = flowCard(locate({ text: 'Pick another name.', hints: flowHints, org: baseOrg, describes: [account], pageComponent: pc({ ...guard, name: 'acme__Guard' }) }));
   assert.equal(pkg.key, 'flow:acme__Guard.Block_It.Name: Error Message');
   assert.equal(workbenchTarget(pkg), null, 'a package flow keeps Go to translation');
@@ -347,6 +347,7 @@ test('saving a flow text forgets the flow translations read in that language, so
     const u = decodeURIComponent(String(url));
     if (/FROM Organization/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ LanguageLocaleKey: 'en_US' }] }) };
     if (/FROM Translation/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ Language: 'fr', IsActive: true }] }) };
+    if (/FROM FlowDefinition WHERE DeveloperName = 'Demo_Check'/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ ActiveVersionId: '301A', LatestVersionId: '301A', LatestVersion: { VersionNumber: 1 } }] }) };
     const soap = String(opts.body);
     if (soap.includes('upsertMetadata')) {
       assert.match(soap, /<s:fullName>fr<\/s:fullName><s:flowDefinitions><s:flows><s:choices><s:choiceText>Bleu profond<\/s:choiceText><s:name>Pick_Blue<\/s:name><\/s:choices><\/s:flows><s:fullName>Demo_Check<\/s:fullName><\/s:flowDefinitions>/);
@@ -363,4 +364,34 @@ test('saving a flow text forgets the flow translations read in that language, so
   const after = await loadFlowTranslations(session, 'fr');
   assert.equal(reads.length, before + 1, 'read again after the save');
   assert.equal(after.map.get('Demo_Check').choices.get('Pick_Blue').choiceText.translation, 'Bleu profond');
+});
+
+test('flowVersionProblem: the version the card names must still be the newest, read again before the editor and each save', () => {
+  const t = { kind: 'flowText', flow: 'Demo_Check', part: 'choice', tag: 'choiceText', name: 'Pick_Red', version: 1 };
+  const def = (active, latest, n) => ({ ActiveVersionId: active, LatestVersionId: latest, LatestVersion: { VersionNumber: n } });
+  assert.equal(flowVersionProblem(def('301A', '301A', 1), t), null);
+  // A draft saved since the card was read: the Translations file now holds version 2.
+  assert.match(flowVersionProblem(def('301A', '301B', 2), t), /^The flow Demo_Check has a newer version now \(version 2\), and Salesforce keeps translations for the newest version only/);
+  // Version 2 activated since: the card still names version 1.
+  assert.match(flowVersionProblem(def('301B', '301B', 2), t), /newer version now \(version 2\)/);
+  // A card that does not know its version: the newest must be the active one.
+  const { version, ...unknown } = t;
+  assert.equal(flowVersionProblem(def('301A', '301A', 3), unknown), null);
+  assert.match(flowVersionProblem(def('301A', '301B', 3), unknown), /newer version now/);
+  // No active version: the newest is the one read.
+  assert.equal(flowVersionProblem(def(null, '301B', 1), t), null);
+  assert.match(flowVersionProblem(undefined, t), /not in this org any more/);
+});
+
+test('a save is refused, with nothing sent, when the flow got a newer version after the card was read', async () => {
+  const sent = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = decodeURIComponent(String(url));
+    sent.push(opts.body ? 'soap' : u);
+    if (/FROM FlowDefinition/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ ActiveVersionId: '301A', LatestVersionId: '301B', LatestVersion: { VersionNumber: 2 } }] }) };
+    throw new Error(`unexpected call ${u}`);
+  };
+  const target = workbenchTarget(flowCard(lookup('Widget Color')));
+  await assert.rejects(saveWorkbenchEdit(session, target, 'fr', 'Couleur'), /newer version now \(version 2\)/);
+  assert.equal(sent.length, 1, 'only the FlowDefinition read, no upsert');
 });

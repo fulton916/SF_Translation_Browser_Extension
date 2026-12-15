@@ -1647,6 +1647,7 @@ function flowTextCard(org, flow, hit, text, where) {
     // The version read has no newer one: a save (Translations file, the newest version only) changes this version's
     // text (workbenchEdit.js workbenchTarget, issue #12).
     flowNewest: flow.newest === true,
+    flowVersion: Number.isInteger(flow.version) ? flow.version : null,
     notes,
   };
 }
