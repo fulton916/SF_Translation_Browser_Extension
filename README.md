@@ -116,8 +116,8 @@ To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values (custom fields, global value sets, and
 standard picklists such as Lead Source, Opportunity Stage and Forecast Category, by the label Salesforce shows), related list labels, record types,
-messages of active validation rules, lookup filter messages (error and informational), page layout sections, object and global quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, renamed Pipeline Inspection metric names, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, custom report types (name, description, section names and renamed column names), and renamed standard objects and fields. It leaves out Salesforce's own
-section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, Salesforce's standard global actions (NewTask, LogACall…), report types Salesforce made that no one changed (flow orchestration, activity and program report types), and help texts of standard fields.
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object and global quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, renamed Pipeline Inspection metric names, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, custom report types (name, description, section names and renamed column names), In-App Guidance prompt and walkthrough texts (title, header, body and button labels), and renamed standard objects and fields. It leaves out Salesforce's own
+section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, Salesforce's standard global actions (NewTask, LogACall…), report types Salesforce made that no one changed (flow orchestration, activity and program report types), the In-App Guidance prompts Salesforce ships, and help texts of standard fields.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
 **Go to translation** opens Rename Tabs and Labels on that object's page with Record Name marked. Objects without a tab
@@ -218,7 +218,7 @@ The language list also has the org default language (for example English): it li
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
 the org's own: custom field labels and help texts, related list labels, picklist values of custom fields, global value sets and standard picklists, record types, validation messages, lookup filter messages, layout
-sections, quick actions, buttons and links, field set labels, Apex sharing reason labels, workflow task subjects, web tabs, app names, and flow text. Save writes that one translation with the panel's own save
+sections, quick actions, buttons and links, field set labels, Apex sharing reason labels, workflow task subjects, web tabs, app names, In-App Guidance prompt texts, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. A standard picklist value saved
@@ -340,6 +340,9 @@ first.
 
 | Kind | Most characters |
 |---|---|
+| Prompt dismiss button label | 15 |
+| Prompt action button label | 25 |
+| Prompt title and header | 36 |
 | Field label, web tab label, app label, global value set value, Apex sharing reason label | 40 |
 | Related list label, record type, layout section, action label, field set label, Rename Tabs and Labels name | 80 |
 | Picklist value (custom field or standard picklist), lookup filter message, flow version name, flow stage label, flow custom error message | 255 |
@@ -347,6 +350,7 @@ first.
 | Help text | 510 |
 | Validation error message | 765 |
 | Other flow texts (screen and component labels, help texts, error messages, buttons, choices) | 1000 |
+| Prompt body | 4000 |
 
 ### Switch your Salesforce language
 

@@ -171,6 +171,8 @@ const NOT_SCOPED = {
   // Chat customers see a bot's and a messaging component's text, not Salesforce users (issue #10).
   // Report access (Run Reports, Create and Customize Reports) and the report type's objects decide who sees its texts (issue #7).
   [ITEM_TYPE.REPORT_TYPE]: "Report permissions and the report type's objects decide who sees its texts",
+  // A prompt's own audience settings (profiles, permissions, the app and page it shows on) decide who sees it (issue #9).
+  [ITEM_TYPE.PROMPT]: "The prompt's audience, app and page settings in In-App Guidance decide who sees its texts",
   [ITEM_TYPE.BOT]: 'The chat channels that use a bot decide who sees its text',
   [ITEM_TYPE.MESSAGING]: 'The bots and flows that send a messaging component decide who sees its text',
 };

@@ -71,6 +71,17 @@ const REPORT_TYPE_TEXTS = {
   column: [40, 'Report type column name'],
 };
 
+/** In-App Guidance prompt texts (issue #9): tag → [limit, what the message calls it]. The Translate page's Prompt
+ * Version boxes (fieldMaxLength, dev org Dec 2026), the same as PromptVersion's field lengths: Title and Header 36,
+ * Action Button Label 25, Dismiss Button Label 15, Body 4000. */
+const PROMPT_TEXTS = {
+  title: [36, 'Prompt title'],
+  header: [36, 'Prompt header'],
+  body: [4000, 'Prompt body'],
+  actionButtonLabel: [25, 'Prompt action button label'],
+  dismissButtonLabel: [15, 'Prompt dismiss button label'],
+};
+
 /**
  * The limit of one Workbench save target (sfApi.js workbenchEntry): { max, message }, `message` naming the limit;
  * null for a target that is not one of the kinds above.
@@ -82,7 +93,9 @@ export function workbenchLimit(target) {
       ? FLOW_TEXTS[`${t.part}.${t.tag}`]
       : t.kind === 'reportType'
         ? (Object.hasOwn(REPORT_TYPE_TEXTS, t.part || '') ? REPORT_TYPE_TEXTS[t.part] : null)
-        : Object.hasOwn(KINDS, t.kind || '') ? KINDS[t.kind] : null;
+        : t.kind === 'prompt'
+          ? (Object.hasOwn(PROMPT_TEXTS, t.tag || '') ? PROMPT_TEXTS[t.tag] : null)
+          : Object.hasOwn(KINDS, t.kind || '') ? KINDS[t.kind] : null;
   if (!hit) return null;
   const [max, what] = hit;
   return { max, message: `${what} translations hold at most ${max} characters.` };

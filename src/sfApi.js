@@ -1343,6 +1343,7 @@ export function workbenchEntry(target, language, value = '') {
         }
       );
     case 'reportType': return reportTypeEntry(t, need, val, name, tr);
+    case 'prompt': return promptEntry(t, need, val, name, tr);
     case 'globalQuickAction': return need('name'), global('quickActions');
     case 'customTab': return need('name'), global('customTabs');
     case 'customApplication': return need('name'), global('customApplications');
@@ -1353,6 +1354,35 @@ export function workbenchEntry(target, language, value = '') {
     case 'renamedField': return renameEntry(t, language, val, cot);
     default: throw new Error('This kind of translation cannot be saved from the panel.');
   }
+}
+
+// In-App Guidance prompt texts (issue #9): one text of a prompt version in the Translations record of a language
+// (`prompts`). A walkthrough step is named by its <stepNumber>; a single prompt's version has none. The version's
+// <name> is required: the prompt's master label, as the file holds it. Schema order (alphabetical): a prompt's
+// description, label, name, promptVersions; a version's actionButtonLabel, actionButtonLink, body, description,
+// dismissButtonLabel, header, imageAltText, imageLink, name, stepNumber, title, videoLink.
+export const PROMPT_TAGS = new Set(['title', 'header', 'body', 'actionButtonLabel', 'dismissButtonLabel']);
+
+/** The Translations entry of one prompt text. `t`: { kind: 'prompt', name (API name), version (its name), step (number or null), tag }. */
+function promptEntry(t, need, val, name, tr) {
+  need('name');
+  if (!PROMPT_TAGS.has(t.tag)) throw new Error('This prompt text cannot be saved.');
+  if (typeof t.version !== 'string' || !t.version.trim()) throw new Error('Unexpected version for a Workbench translation.');
+  const step = t.step == null ? null : Number(t.step);
+  if (step != null && !(Number.isInteger(step) && step > 0)) throw new Error('Unexpected step for a Workbench translation.');
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  const rest = name(t.version) + (step != null ? tag('stepNumber', String(step)) : '');
+  const version = t.tag === 'title' ? rest + val('title') : val(t.tag) + rest;
+  const read = (x) => {
+    const entry = xmlBlocks(x, 'prompts').find((b) => xmlValue(dropBlocks(b, ['promptVersions']), 'name') === t.name);
+    if (entry == null) return undefined;
+    const v = xmlBlocks(entry, 'promptVersions').find((b) => {
+      const n = xmlValue(b, 'stepNumber');
+      return step == null ? n == null || n === '' : Number(n) === step;
+    });
+    return v == null ? undefined : xmlValue(v, t.tag);
+  };
+  return tr(tag('prompts', name(t.name) + tag('promptVersions', version)), read);
 }
 
 // Custom report type texts (issue #7): the report type's entry in the Translations record of a language
