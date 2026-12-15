@@ -1280,7 +1280,9 @@ export function workbenchEntry(target, language, value = '') {
   const tr = (xml, read) => ({ type: 'Translations', fullName: language, xml, read });
   // Entries follow the Metadata API schema order (the value tag before <name>, except relationshipLabel).
   const field = (tag) => cot(`<s:fields>${tag === 'relationshipLabel' ? name(t.field) + val(tag) : val(tag) + name(t.field)}</s:fields>`, (x) => own(named(xmlBlocks(x, 'fields'), t.field, ['picklistValues']), tag, ['picklistValues']));
-  const item = (block, tag) => cot(`<s:${block}>${val(tag)}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), tag));
+  // A translated action can hold one block per aspect (Master: the label; SuccessMessage…): read the label's block.
+  const labelBlocks = (x, block) => xmlBlocks(x, block).filter((b) => block !== 'quickActions' || /^(master)?$/i.test(xmlValue(b, 'aspect') || ''));
+  const item = (block, tag) => cot(`<s:${block}>${val(tag)}${name(t.name)}</s:${block}>`, (x) => own(named(labelBlocks(x, block), t.name), tag));
   const valueSetValue = (type) => {
     need('valueSet', 'value');
     return {
@@ -1290,7 +1292,7 @@ export function workbenchEntry(target, language, value = '') {
       read: (x) => own(xmlBlocks(x, 'valueTranslation').find((v) => xmlValue(v, 'masterLabel') === t.value), 'translation'),
     };
   };
-  const global = (block) => tr(`<s:${block}>${val('label')}${name(t.name)}</s:${block}>`, (x) => own(named(xmlBlocks(x, block), t.name), 'label'));
+  const global = (block) => tr(`<s:${block}>${val('label')}${name(t.name)}</s:${block}>`, (x) => own(named(labelBlocks(x, block), t.name), 'label'));
   switch (t.kind) {
     case 'fieldLabel': return need('object', 'field'), field('label');
     case 'fieldHelp': return need('object', 'field'), field('help');

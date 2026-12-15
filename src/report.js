@@ -212,10 +212,14 @@ export function parseTranslations(body) {
   // So does a home page custom link's (issue #23, dev org: <customPageWebLinks><label><!-- SFTL Home Docs --></label><name>).
   // A renamed Pipeline Inspection metric with no translation has no <label> at all (scratch org, Dec 2026, issue #8).
   // Global quick actions (issue #5, dev org: <quickActions><label><!-- Log Widget Visit --></label><name>SFTL_Log_Visit</name>).
-  // As in an object's file, a translated action can name its aspect; "Master" is the label.
-  const quickActions = blocks(body, 'quickActions')
-    .filter((b) => /^(master)?$/i.test(text(b, 'aspect') || ''))
-    .map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') }));
+  // As in an object's file, a translated action can name its aspect; "Master" is the label. An action with only
+  // another aspect's block (its success message translated) still has a row: its label is not translated.
+  const qaBlocks = blocks(body, 'quickActions');
+  const isLabel = (b) => /^(master)?$/i.test(text(b, 'aspect') || '');
+  const quickActions = [...new Set(qaBlocks.map((b) => text(b, 'name')))].map((name) => {
+    const b = qaBlocks.find((x) => text(x, 'name') === name && isLabel(x));
+    return { name, label: b ? slot(b, 'label') : { master: null, translation: null } };
+  });
   return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs'), quickActions };
 }
 

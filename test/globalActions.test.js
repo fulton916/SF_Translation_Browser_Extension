@@ -87,3 +87,18 @@ test('"Only what users can see": the global publisher layout decides, so the row
   assert.deepEqual(scopeTargets([row]), { objects: [], tabs: [], layouts: [], layoutContents: [] });
   assert.equal(itemScope(row, { objects: new Map() }, { objects: new Set(['Global']) }).keep, true);
 });
+
+test('an action whose success message alone is translated still gets a row, untranslated, and no "left out" gap', () => {
+  const t = parseTranslations(action('SFTL_Log_Visit', 'Visite notée', 'SuccessMessage'));
+  assert.deepEqual(t.quickActions, [{ name: 'SFTL_Log_Visit', label: { master: null, translation: null } }]);
+  const [row] = globalActionItems({ language: 'fr', translation: t, actions: ACTIONS });
+  assert.deepEqual([row.name, row.master, row.translated, row.translation], ['Global.SFTL_Log_Visit', 'Log Widget Visit', false, null]);
+});
+
+test('Save read-back takes the label block, not another aspect\'s block that comes first (global and object actions)', () => {
+  const saved = action('Demo_New_Gadget', 'Gadget créé', 'SuccessMessage') + action('Demo_New_Gadget', 'Nouveau gadget', 'Master');
+  const g = workbenchEntry({ kind: 'globalQuickAction', name: 'Demo_New_Gadget' }, 'fr', 'Nouveau gadget');
+  assert.equal(g.read(`<Translations>${saved}</Translations>`), 'Nouveau gadget');
+  const o = workbenchEntry({ kind: 'quickAction', object: 'Demo_Gadget__c', name: 'Demo_New_Gadget' }, 'fr', 'Nouveau gadget');
+  assert.equal(o.read(`<CustomObjectTranslation>${saved}</CustomObjectTranslation>`), 'Nouveau gadget');
+});
