@@ -605,9 +605,17 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
   // Read once per lookup; null when it could not be read (the flows are then matched by their master text only).
   let flowTranslations;
+  // Flow and home page link translations share one cached read of the Translations file: a refresh reads it again
+  // once per lookup, for whichever asks first.
+  let translationsRefresh = refresh;
+  const takeTranslationsRefresh = () => {
+    const r = translationsRefresh;
+    translationsRefresh = false;
+    return r;
+  };
   const readFlowTranslations = async () => {
     if (flowTranslations === undefined) {
-      const tr = await loadFlowTranslations(session, org.userLanguage, { refresh });
+      const tr = await loadFlowTranslations(session, org.userLanguage, { refresh: takeTranslationsRefresh() });
       if (tr.warning) warnings.push(tr.warning);
       flowTranslations = tr.map;
     }
@@ -941,7 +949,10 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       const isMasterTask = (orgIndex.workflowTasks || []).some((w) => normalize(w.subject) === needle);
       // A Classic home page custom link shows its translation on the Home tab (issue #23): read from the language's
       // Translations file (shared with the flows' translations) when the org has one and no master label matches.
-      const homeLinks = (orgIndex.buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace);
+      // Only for the text of a link on a Classic page (the file is large in a big org): a Links component shows on
+      // the Home tab, and in the sidebar of every Classic page when the org shows custom sidebar components there.
+      const classicLink = (hints?.tags || []).includes('a') && (urls || []).some((u) => /^https:\/\/[^/]+\.my\.salesforce\.com\//.test(u || '') && !/\/lightning\//.test(u));
+      const homeLinks = classicLink ? (orgIndex.buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace) : [];
       const isMasterButton = (orgIndex.buttons || []).some((b) => normalize(b.label) === needle);
       const none = Promise.resolve({ list: null, warning: null });
       const [sectionTr, fieldSetTr, reasonTr, taskTr, homeTr] = await Promise.all([
@@ -958,7 +969,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
           ? loadOrgWorkflowTaskTranslationsAll(session, orgIndex, org.defaultLanguage, org.userLanguage).catch((e) => ({ list: null, warning: `Workflow task subject translations not searched org-wide: ${e.message || e}` }))
           : none,
         homeLinks.length && !isMasterButton && viewingOther
-          ? loadHomeLinkTranslations(session, org.userLanguage, { refresh }).catch((e) => ({ list: null, warning: `Home page custom link translations not searched: ${e.message || e}` }))
+          ? loadHomeLinkTranslations(session, org.userLanguage, { refresh: takeTranslationsRefresh() }).catch((e) => ({ list: null, warning: `Home page custom link translations not searched: ${e.message || e}` }))
           : none,
       ]);
       const sectionTranslations = sectionTr.list;
