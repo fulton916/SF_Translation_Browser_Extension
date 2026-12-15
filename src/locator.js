@@ -2575,11 +2575,14 @@ function recordAlertResult(org, { kind, item, text: t, language }, confidence, p
     const where = language ? `this row's ${languageName(language)} translation` : `this ${thing}'s ${t.what}`;
     notes.push(page && confidence === 'confirmed' ? `The text is ${where}.` : `Same words as ${language ? `${where} (the ${thing}'s ${t.what})` : where}.`);
     if (t.aspect === 'Body') notes.push('Translation Workbench calls the subject "Body".');
+    // Which languages translate this text is known only when every language with a Localization row was read.
     const known = Object.entries(item.fields || {});
-    if (known.length) {
+    const allRead = (item.local || []).every((l) => item.fields?.[l.Language]);
+    if (!(item.local || []).length) notes.push('No translations yet.');
+    else if (allRead) {
       const langs = known.filter(([, f]) => f?.[t.field]).map(([l]) => l);
       notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.');
-    } else if (!(item.local || []).length) notes.push('No translations yet.');
+    }
     // Health Cloud org, Dec 2026, a French user: a record alert's page and a template's page showed the category name
     // and the template's texts as typed, not their French translations.
     const mine = org.userLanguage && item.fields?.[org.userLanguage]?.[t.field];
@@ -2627,12 +2630,17 @@ export function recordAlertHits(setup, needle) {
   return hits;
 }
 
-/** The languages whose Translations file would name the aspects of `hits` and is not read yet (background.js). */
+/**
+ * The languages whose Translations file a card needs and that are not read yet (background.js): a translation's
+ * language, to know which text it is, and the user's language, to say what a page that shows texts as typed leaves
+ * out. Only an own item's (package items are not retrieved), and only a language it has a Localization row in.
+ */
 export function recordAlertLanguagesToRead(hits, userLanguage) {
   const langs = new Set();
   for (const h of hits || []) {
+    if (h.item.NamespacePrefix) continue;
     const read = new Set(Object.keys(h.item.fields || {}));
-    for (const l of [...(h.item.local || []).map((x) => x.Language), h.language, userLanguage]) if (l && !read.has(l) && (h.item.local || []).some((x) => x.Language === l)) langs.add(l);
+    for (const l of [h.language, userLanguage]) if (l && !read.has(l) && (h.item.local || []).some((x) => x.Language === l)) langs.add(l);
   }
   return [...langs].sort();
 }

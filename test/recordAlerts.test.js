@@ -161,7 +161,9 @@ test('#28: a translation is matched with its aspect: exact in the user\'s langua
 
 test('#28: which languages to read for the aspects of matched items', () => {
   assert.deepEqual(recordAlertLanguagesToRead(recordAlertHits(setup, 'paiements suspendus'), 'fr'), ['fr']);
-  assert.deepEqual(recordAlertLanguagesToRead(recordAlertHits(setup, 'balance below minimum'), 'en_US'), ['fr']);
+  // Matched as typed: only the user's language is read (to say what a page showing texts as typed leaves out).
+  assert.deepEqual(recordAlertLanguagesToRead(recordAlertHits(setup, 'balance below minimum'), 'en_US'), []);
+  assert.deepEqual(recordAlertLanguagesToRead(recordAlertHits(setup, 'balance below minimum'), 'fr'), ['fr']);
   // Read already, or no translation at all: nothing to read.
   assert.deepEqual(recordAlertLanguagesToRead(recordAlertHits(withFr, 'balance below minimum'), 'fr'), []);
   assert.deepEqual(recordAlertLanguagesToRead(recordAlertHits(setup, 'address change'), 'fr'), []);
@@ -286,4 +288,20 @@ test('#28: a template\'s subject on its own page is not called a value typed on 
   assert.equal(rs[0].key, 'ralert:template:2qZ000000000001AAA:subject');
   assert.equal(rs[0].confidence, 'confirmed');
   assert.ok(!rs.some((r) => r.key === 'value:RecordAlertTemplate.Subject'), rs.map((r) => r.key).join(', '));
+});
+
+test('#28: package items keep their Localization rows: no retrieve for them, and an own item\'s file entry is not theirs', () => {
+  const pkg = { Id: '0qX000000000008AAA', DeveloperName: 'Demo_Low_Balance', MasterLabel: 'Pkg Balance', Description: null, NamespacePrefix: 'acme' };
+  const s2 = groupRecordAlerts([...CATEGORIES, pkg], [], [...CAT_LOCAL, { ParentId: pkg.Id, Language: 'fr', Value: 'Solde du paquet' }]);
+  const filled = withRecordAlertFields(s2, { fr: parseRecordAlertTranslations(FR_FILE) });
+  const p = filled.categories.find((c) => c.Id === pkg.Id);
+  assert.deepEqual(p.fields, {}, 'not the own Demo_Low_Balance entry');
+  // Its translation still matches, from its Localization row, and no retrieve is asked for it.
+  const hits = recordAlertHits(filled, 'solde du paquet');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].text, null);
+  assert.deepEqual(recordAlertLanguagesToRead(hits, 'fr'), []);
+  // A card with languages not all read names none.
+  const c = alertCards(run('Pkg Balance', ACCOUNT, { recordAlerts: filled }))[0];
+  assert.ok(!c.notes.some((n) => /Translated into|No translations/.test(n)), c.notes.join(' | '));
 });

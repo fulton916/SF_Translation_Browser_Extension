@@ -535,6 +535,8 @@ function logLookup(text, url, hints, result) {
 // batch: one text of "Check this page", which skips record data, so Data Translation is not read.
 // Orgs whose Decision Explainer templates could not be read (issue #25): host → when.
 const explanationUnread = new Map();
+// Orgs whose record alert Translations file could not be retrieved (issue #28): host → when.
+const alertFieldsUnread = new Map();
 
 async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
@@ -905,9 +907,11 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   // A matched category or template: its translations' aspects (label, subject…) are named only in the Translations
   // file, read for the languages it has a translation in (one retrieve, kept 5 minutes).
+  // A failed retrieve (no Metadata API access) is kept 5 minutes, so lookups do not wait on it each time.
   const alertLanguages = recordAlerts ? recordAlertLanguagesToRead(recordAlertHits(recordAlerts, needle), org.userLanguage) : [];
-  if (alertLanguages.length) {
+  if (alertLanguages.length && (refresh || !(Date.now() - (alertFieldsUnread.get(session.host) || 0) < 300000))) {
     const byLanguage = await loadRecordAlertFields(session, recordAlerts, alertLanguages, { refresh }).catch((e) => {
+      alertFieldsUnread.set(session.host, Date.now());
       warnings.push(`Record alert translations not read: ${e.message || e}`);
       return null;
     });

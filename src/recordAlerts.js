@@ -72,11 +72,16 @@ export function groupRecordAlerts(categories, templates, categoryLocal = [], tem
   return { categories: withLocal(categories, categoryLocal), templates: withLocal(templates, templateLocal) };
 }
 
-/** The setup with each language's parsed Translations file (`byLanguage`: { language → parseRecordAlertTranslations }). Pure. */
+/**
+ * The setup with each language's parsed Translations file (`byLanguage`: { language → parseRecordAlertTranslations }).
+ * Only the org's own items: a package item is not in the retrieve (ownRecordAlertNames), and its API name without the
+ * namespace can be an own item's. Pure.
+ */
 export function withRecordAlertFields(setup, byLanguage) {
   if (!setup) return setup;
   const fill = (items, key) =>
     items.map((it) => {
+      if (it.NamespacePrefix) return it;
       const fields = { ...it.fields };
       for (const [lang, parsed] of Object.entries(byLanguage || {})) if (parsed) fields[lang] = parsed[key][it.DeveloperName] || {};
       return { ...it, fields };
