@@ -115,7 +115,7 @@ const flowDef = (ApiName) => ({ ApiName, Label: ApiName, DurableId: '30000000000
 
 let n = 0;
 /** A fake org with a web tab and an active flow. `files`: what the retrieve returns, null when it fails. */
-async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {}, visible = ['Demo_Help'], customTabs = ['Demo_Help'], apps = [] } = {}) {
+async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session = {}, hang = null, options = {}, visible = ['Demo_Help'], customTabs = ['Demo_Help'], apps = [], homeLinks = [] } = {}) {
   const reads = [];
   const retrieves = [];
   globalThis.fetch = async (u, init = {}) => {
@@ -147,7 +147,7 @@ async function report({ files = FILES, defs = [flowDef('Demo_Intake')], session 
     } else if (/FROM CustomApplication /.test(url)) {
       if (!apps) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'no CustomApplication', errorCode: 'X' }]) };
       records = apps.map((DeveloperName) => ({ DeveloperName }));
-    }
+    } else if (/FROM WebLink$/.test(url)) records = homeLinks.map((Name) => ({ Name, MasterLabel: Name, NamespacePrefix: null, PageOrSobjectType: 'CustomPageItem' }));
     return { ok: true, json: async () => ({ records, done: true }) };
   };
   const s = { host: `retrieve${++n}.my.salesforce.com`, sid: 's', ...session };
@@ -206,6 +206,32 @@ test('app names (issue #4): the retrieve names the apps, an app no longer in the
   const failed = await report({ files, apps: null });
   assert.deepEqual(rows(failed.out).filter((r) => r[1] === ITEM_TYPE.APP), []);
   assert.match(failed.out.warnings.join('\n'), /^App names not checked: /m);
+});
+
+test('home page custom links (issue #23): the retrieve names the links, one row per language, and a link left out is a warning', async () => {
+  const link = (name, label) => `<customPageWebLinks><label>${label}</label><name>${name}</name></customPageWebLinks>`;
+  const withLinks = (tr, links) => tr.replace('</Translations>', `${links}</Translations>`);
+  const files = {
+    ...FILES,
+    'translations/en_US.translation': withLinks(FILES['translations/en_US.translation'], link('SFTL_Home_Docs', '<!-- SFTL Home Docs -->')),
+    'translations/fr.translation': withLinks(FILES['translations/fr.translation'], link('SFTL_Home_Docs', 'Docs d’accueil SFTL')),
+    'translations/de.translation': withLinks(FILES['translations/de.translation'], link('SFTL_Home_Docs', '<!-- SFTL Home Docs -->')),
+  };
+  const { out, retrieves } = await report({ files, homeLinks: ['SFTL_Home_Docs'] });
+  assert.match(retrieves[0], /<s:types><s:members>SFTL_Home_Docs<\/s:members><s:name>CustomPageWebLink<\/s:name><\/s:types>/);
+  assert.deepEqual(rows(out).filter((r) => r[1] === ITEM_TYPE.HOME_LINK), [
+    ['de', ITEM_TYPE.HOME_LINK, 'SFTL_Home_Docs', 'SFTL Home Docs', null],
+    ['fr', ITEM_TYPE.HOME_LINK, 'SFTL_Home_Docs', 'SFTL Home Docs', 'Docs d’accueil SFTL'],
+  ]);
+  assert.deepEqual(out.warnings, []);
+
+  // Links only, no web tab, app or flow: the Translations files are still read, the org default's too.
+  const only = await report({ files, homeLinks: ['SFTL_Home_Docs'], defs: [], customTabs: [], visible: [] });
+  assert.deepEqual(rows(only.out).map((r) => r[1]), [ITEM_TYPE.HOME_LINK, ITEM_TYPE.HOME_LINK]);
+  assert.match(only.retrieves[0], /<s:members>en_US<\/s:members>/);
+
+  const lost = await report({ files, homeLinks: ['SFTL_Home_Docs', 'SFTL_Home_Lost'] });
+  assert.deepEqual(lost.out.warnings, ['Home page custom links SFTL_Home_Lost not checked: Salesforce left it out of the translation files it sent.']);
 });
 
 test('a failed retrieve: the same rows, read one language at a time, and a note for the log', async () => {
