@@ -28,6 +28,8 @@ import {
   recordNameMaster,
   tabItems,
   appItems,
+  homeLinkItems,
+  HOME_PAGE_OBJECT,
   valueSetItems,
   STANDARD_VALUE_SETS,
   standardValueSetField,
@@ -252,7 +254,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
-    flowAndTabStage(stages, flowDefs, customTabs, apps),
+    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons),
     valueSetStage(stages, valueSets),
     chatStage(stages),
     standardValueSetStage(stages, standardSetFiles),
@@ -264,7 +266,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -343,26 +345,29 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
 }
 
 /**
- * The rows of web tabs, apps and flow text: { tabs, apps, flows }. All are in the Translations file of each language,
- * read only when the org has a web tab, an app or an active flow of its own; the org default's file only for web tabs
- * and apps (their master text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
+ * The rows of web tabs, apps, Classic home page custom links (issue #23) and flow text: { tabs, apps, homeLinks, flows }.
+ * All are in the Translations file of each language, read only when the org has a web tab, an app, a home page link or
+ * an active flow of its own; the org default's file only for web tabs, apps and home page links (their master text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null) {
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null) {
   const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t));
   const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a));
+  // Home page custom links (loadButtons: WebLink rows of the page CustomPageItem), package ones left out.
+  const homeLinks = (buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace && API_NAME.test(b.name || '') && isOwnItem(b.name)).map((b) => b.name);
   const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
-  const trNames = webTabs.length || ownApps.length ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
-  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', activeFlows.length && 'flow text'].filter(Boolean);
+  const withMaster = webTabs.length || ownApps.length || homeLinks.length;
+  const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length ? codes : [];
+  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', homeLinks.length && 'home page custom links', activeFlows.length && 'flow text'].filter(Boolean);
   const trWhat = what.join(', ').replace(/, ([^,]*)$/, ' and $1').replace(/^./, (c) => c.toUpperCase());
-  if (!trNames.length) return { tabs: [], apps: [], flows: [] };
-  const label = [webTabs.length && 'tab', ownApps.length && 'app', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  if (!trNames.length) return { tabs: [], apps: [], homeLinks: [], flows: [] };
+  const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   part('files', `${label} translations`);
   const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
   const files = await retrieveFiles(
     session,
-    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, Flow: flowNames, Translations: trNames },
+    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, CustomPageWebLink: homeLinks, Flow: flowNames, Translations: trNames },
     { pollMs }
   ).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -373,7 +378,7 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const left = trNames.filter((c) => !(c in xml));
   if (left.length) {
     const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1 }).catch(soft(trWhat));
-    if (!read) return (part('files', ''), { tabs: [], apps: [], flows: [] });
+    if (!read) return (part('files', ''), { tabs: [], apps: [], homeLinks: [], flows: [] });
     Object.assign(xml, read);
   }
   // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
@@ -381,21 +386,28 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
   const tabs = [];
   const appRows = [];
-  const master = webTabs.length || ownApps.length ? parseTranslations(xml[orgDefault]) : null;
-  for (const c of webTabs.length || ownApps.length ? codes : []) {
+  const homeLinkRows = [];
+  const master = withMaster ? parseTranslations(xml[orgDefault]) : null;
+  for (const c of withMaster ? codes : []) {
     const translation = parseTranslations(xml[c]);
     if (webTabs.length) tabs.push(...tabItems({ language: c, translation, master }));
     // Only the apps the org has now: a Translations file read with readMetadata lists them all anyway.
     if (ownApps.length) appRows.push(...appItems({ language: c, translation, master }).filter((r) => ownApps.includes(r.name)));
+    // Only the links the org has now, as for apps.
+    if (homeLinks.length) homeLinkRows.push(...homeLinkItems({ language: c, translation, master }).filter((r) => homeLinks.includes(r.name)));
   }
   // An app the org has that a language's file leaves out has no row: name it, as flows left out are named.
   const appsIn = (t) => new Set((t?.customApplications || []).map((a) => a.name));
   const filesRead = codes.filter((c) => xml[c] != null).map((c) => appsIn(parseTranslations(xml[c])));
   const appsAbsent = filesRead.length ? ownApps.filter((a) => filesRead.some((names) => !names.has(a))) : [];
   if (appsAbsent.length) warnings.push(`App names of ${appsAbsent.join(', ')} not checked: Salesforce left ${appsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
+  const linksIn = (t) => new Set((t?.customPageWebLinks || []).map((l) => l.name));
+  const linkFiles = codes.filter((c) => xml[c] != null).map((c) => linksIn(parseTranslations(xml[c])));
+  const linksAbsent = linkFiles.length ? homeLinks.filter((l) => linkFiles.some((names) => !names.has(l))) : [];
+  if (linksAbsent.length) warnings.push(`Home page custom links ${linksAbsent.join(', ')} not checked: Salesforce left ${linksAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
   part('files', '');
-  return { tabs, apps: appRows, flows };
+  return { tabs, apps: appRows, homeLinks: homeLinkRows, flows };
 }
 
 /**

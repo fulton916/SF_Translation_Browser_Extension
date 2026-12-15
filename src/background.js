@@ -4,9 +4,9 @@
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
-import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, forecastTile, botIdsOf } from './locator.js';
+import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, forecastTile, botIdsOf } from './locator.js';
 import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
-import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, loadHomeLinkTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
@@ -939,8 +939,12 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       const isMasterFieldSet = (orgIndex.fieldSets || []).some((f) => normalize(f.label) === needle);
       const isMasterReason = (orgIndex.sharingReasons || []).some((s) => normalize(s.label) === needle);
       const isMasterTask = (orgIndex.workflowTasks || []).some((w) => normalize(w.subject) === needle);
+      // A Classic home page custom link shows its translation on the Home tab (issue #23): read from the language's
+      // Translations file (shared with the flows' translations) when the org has one and no master label matches.
+      const homeLinks = (orgIndex.buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace);
+      const isMasterButton = (orgIndex.buttons || []).some((b) => normalize(b.label) === needle);
       const none = Promise.resolve({ list: null, warning: null });
-      const [sectionTr, fieldSetTr, reasonTr, taskTr] = await Promise.all([
+      const [sectionTr, fieldSetTr, reasonTr, taskTr, homeTr] = await Promise.all([
         orgIndex.layouts && !isMasterSection && viewingOther
           ? loadOrgSectionTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Page layout section translations not searched org-wide: ${e.message || e}` }))
           : none,
@@ -953,12 +957,16 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         orgIndex.workflowTasks?.length && !isMasterTask
           ? loadOrgWorkflowTaskTranslationsAll(session, orgIndex, org.defaultLanguage, org.userLanguage).catch((e) => ({ list: null, warning: `Workflow task subject translations not searched org-wide: ${e.message || e}` }))
           : none,
+        homeLinks.length && !isMasterButton && viewingOther
+          ? loadHomeLinkTranslations(session, org.userLanguage, { refresh }).catch((e) => ({ list: null, warning: `Home page custom link translations not searched: ${e.message || e}` }))
+          : none,
       ]);
       const sectionTranslations = sectionTr.list;
       const fieldSetTranslations = fieldSetTr.list;
       const sharingReasonTranslations = reasonTr.list;
       const workflowTaskTranslations = taskTr.list;
-      for (const w of [sectionTr.warning, fieldSetTr.warning, reasonTr.warning, taskTr.warning]) if (w) warnings.push(w);
+      const homeLinkTranslations = homeTr.list;
+      for (const w of [sectionTr.warning, fieldSetTr.warning, reasonTr.warning, taskTr.warning, homeTr.warning]) if (w) warnings.push(w);
       // Viewing another language, a flow text shows its translation: match the flows' translations too. Only for
       // text in a flow: the Translations file is large in a big org.
       let flows = orgIndex.flows;
@@ -966,7 +974,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         const map = await readFlowTranslations();
         flows = flows.map((f) => withFlowTranslations(f, org.userLanguage, map));
       }
-      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations, fieldSetTranslations, sharingReasonTranslations, workflowTaskTranslations } } });
+      located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations, fieldSetTranslations, sharingReasonTranslations, workflowTaskTranslations, homeLinkTranslations } } });
     }
   }
   return {

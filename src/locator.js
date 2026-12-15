@@ -565,6 +565,9 @@ export function namespaceOf(apiName) {
   return null;
 }
 
+/** WebLink.PageOrSobjectType of a Classic home page custom link: Translate's Object list names it "Home" (issue #23). */
+export const HOME_PAGE_OBJECT = 'CustomPageItem';
+
 /** Translate page steps, or Override steps when the item comes from a package. */
 export function workbench(org, { component, object, objectLabel, aspect, row, rows, pkg, parent, rowId }) {
   const override = pkg && OVERRIDE_COMPONENTS.has(component);
@@ -4565,16 +4568,30 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
 
   // Custom buttons and links (TW → Button and Link Label lists them by object). Same key as the card the
   // page metadata gives (btn:Object.Name), so a button you pointed at keeps its confirmed card.
-  for (const b of (idx.buttons || []).filter((x) => normalize(x.label) === needle).slice(0, MAX_ORG_WIDE)) {
+  // Classic home page custom links (issue #23) are buttons of the page CustomPageItem, which Translate names "Home".
+  // Viewing another language, the Home tab shows a link's translation (idx.homeLinkTranslations: background.js reads them).
+  const homeTranslated = new Map((idx.homeLinkTranslations || []).map((t) => [t.name, t.label]));
+  const btnHits = (idx.buttons || [])
+    .map((b) => {
+      const tr = b.object === HOME_PAGE_OBJECT && !b.namespace ? homeTranslated.get(b.name) || null : null;
+      return { ...b, tr, byTranslation: normalize(b.label) !== needle && !!tr && normalize(tr) === needle };
+    })
+    .filter((b) => normalize(b.label) === needle || b.byTranslation);
+  for (const b of btnHits.slice(0, MAX_ORG_WIDE)) {
     const name = b.namespace ? `${b.namespace}__${b.name}` : b.name;
+    const home = b.object === HOME_PAGE_OBJECT;
     add({
       key: `btn:${b.object}.${name}`,
       confidence: 'exact',
-      title: `Custom button/link ${b.object}.${name}`,
-      subtitle: `A button or link on ${objLabel(b.object)}`,
-      ...workbench(org, { component: 'Button and Link Label', object: b.object, objectLabel: objLabel(b.object), row: `${b.label} (${name})`, rows: [name, b.label], pkg: b.namespace }),
+      title: home ? `Home page custom link: ${b.label}` : `Custom button/link ${b.object}.${name}`,
+      subtitle: home ? `A custom link on the Classic Home tab (${name})` : `A button or link on ${objLabel(b.object)}`,
+      ...workbench(org, { component: 'Button and Link Label', object: b.object, objectLabel: home ? 'Home' : objLabel(b.object), row: `${b.label} (${name})`, rows: [name, b.label], pkg: b.namespace }),
       copy: name,
-      notes: ['Found by the org-wide search of custom buttons and links.'],
+      notes: [
+        ...(b.byTranslation ? [`"${b.tr}" is the ${languageName(org.userLanguage)} translation of this link's label "${b.label}".`] : []),
+        ...(home ? ['Setup → Home → Custom Links holds this link. The Home tab shows it in a Links component of the home page layout.'] : []),
+        'Found by the org-wide search of custom buttons and links.',
+      ],
     });
   }
 

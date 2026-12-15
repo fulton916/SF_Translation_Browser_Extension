@@ -3,6 +3,7 @@
 
 import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
+import { parseTranslations } from './report.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
 // org, not only the object on the current page. Metadata API listMetadata + readMetadata, 10 names per call,
@@ -491,38 +492,63 @@ function orgObjectTranslations(session, index, language, { kind, what, objects: 
 const flowTranslationMemory = new Map();
 
 /**
- * Viewing another language than the org default: the flows' translated texts in it (issue #88), so a translated
- * flow text finds its flow card. readMetadata Translations "<language>" (one call; it also holds every custom label
- * and report type, so it is kept 5 minutes in memory, per org and language). Returns { map: Map flow API name →
- * parseFlowTranslations entry, warning }; on an error the map is null, the warning is given once and the error is
- * kept 5 minutes too. `refresh`: read it again.
+ * The Translations file of one language (readMetadata, one call; it also holds every custom label and report type,
+ * so it is kept 5 minutes in memory, per org and language). Read by loadFlowTranslations and
+ * loadHomeLinkTranslations, which share one read. Returns { xml, error, warned: Set }; a failed read is kept 5
+ * minutes too, so the lookups of one Check this page do not each read it again. `refresh`: read it again.
  */
-export function loadFlowTranslations(session, language, { refresh = false } = {}) {
-  if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ map: null, warning: null });
+function translationsFile(session, language, refresh) {
   const key = `${session.host}|${language}`;
   let entry = flowTranslationMemory.get(key);
   if (refresh || !entry || Date.now() - entry.at >= PARTIAL_TTL_MS) {
-    // A failed read is kept too (5 minutes), so the lookups of one Check this page do not each read it again.
-    entry = { at: Date.now(), warned: false };
+    entry = { at: Date.now(), warned: new Set() };
     entry.promise = readMetadataAll(session, 'Translations', [language]).then(
-      (records) => ({ map: parseFlowTranslations(records[0]?.xml), warning: null }),
+      (records) => ({ xml: records[0]?.xml || null, error: null }),
       (e) => {
         if (e?.status === 401) {
           flowTranslationMemory.delete(key);
           throw e;
         }
-        return { map: null, warning: `Flow translations not searched: ${e?.message || e}` };
+        return { xml: null, error: e };
       }
     );
     flowTranslationMemory.set(key, entry);
   }
-  const e2 = entry;
-  // The warning is shown by the first lookup only.
+  return entry;
+}
+
+/** A Translations file read (translationsFile) as `parse` gives it, with `what`'s warning given by the first lookup only. */
+function fromTranslationsFile(session, language, refresh, what, parse) {
+  if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ value: null, warning: null });
+  const entry = translationsFile(session, language, refresh);
   return entry.promise.then((r) => {
-    const warning = e2.warned ? null : r.warning;
-    e2.warned = true;
-    return { map: r.map, warning };
+    const warning = r.error && !entry.warned.has(what) ? `${what} not searched: ${r.error?.message || r.error}` : null;
+    entry.warned.add(what);
+    return { value: r.error ? null : parse(r.xml), warning };
   });
+}
+
+/**
+ * Viewing another language than the org default: the flows' translated texts in it (issue #88), so a translated
+ * flow text finds its flow card. Returns { map: Map flow API name → parseFlowTranslations entry, warning }; on an
+ * error the map is null and the warning is given once. `refresh`: read it again.
+ */
+export function loadFlowTranslations(session, language, { refresh = false } = {}) {
+  return fromTranslationsFile(session, language, refresh, 'Flow translations', parseFlowTranslations).then((r) => ({ map: r.value, warning: r.warning }));
+}
+
+/**
+ * Viewing another language: the translations of the Classic home page custom links (Translations
+ * "customPageWebLinks", issue #23), so a translated link finds its card. Same read as loadFlowTranslations.
+ * Returns { list: [{ name, label }] (translated ones only), warning }; on an error the list is null.
+ */
+export function loadHomeLinkTranslations(session, language, { refresh = false } = {}) {
+  return fromTranslationsFile(session, language, refresh, 'Home page custom link translations', homeLinkTranslations).then((r) => ({ list: r.value, warning: r.warning }));
+}
+
+/** A Translations file's translated home page custom links: [{ name, label }]. Pure, unit tested. */
+export function homeLinkTranslations(xml) {
+  return (parseTranslations(xml)?.customPageWebLinks || []).filter((l) => l.name && l.label?.translation).map((l) => ({ name: l.name, label: l.label.translation }));
 }
 
 /**

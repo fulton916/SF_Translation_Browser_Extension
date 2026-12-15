@@ -144,6 +144,8 @@ const NOT_SCOPED = {
   // A field set's label shows only where custom code puts it (a Visualforce page, a component), issue #18.
   // App visibility on profiles and permission sets decides who sees an app's name (issue #4): not read here.
   [ITEM_TYPE.APP]: 'App visibility on profiles and permission sets decides who sees an app name',
+  // Home page layouts and their profile assignments decide who sees a Classic home page custom link (issue #23).
+  [ITEM_TYPE.HOME_LINK]: 'Home page layouts decide who sees a home page custom link',
   [ITEM_TYPE.FIELD_SET]: 'The custom pages and components that show a field set decide who sees its label',
   // An Apex sharing reason shows in a record's sharing details (Reason column), issue #19.
   [ITEM_TYPE.SHARING_REASON]: "Who may open a record's sharing details decides who sees its sharing reasons",

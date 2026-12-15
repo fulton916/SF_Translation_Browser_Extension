@@ -4,7 +4,7 @@
 // Missing-translations report (README Roadmap Phase 4, issue #14): pure logic, no chrome.* or network
 // calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
 
-import { botTextGoto, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
+import { HOME_PAGE_OBJECT, botTextGoto, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
 
 /**
@@ -43,6 +43,7 @@ export const ITEM_TYPE = {
   WORKFLOW_TASK: 'Workflow task subject', // a workflow task's subject (issue #20): the tasks it creates get it, in their assignee's language
   TAB: 'Tab',
   APP: 'App', // a Lightning or Classic app's name (Translations "customApplications", issue #4)
+  HOME_LINK: 'Home page custom link', // a Classic Home tab custom link (Translations "customPageWebLinks", issue #23)
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
@@ -55,6 +56,7 @@ export const ITEM_TYPE = {
   MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
+export { HOME_PAGE_OBJECT };
 
 // ---------- readMetadata XML (Translations, CustomObjectTranslation, GlobalValueSetTranslation) ----------
 
@@ -198,12 +200,13 @@ export function parseObjectTranslation(body) {
   };
 }
 
-/** One Translations record (one language) → its custom tabs and apps, each [{ name, label }]. */
+/** One Translations record (one language) → its custom tabs, apps and home page custom links, each [{ name, label }]. */
 export function parseTranslations(body) {
   if (!body) return null;
   const named = (tag) => blocks(body, tag).map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') }));
   // Untranslated, an app's label holds its master label as a comment, as a tab's does (dev org, Dec 2026).
-  return { customTabs: named('customTabs'), customApplications: named('customApplications') };
+  // So does a home page custom link's (issue #23, dev org: <customPageWebLinks><label><!-- SFTL Home Docs --></label><name>).
+  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks') };
 }
 
 /** One GlobalValueSetTranslation record → [{ masterLabel, translation }]. */
@@ -518,6 +521,31 @@ export function appItems({ language, translation, master }) {
         translated: !!a.label.translation,
         translation: a.label.translation || null,
         goto: wb({ component: 'App', aspect: 'Field Label', row: appMaster, rows: [appMaster, a.name] }),
+      };
+    });
+}
+
+/**
+ * Classic home page custom links (Setup → Home → Custom Links; Translations "customPageWebLinks", issue #23). The
+ * Home tab shows them in a Links component of its home page layout. Package links are left out.
+ * Translate lists them under Button and Link Label, Object "Home" (value CustomPageItem), by API name (dev org, Dec 2026).
+ * `translation`/`master`: parseTranslations of the language and of the org default.
+ */
+export function homeLinkItems({ language, translation, master }) {
+  return (translation?.customPageWebLinks || [])
+    .filter((l) => l.name && l.label && isOwnItem(l.name))
+    .map((l) => {
+      const linkMaster = master?.customPageWebLinks?.find((x) => x.name === l.name)?.label?.master || l.label.master || l.name;
+      return {
+        language,
+        type: ITEM_TYPE.HOME_LINK,
+        object: null,
+        objectLabel: null,
+        name: l.name,
+        master: linkMaster,
+        translated: !!l.label.translation,
+        translation: l.label.translation || null,
+        goto: wb({ component: 'Button and Link Label', object: HOME_PAGE_OBJECT, objectLabel: 'Home', row: l.name, rows: [l.name, linkMaster] }),
       };
     });
 }
