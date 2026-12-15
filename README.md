@@ -114,7 +114,8 @@ Opening the report starts nothing: it lists the active languages. Tick the ones 
 passed. **Cancel** stops the report. One read that gets no answer for 5 minutes is given up: the report names the part it could not check and goes on.
 To check other languages later, change the ticks and click **Run again**.
 
-The report checks custom labels, custom field labels and help texts, picklist values, related list labels, record types,
+The report checks custom labels, custom field labels and help texts, picklist values (custom fields, global value sets, and
+standard picklists such as Lead Source and Opportunity Stage, by the label Salesforce shows), related list labels, record types,
 messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, field set labels, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, global quick actions, and help texts of standard fields.
 
@@ -186,11 +187,13 @@ The report lists missing translations by default. **Show** switches to translate
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
-the org's own: custom field labels and help texts, related list labels, picklist values of custom fields and global value sets, record types, validation messages, lookup filter messages, layout
+the org's own: custom field labels and help texts, related list labels, picklist values of custom fields, global value sets and standard picklists, record types, validation messages, lookup filter messages, layout
 sections, quick actions, buttons and links, field set labels, web tabs, app names, and flow text. Save writes that one translation with the panel's own save
 (custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
-running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
+running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. A standard picklist value saved
+this way is stored, but users see it only after the next translation changed and saved on the Translation Workbench page; then
+the values of that picklist saved from the report show too. The row says so: save the last one there with **Go to translation**. Saves run one at a time (Ctrl+Enter in the box also
 saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
 editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
 **Go to translation**. Custom object tabs and renamed standard objects and fields save their Rename Tabs and Labels name (#32);
