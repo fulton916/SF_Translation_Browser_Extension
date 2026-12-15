@@ -17,6 +17,9 @@ const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CUSTOM_FIELD = /__c$/;
 // Kinds whose translations the org-wide search keeps per language (orgIndex.js): a save drops that copy.
 export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet']);
+// WebLink.PageOrSobjectType values the panel does not save button labels for (issue #13): CustomPageItem is the
+// home page (no CustomObjectTranslation), and Activity, Task and Event buttons may be kept on Activity's file.
+const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Event']);
 
 /**
  * The save target of one locator result, or null when the panel cannot save it (Override page, package
@@ -98,8 +101,9 @@ export function workbenchTarget(r) {
     }
     case 'btn':
       // A custom button or link label (issue #13): btn:Obj.Name, from page metadata or the org-wide search.
-      // A package's button keeps Go to translation.
-      return g.componentLabel === 'Button and Link Label' && g.object === object && !after.includes('__') ? ok({ kind: 'webLink', object, name: after }) : null;
+      // A package's button keeps Go to translation, and so do the WebLink pages that are not an object with its own
+      // translation file (WebLink.PageOrSobjectType: home page links, activity buttons).
+      return g.componentLabel === 'Button and Link Label' && g.object === object && !after.includes('__') && !LINK_PAGES_NOT_SAVED.has(object) ? ok({ kind: 'webLink', object, name: after }) : null;
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':

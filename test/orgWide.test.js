@@ -147,6 +147,9 @@ test('button and link cards get the panel edit box (issue #13)', () => {
   assert.equal(workbenchTarget(card('btn:Account.Ship_It', 'Account', 'Action')), null, 'another Workbench component');
   assert.equal(workbenchTarget(card('btn:Account.Bad Name', 'Account')), null, 'not an API name');
   assert.equal(workbenchTarget(card('btn:Ship_It', 'Account')), null, 'no object in the key');
+  // Home page links and activity buttons keep Go to translation (WebLink.PageOrSobjectType is not an object file).
+  for (const page of ['CustomPageItem', 'Activity', 'Task', 'Event']) assert.equal(workbenchTarget(card(`btn:${page}.Wiki`, page)), null, page);
+  assert.deepEqual(workbenchTarget(card('btn:Account.Wiki', 'Account')), { kind: 'webLink', object: 'Account', name: 'Wiki' }, 'a standard object');
 });
 
 test('no org-wide data: no org-wide cards, and the help names Layout Section and buttons', () => {
