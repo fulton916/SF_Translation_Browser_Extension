@@ -6,7 +6,7 @@
 // a queue that saves one row at a time. reportPage.js saves with the panel's own saves (labelEdit.js,
 // workbenchEdit.js).
 
-import { ITEM_TYPE, isOwnItem } from './report.js';
+import { ITEM_TYPE, isOwnItem, GLOBAL_ACTION_OBJECT } from './report.js';
 import { MAX_VALUE as MAX_LABEL_VALUE } from './labelEdit.js';
 import { workbenchLimit } from './workbenchLimits.js';
 import { changeKey } from './reportCompare.js';
@@ -65,6 +65,8 @@ export function workbenchSaveTarget(item) {
       return field ? ok({ kind: 'lookupFilter', object, field, tag: what === 'Error message' ? 'errorMessage' : 'informationalMessage' }) : null;
     }
     case ITEM_TYPE.QUICK_ACTION:
+      // A global action (report.js globalActionItems, "Global.<name>") is in the Translations record, not an object's.
+      if (object === GLOBAL_ACTION_OBJECT) return after && g.object === GLOBAL_ACTION_OBJECT ? ok({ kind: 'globalQuickAction', name: after }) : null;
       return after ? ok({ kind: 'quickAction', object, name: after }) : null;
     case ITEM_TYPE.BUTTON_LINK:
       return after ? ok({ kind: 'webLink', object, name: after }) : null;

@@ -31,6 +31,8 @@ import {
   recordNameMaster,
   tabItems,
   appItems,
+  globalActionItems,
+  GLOBAL_ACTION_OBJECT,
   homeLinkItems,
   HOME_PAGE_OBJECT,
   valueSetItems,
@@ -263,7 +265,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
-    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics),
+    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions),
     valueSetStage(stages, valueSets),
     chatStage(stages),
     standardValueSetStage(stages, standardSetFiles),
@@ -276,7 +278,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -362,7 +364,7 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null) {
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null) {
   const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t));
   const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a));
   // Home page custom links (loadButtons: WebLink rows of the page CustomPageItem), package ones left out.
@@ -371,18 +373,22 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   // Renamed Pipeline Inspection metrics (issue #8): their master text is MasterLabel, so only the languages' files.
   // A retrieve puts a metric in the Translations files only when it names the metric too.
   const metrics = (pipelineMetrics || []).filter((m) => API_NAME.test(m?.DeveloperName || '') && m.MasterLabel);
-  const none = { tabs: [], apps: [], homeLinks: [], metrics: [], flows: [] };
+  // Global quick actions (issue #5): their labels are in the Translations files, their master text is MasterLabel.
+  const globalActions = new Map(
+    (quickActions || []).filter((a) => a?.SobjectType === GLOBAL_ACTION_OBJECT && API_NAME.test(a.DeveloperName || '') && isOwnItem(a.DeveloperName)).map((a) => [a.DeveloperName, a.MasterLabel])
+  );
+  const none = { tabs: [], apps: [], homeLinks: [], metrics: [], globalActions: [], flows: [] };
   const withMaster = webTabs.length || ownApps.length || homeLinks.length;
-  const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length || metrics.length ? codes : [];
-  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', homeLinks.length && 'home page custom links', metrics.length && 'Pipeline Inspection metric names', activeFlows.length && 'flow text'].filter(Boolean);
+  const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length || metrics.length || globalActions.size ? codes : [];
+  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', homeLinks.length && 'home page custom links', metrics.length && 'Pipeline Inspection metric names', globalActions.size && 'global quick actions', activeFlows.length && 'flow text'].filter(Boolean);
   const trWhat = what.join(', ').replace(/, ([^,]*)$/, ' and $1').replace(/^./, (c) => c.toUpperCase());
   if (!trNames.length) return none;
-  const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', metrics.length && 'metric', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', metrics.length && 'metric', globalActions.size && 'global action', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   part('files', `${label} translations`);
   const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
   const files = await retrieveFiles(
     session,
-    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, CustomPageWebLink: homeLinks, PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), Flow: flowNames, Translations: trNames },
+    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, CustomPageWebLink: homeLinks, PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: [...globalActions.keys()], Flow: flowNames, Translations: trNames },
     { pollMs }
   ).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -403,6 +409,9 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const appRows = [];
   const homeLinkRows = [];
   const metricRows = metrics.length ? codes.flatMap((c) => pipelineMetricItems({ language: c, translation: parseTranslations(xml[c]), metrics })) : [];
+  // Each language's file only: the master text is MasterLabel. A file read with readMetadata lists every action; the
+  // rows keep only the org's own (globalActions).
+  const globalActionRows = globalActions.size ? codes.flatMap((c) => globalActionItems({ language: c, translation: parseTranslations(xml[c]), actions: globalActions })) : [];
   const master = withMaster ? parseTranslations(xml[orgDefault]) : null;
   for (const c of withMaster ? codes : []) {
     const translation = parseTranslations(xml[c]);
@@ -421,9 +430,13 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const linkFiles = codes.filter((c) => xml[c] != null).map((c) => linksIn(parseTranslations(xml[c])));
   const linksAbsent = linkFiles.length ? homeLinks.filter((l) => linkFiles.some((names) => !names.has(l))) : [];
   if (linksAbsent.length) warnings.push(`Home page custom links ${linksAbsent.join(', ')} not checked: Salesforce left ${linksAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
+  const actionsIn = (t) => new Set((t?.quickActions || []).map((a) => a.name));
+  const actionFiles = codes.filter((c) => xml[c] != null).map((c) => actionsIn(parseTranslations(xml[c])));
+  const actionsAbsent = actionFiles.length ? [...globalActions.keys()].filter((a) => actionFiles.some((names) => !names.has(a))) : [];
+  if (actionsAbsent.length) warnings.push(`Global quick actions ${actionsAbsent.join(', ')} not checked: Salesforce left ${actionsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
   part('files', '');
-  return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, flows };
+  return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, globalActions: globalActionRows, flows };
 }
 
 /**
@@ -576,9 +589,11 @@ export function scopeTargets(items) {
   const layouts = new Set();
   const layoutContents = new Set();
   for (const i of items || []) {
-    if (i.object) objects.add(i.object);
+    // A global quick action has no object (its object is "Global"): the global publisher layout decides where it shows.
+    const global = i.type === ITEM_TYPE.QUICK_ACTION && i.object === GLOBAL_ACTION_OBJECT;
+    if (i.object && !global) objects.add(i.object);
     if (i.type === ITEM_TYPE.TAB) tabs.add(i.object || i.name);
-    if (!i.object) continue;
+    if (!i.object || global) continue;
     if (i.type === ITEM_TYPE.LAYOUT_SECTION) layouts.add(i.object);
     if (i.type === ITEM_TYPE.BUTTON_LINK || i.type === ITEM_TYPE.QUICK_ACTION) layoutContents.add(i.object);
   }
