@@ -1,13 +1,21 @@
 {
   "manifest_version": 3,
   "name": "SF Translation Locator",
-  "version": "0.3.85",
+  "version": "0.3.86",
   "description": "Right-click Salesforce text or press Alt+Shift+T to find its translation: Custom Labels, Rename Tabs, Workbench, Data Translation",
   "permissions": ["alarms", "contextMenus", "cookies", "scripting", "storage"],
   "host_permissions": [
     "https://*.force.com/*",
     "https://*.salesforce.com/*",
     "https://*.salesforce-setup.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*.salesforce.mil/*",
+    "https://*.sfcrmproducts.cn/*",
+    "https://*.force.mil/*",
+    "https://*.crmforce.mil/*",
+    "https://*.my.salesforce-setup.mil/*",
+    "https://*.sfcrmapps.cn/*"
   ],
   "action": {
     "default_title": "SF Translation Locator: check this page, missing translations report and test log",

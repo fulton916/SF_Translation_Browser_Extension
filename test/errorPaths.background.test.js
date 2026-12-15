@@ -25,7 +25,7 @@ const event = (list = []) => ({ addListener: (fn) => list.push(fn) });
 before(async () => {
   globalThis.self ??= { addEventListener: () => {} };
   globalThis.chrome = {
-    runtime: { onMessage: event(listeners), onInstalled: event(), getURL: (p) => `chrome-extension://test/${p}`, getManifest: () => ({ version: '0.0.0' }) },
+    runtime: { onMessage: event(listeners), onInstalled: event(), onStartup: event(), getURL: (p) => `chrome-extension://test/${p}`, getManifest: () => ({ version: '0.0.0' }) },
     storage: { local: area(local), session: area({}) },
     cookies: {
       get: async ({ url, name }) => (name === 'sid' && new URL(url).hostname === 'demo.my.salesforce.com' ? { value: '00D000000000001!s' } : null),
@@ -35,6 +35,7 @@ before(async () => {
     contextMenus: { onClicked: event(), removeAll: () => {}, create: () => {} },
     tabs: { onRemoved: event(), get: async (id) => ({ id, title: 'Demo page' }), create: async () => ({}), query: async () => [], sendMessage: async () => null },
     scripting: { executeScript: async () => {} },
+    permissions: { onAdded: event(), onRemoved: event(), contains: async () => false },
   };
   globalThis.fetch = async () => {
     throw new Error('no dev server');

@@ -6,6 +6,7 @@
 // be unit tested in Node.
 
 import { flowTexts } from './reportFlows.js';
+import { isMyDomainHost, isSetupHost } from './hosts.js';
 
 export const SOURCE = {
   CUSTOM_LABEL: 'Custom Labels',
@@ -1845,9 +1846,9 @@ export function isSetupPage(urls = []) {
   return urls.filter(Boolean).some((u) => {
     try {
       const { host, pathname } = new URL(u);
-      if (/\.salesforce-setup\.com$/.test(host)) return true;
+      if (isSetupHost(host)) return true;
       if (pathname.startsWith('/lightning/setup/')) return true;
-      return /\.my\.salesforce\.com$/.test(host) && /^\/(i18n|setup|ui\/setup|_ui\/common|01j|p\/setup)\b/.test(pathname);
+      return isMyDomainHost(host) && /^\/(i18n|setup|ui\/setup|_ui\/common|01j|p\/setup)\b/.test(pathname);
     } catch {
       return false;
     }
@@ -2514,7 +2515,7 @@ export function isSpecTypeSetupPage(urls = []) {
     try {
       const { host, pathname } = new URL(u);
       if (pathname.startsWith('/lightning/setup/ProductSpecificationType/')) return true;
-      return /\.(salesforce-setup|my\.salesforce)\.com$/.test(host) && /^\/7zi(\w{12}(\w{3})?)?(\/|$)/.test(pathname);
+      return (isSetupHost(host) || isMyDomainHost(host)) && /^\/7zi(\w{12}(\w{3})?)?(\/|$)/.test(pathname);
     } catch {
       return false;
     }
@@ -2757,7 +2758,7 @@ export function recordAlertPage(urls = []) {
       if (/^\/lightning\/setup\/RecordAlertCategory\//.test(pathname)) return 'category';
       if (/^\/lightning\/(setup\/RecordAlertTemplate|r\/RecordAlertTemplate)\//.test(pathname)) return 'template';
       if (/^\/lightning\/r\/RecordAlert\//.test(pathname)) return 'alert';
-      if (/\.(salesforce-setup|my\.salesforce)\.com$/.test(host)) {
+      if (isSetupHost(host) || isMyDomainHost(host)) {
         if (/^\/0qX(\w{12}(\w{3})?)?(\/|$)/.test(pathname)) return 'category';
         if (/^\/2qZ(\w{12}(\w{3})?)?(\/|$)/.test(pathname)) return 'template';
       }
