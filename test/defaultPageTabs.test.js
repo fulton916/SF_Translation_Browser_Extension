@@ -85,3 +85,20 @@ test('#63: the open To Do List panel title says the same (French: still "To Do L
   assert.equal(r.key, 'sfdctext:utilityBar');
   assert.match(r.steps[0], NOT_TRANSLATED);
 });
+
+test('#63: a translated name on screen keeps the plain Salesforce text step (no "sees it in English")', () => {
+  const panel = { tags: ['h2', 'div', 'div', 'div', 'section'], auraClasses: ['oneUtilityBarPanel', 'oneUtilityBarContainer', 'flexipagePage'], utilityPanelComponent: 'runtime_sales_todo_listUnifiedToDoListAuraWrapper' };
+  const r = locate({ text: 'Liste de tâches', org: { ...org, userLanguage: 'fr' }, describes: [], hints: panel }).results[0];
+  assert.equal(r.key, 'sfdctext:utilityBar');
+  assert.doesNotMatch(r.steps[0], NOT_TRANSLATED);
+  // An item whose English name is not known: the plain step too.
+  const bar = { ...salesBar, items: [{ id: 'example_item', component: 'example:item', label: null }] };
+  const other = locate({ text: 'Example Item', org: { ...org, utilityBars: [bar] }, describes: [], hints: barItem('example_item') }).results[0];
+  assert.equal(other.key, 'sfdctext:utilityBar');
+  assert.doesNotMatch(other.steps[0], NOT_TRANSLATED);
+});
+
+test('#63: the standard tab id is found even when a nearer component id comes first', () => {
+  const hints = { ...tabHints('detailTabTab', null), componentIds: ['someInnerId', 'detailTabTab', 'flexipage_tabset'] };
+  assert.equal(locate({ text: 'Details', org, describes: [], hints }).results[0].key, 'sfdcname:defaultPageTab');
+});
