@@ -6,7 +6,7 @@
 // Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
 // read access to the field (dev org test user, Dec 2026).
 
-import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches } from './sfApi.js';
+import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
 import { forgetSectionTranslations, forgetFlowTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
@@ -31,6 +31,8 @@ const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Eve
  * wft:Obj.Name (a workflow task's subject, issue #20),
  * btn:Obj.Name (a custom button or link label, issue #13),
  * reportType:Name__c (a custom report type's name, issue #14),
+ * prompt:<PromptVersion Id>.<part> (an In-App Guidance prompt or walkthrough step text, issue #15: saved from the
+ * card's `prompt` { name, version, step, tag }, as the report saves it),
  * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it).
  */
 export function workbenchTarget(r) {
@@ -118,6 +120,15 @@ export function workbenchTarget(r) {
       // names the report type without "__c" (report.js reportTypeItems). A package's report type keeps Go to translation.
       const name = rest.replace(/__c$/, '');
       return g.componentLabel === 'Custom Report Type' && g.crtEntity === 'CustomReportType' && /__c$/.test(rest) && !name.includes('__') ? ok({ kind: 'reportType', name, part: 'label' }) : null;
+    }
+    case 'prompt': {
+      // An In-App Guidance text (issue #15): locator.js promptResult's `prompt`, only for a known part of the org's own
+      // prompt. The version's name is its label, not an API name; a walkthrough step is a whole number.
+      const p = r.prompt;
+      if (!p || g.componentLabel !== 'Prompt Version' || typeof p.name !== 'string' || p.name.includes('__')) return null;
+      if (typeof p.version !== 'string' || !p.version.trim() || !(p.step == null || (Number.isInteger(p.step) && p.step > 0))) return null;
+      const t = ok({ kind: 'prompt', name: p.name, tag: p.tag });
+      return t && PROMPT_TAGS.has(p.tag) ? { ...t, version: p.version, step: p.step ?? null } : null;
     }
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
