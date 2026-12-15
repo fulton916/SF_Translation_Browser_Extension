@@ -1241,7 +1241,7 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
 
 const LANGUAGE_CODE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
-const FREE_TEXT = new Set(['layout', 'section', 'value']);
+const FREE_TEXT = new Set(['layout', 'section', 'value', 'column']);
 
 export const WORKBENCH_MESSAGES = {
   noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
@@ -1342,6 +1342,7 @@ export function workbenchEntry(target, language, value = '') {
           return own(xmlBlocks(l, 'sections').find((s) => xmlValue(s, 'section') === t.section), 'label');
         }
       );
+    case 'reportType': return reportTypeEntry(t, need, val, name, tr);
     case 'globalQuickAction': return need('name'), global('quickActions');
     case 'customTab': return need('name'), global('customTabs');
     case 'customApplication': return need('name'), global('customApplications');
@@ -1352,6 +1353,36 @@ export function workbenchEntry(target, language, value = '') {
     case 'renamedField': return renameEntry(t, language, val, cot);
     default: throw new Error('This kind of translation cannot be saved from the panel.');
   }
+}
+
+// Custom report type texts (issue #7): the report type's entry in the Translations record of a language
+// (`reportTypes`). upsertMetadata merges what is sent into the entry: a column sent alone, then the label alone, kept
+// both, and a translated description stayed after the label was sent alone (dev org, Dec 2026). Users saw each text
+// in French at once (the report type picker and the report type's section and column names). Schema order: an entry's
+// description, label, name, sections; a section's columns, label, name; a column's label, name.
+const REPORT_TYPE_PARTS = new Set(['label', 'description', 'section', 'column']);
+
+/** The Translations entry of one report type text. `t`: { kind: 'reportType', name, part, section, column }. */
+function reportTypeEntry(t, need, val, name, tr) {
+  if (!REPORT_TYPE_PARTS.has(t.part)) throw new Error('This report type text cannot be saved.');
+  need('name', ...(t.part === 'section' ? ['section'] : t.part === 'column' ? ['section', 'column'] : []));
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  const sectionName = () => tag('name', escapeXml(t.section));
+  const inner =
+    t.part === 'label' || t.part === 'description'
+      ? val(t.part) + name(t.name)
+      : name(t.name) + tag('sections', (t.part === 'column' ? tag('columns', val('label') + tag('name', escapeXml(t.column))) : val('label')) + sectionName());
+  const own = (b, tagName, drop) => (b == null ? undefined : xmlValue(dropBlocks(b, drop), tagName));
+  const read = (x) => {
+    const entry = xmlBlocks(x, 'reportTypes').find((b) => xmlValue(dropBlocks(b, ['sections']), 'name') === t.name);
+    if (entry == null) return undefined;
+    if (t.part === 'label' || t.part === 'description') return own(entry, t.part, ['sections']);
+    const sec = xmlBlocks(entry, 'sections').find((b) => xmlValue(dropBlocks(b, ['columns']), 'name') === t.section);
+    if (sec == null) return undefined;
+    if (t.part === 'section') return own(sec, 'label', ['columns']);
+    return own(xmlBlocks(sec, 'columns').find((c) => xmlValue(c, 'name') === t.column), 'label', []);
+  };
+  return tr(tag('reportTypes', inner), read);
 }
 
 // Flow text (issue #84): one element of a flow's entry in the Translations file of a language (`flowDefinitions`).

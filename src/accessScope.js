@@ -169,6 +169,8 @@ const NOT_SCOPED = {
   // The expression sets that use a template, and the apps that show their explanations, decide who sees a message (issue #25).
   [ITEM_TYPE.EXPLANATION]: 'The expression sets and apps that show explanations decide who sees a message',
   // Chat customers see a bot's and a messaging component's text, not Salesforce users (issue #10).
+  // Report access (Run Reports, Create and Customize Reports) and the report type's objects decide who sees its texts (issue #7).
+  [ITEM_TYPE.REPORT_TYPE]: "Report permissions and the report type's objects decide who sees its texts",
   [ITEM_TYPE.BOT]: 'The chat channels that use a bot decide who sees its text',
   [ITEM_TYPE.MESSAGING]: 'The bots and flows that send a messaging component decide who sees its text',
 };
