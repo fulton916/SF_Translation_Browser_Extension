@@ -59,6 +59,8 @@ export const ITEM_TYPE = {
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
 export { HOME_PAGE_OBJECT };
+// The object of global quick action rows: QuickActionDefinition's SobjectType and Translation Workbench's Object list name.
+export const GLOBAL_ACTION_OBJECT = 'Global';
 
 // ---------- readMetadata XML (Translations, CustomObjectTranslation, GlobalValueSetTranslation) ----------
 
@@ -202,14 +204,23 @@ export function parseObjectTranslation(body) {
   };
 }
 
-/** One Translations record (one language) → its custom tabs, apps and home page custom links, each [{ name, label }]. */
+/** One Translations record (one language) → its custom tabs, apps, home page custom links, metric names and global quick actions, each [{ name, label }]. */
 export function parseTranslations(body) {
   if (!body) return null;
   const named = (tag) => blocks(body, tag).map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') }));
   // Untranslated, an app's label holds its master label as a comment, as a tab's does (dev org, Dec 2026).
   // So does a home page custom link's (issue #23, dev org: <customPageWebLinks><label><!-- SFTL Home Docs --></label><name>).
   // A renamed Pipeline Inspection metric with no translation has no <label> at all (scratch org, Dec 2026, issue #8).
-  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs') };
+  // Global quick actions (issue #5, dev org: <quickActions><label><!-- Log Widget Visit --></label><name>SFTL_Log_Visit</name>).
+  // As in an object's file, a translated action can name its aspect; "Master" is the label. An action with only
+  // another aspect's block (its success message translated) still has a row: its label is not translated.
+  const qaBlocks = blocks(body, 'quickActions');
+  const isLabel = (b) => /^(master)?$/i.test(text(b, 'aspect') || '');
+  const quickActions = [...new Set(qaBlocks.map((b) => text(b, 'name')))].map((name) => {
+    const b = qaBlocks.find((x) => text(x, 'name') === name && isLabel(x));
+    return { name, label: b ? slot(b, 'label') : { master: null, translation: null } };
+  });
+  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs'), quickActions };
 }
 
 /** One GlobalValueSetTranslation record → [{ masterLabel, translation }]. */
@@ -549,6 +560,31 @@ export function homeLinkItems({ language, translation, master }) {
         translated: !!l.label.translation,
         translation: l.label.translation || null,
         goto: wb({ component: 'Button and Link Label', object: HOME_PAGE_OBJECT, objectLabel: 'Home', row: l.name, rows: [l.name, linkMaster] }),
+      };
+    });
+}
+
+/**
+ * Global quick action labels (Translations "quickActions", issue #5). Object actions are in objectItems; these rows
+ * are under the object "Global", as Translation Workbench → Action lists them (Object: Global).
+ * `actions`: Map API name → master label of the org's own global actions (QuickActionDefinition, SobjectType Global);
+ * an action the file lists that the org no longer has gets no row. `translation`/`master`: parseTranslations.
+ */
+export function globalActionItems({ language, translation, master, actions = new Map() }) {
+  return (translation?.quickActions || [])
+    .filter((a) => a.name && a.label && actions.has(a.name) && isOwnItem(a.name))
+    .map((a) => {
+      const qaMaster = actions.get(a.name) || master?.quickActions?.find((x) => x.name === a.name)?.label?.master || a.label.master || a.name;
+      return {
+        language,
+        type: ITEM_TYPE.QUICK_ACTION,
+        object: GLOBAL_ACTION_OBJECT,
+        objectLabel: GLOBAL_ACTION_OBJECT,
+        name: `${GLOBAL_ACTION_OBJECT}.${a.name}`,
+        master: qaMaster,
+        translated: !!a.label.translation,
+        translation: a.label.translation || null,
+        goto: wb({ component: 'Action', object: GLOBAL_ACTION_OBJECT, objectLabel: GLOBAL_ACTION_OBJECT, aspect: 'Field Label', row: labelAndApi(qaMaster, a.name), rows: [qaMaster, a.name] }),
       };
     });
 }
