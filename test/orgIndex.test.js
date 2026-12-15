@@ -3,7 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, sharingReasonOf, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
+import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslations, sharingReasonOf, workflowTaskOf, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 
 // Shapes as read from the dev org (Nov 2026): SFTL_Widget__c-Widget Layout, SFTL_Widget_Intake.
 const LAYOUT = `<?xml version="1.0" encoding="UTF-8"?>
@@ -143,6 +143,14 @@ function fakeOrg() {
         const own = ['SFTL_Widget__c.SFTL_Partner_Access__c', 'SFTL_Widget__c.SFTL_Audit__c'].map((n) => `<result><fullName>${n}</fullName><manageableState>unmanaged</manageableState></result>`).join('');
         return { ok: true, text: async () => `<result>${managed}${own}</result>` };
       }
+      if (soap.includes('<s:listMetadata>') && soap.includes('<s:type>WorkflowTask</s:type>')) {
+        // Issue #20: workflow tasks on a custom and a standard object, and one of a package (left out).
+        calls.push('listWorkflowTasks');
+        if (listDenied) return { ok: false, status: 500, text: async () => ACCESS_FAULT };
+        const managed = '<result><fullName>acme__Gadget__c.acme__Follow_Up</fullName><manageableState>installed</manageableState></result>';
+        const own = ['SFTL_Widget__c.SFTL_Review_Widget', 'Account.Call_Back'].map((n) => `<result><fullName>${n}</fullName><manageableState>unmanaged</manageableState></result>`).join('');
+        return { ok: true, text: async () => `<result>${managed}${own}</result>` };
+      }
       if (soap.includes('<s:listMetadata>')) {
         calls.push('listLayouts');
         if (listDenied) return { ok: false, status: 500, text: async () => ACCESS_FAULT };
@@ -163,8 +171,13 @@ function fakeOrg() {
         const labels = { 'SFTL_Widget__c.SFTL_Partner_Access__c': 'SFTL Partner Access', 'SFTL_Widget__c.SFTL_Audit__c': 'Audit &amp; Review' };
         return { ok: true, text: async () => body(names.map((n) => record('SharingReason', n, `<SharingReason><label>${labels[n]}</label></SharingReason>`)).join('')) };
       }
+      if (type === 'WorkflowTask') {
+        // readMetadata WorkflowTask (dev org, Dec 2026): fullName Object.Name and the subject.
+        const subjects = { 'SFTL_Widget__c.SFTL_Review_Widget': 'SFTL Review the widget', 'Account.Call_Back': 'Call &amp; confirm' };
+        return { ok: true, text: async () => body(names.map((n) => record('WorkflowTask', n, `<WorkflowTask><priority>Normal</priority><subject>${subjects[n]}</subject></WorkflowTask>`)).join('')) };
+      }
       if (type === 'CustomObjectTranslation') {
-        const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><fieldSets><label>Résumé du widget</label><name>SFTL_Widget_Summary</name></fieldSets><sharingReasons><label>Accès partenaire SFTL</label><name>SFTL_Partner_Access</name></sharingReasons><sharingReasons><label><!-- Audit & Review --></label><name>SFTL_Audit</name></sharingReasons><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
+        const tr = '<?xml version="1.0" encoding="UTF-8"?><CustomObjectTranslation><workflowTasks><description><!-- Check it --></description><name>SFTL_Review_Widget</name><subject>Vérifier le widget</subject></workflowTasks><fieldSets><label>Résumé du widget</label><name>SFTL_Widget_Summary</name></fieldSets><sharingReasons><label>Accès partenaire SFTL</label><name>SFTL_Partner_Access</name></sharingReasons><sharingReasons><label><!-- Audit & Review --></label><name>SFTL_Audit</name></sharingReasons><layouts><layout>Widget Layout</layout><sections><label>Bases du widget</label><section>Widget Basics</section></sections></layouts></CustomObjectTranslation>';
         return { ok: true, text: async () => body(names.map((n) => record('CustomObjectTranslation', n, n === 'SFTL_Widget__c-fr' ? tr : '')).join('')) };
       }
       if (type === 'Flow') {
@@ -231,7 +244,7 @@ beforeEach(() => {
 
 test('loadOrgIndex reads layouts, flows and buttons once, then serves the cache', async () => {
   const first = await loadOrgIndex(session);
-  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'listSharingReasons', 'readFlow:2', 'readLayout:10', 'readLayout:3', 'readSharingReason:2']);
+  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'listSharingReasons', 'listWorkflowTasks', 'readFlow:2', 'readLayout:10', 'readLayout:3', 'readSharingReason:2', 'readWorkflowTask:2']);
   assert.deepEqual(first.layouts.length, 1);
   assert.deepEqual(
     first.flows.map((f) => [f.name, f.label, f.id, f.version, f.active, f.newest]),
@@ -267,7 +280,7 @@ test('loadOrgIndex: a new browser session reads the stored copy, refresh reads a
   assert.equal(stored.at, first.at);
 
   const refreshed = await loadOrgIndex(session, { refresh: true });
-  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'listSharingReasons', 'readFlow:2', 'readLayout:10', 'readLayout:3', 'readSharingReason:2']);
+  assert.deepEqual(calls.sort(), ['buttons', 'fieldSets', 'flows', 'listLayouts', 'listSharingReasons', 'listWorkflowTasks', 'readFlow:2', 'readLayout:10', 'readLayout:3', 'readSharingReason:2', 'readWorkflowTask:2']);
   assert.equal(refreshed.layouts.length, 1);
 });
 
@@ -348,10 +361,12 @@ test('loadOrgIndex: an access error is shown once and that source is not read ag
   assert.equal(first.layouts, null);
   assert.equal(first.buttons.length, 1);
   assert.deepEqual(first.warnings, []);
-  assert.equal(first.notices.length, 2);
+  assert.equal(first.notices.length, 3);
   assert.match(first.notices[0], /^Page layout sections not searched org-wide: INSUFFICIENT_ACCESS/);
   assert.match(first.notices[1], /^Apex sharing reasons not searched org-wide: INSUFFICIENT_ACCESS/);
+  assert.match(first.notices[2], /^Workflow task subjects not searched org-wide: INSUFFICIENT_ACCESS/);
   assert.equal(first.sharingReasons, null);
+  assert.equal(first.workflowTasks, null);
   assert.ok(store['sftl:orgIndex:' + session.host], 'the rest is kept 24 hours');
   assert.deepEqual(store['sftl:orgIndex:' + session.host].notices || [], []);
 
@@ -368,13 +383,14 @@ test('loadOrgIndex: an access error is shown once and that source is not read ag
   assert.ok(calls.includes('buttons'));
   assert.ok(!calls.includes('listLayouts'));
   assert.ok(!calls.includes('listSharingReasons'));
+  assert.ok(!calls.includes('listWorkflowTasks'));
   assert.equal(later.layouts, null);
   assert.deepEqual([later.warnings, later.notices || []], [[], []]);
 
   calls = [];
   const refreshed = await loadOrgIndex(session, { refresh: true });
   assert.ok(calls.includes('listLayouts'), 'Refresh org data asks again');
-  assert.equal(refreshed.notices.length, 2);
+  assert.equal(refreshed.notices.length, 3);
   listDenied = false;
   const allowed = await loadOrgIndex(session, { refresh: true });
   assert.equal(allowed.layouts.length, 1);
@@ -481,5 +497,41 @@ test('loadOrgSharingReasonTranslations reads the objects with a reason, translat
   globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
   const failed = await loadOrgSharingReasonTranslations(session, { at: 9, sharingReasons: index.sharingReasons }, 'de');
   assert.match(failed.warning, /^Apex sharing reason translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  globalThis.fetch = realFetch;
+});
+
+test('workflowTaskOf: object, name and subject of a WorkflowTask record (issue #20)', () => {
+  assert.deepEqual(workflowTaskOf('SFTL_Widget__c.SFTL_Review_Widget', '<priority>Normal</priority><subject>SFTL Review the widget</subject>'), { object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Review the widget' });
+  assert.deepEqual(workflowTaskOf('Account.Call_Back', '<subject>Call &amp; confirm</subject>'), { object: 'Account', name: 'Call_Back', subject: 'Call & confirm' }, 'standard objects have workflow tasks too');
+  assert.equal(workflowTaskOf('Account.Call_Back', '<subject> </subject>'), null);
+  assert.equal(workflowTaskOf('Account.Call_Back', ''), null);
+  assert.equal(workflowTaskOf('Call_Back', '<subject>X</subject>'), null);
+  assert.equal(workflowTaskOf(null, '<subject>X</subject>'), null);
+});
+
+test('loadOrgIndex reads the workflow tasks: listMetadata, then readMetadata for their subjects (issue #20)', async () => {
+  const index = await loadOrgIndex(session);
+  assert.deepEqual(index.workflowTasks, [
+    { object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Review the widget' },
+    { object: 'Account', name: 'Call_Back', subject: 'Call & confirm' },
+  ]);
+});
+
+test('loadOrgWorkflowTaskTranslations reads one file per object, translated subjects only, dropped by a save (issue #20)', async () => {
+  const index = { at: 11, workflowTasks: [{ object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Review the widget' }, { object: 'Account', name: 'Call_Back', subject: 'Call & confirm' }] };
+  const tr = await loadOrgWorkflowTaskTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:2'], 'one file per object');
+  assert.deepEqual(tr, { list: [{ object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'Vérifier le widget' }], warning: null });
+  calls = [];
+  await loadOrgWorkflowTaskTranslations(session, index, 'fr');
+  assert.deepEqual(calls, [], 'kept in memory');
+  forgetSectionTranslations(session.host, 'fr');
+  await loadOrgWorkflowTaskTranslations(session, index, 'fr');
+  assert.deepEqual(calls, ['readCustomObjectTranslation:2']);
+  assert.deepEqual(await loadOrgWorkflowTaskTranslations(session, { at: 12 }, 'fr'), { list: [], warning: null }, 'no tasks: nothing read');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
+  const failed = await loadOrgWorkflowTaskTranslations(session, { at: 13, workflowTasks: index.workflowTasks }, 'de');
+  assert.match(failed.warning, /^Workflow task subject translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
   globalThis.fetch = realFetch;
 });

@@ -542,12 +542,15 @@ export const WB_COMPONENT = {
   // Apex sharing reasons (issue #19, dev org): Object lists custom objects with a reason, by label (values are key
   // prefixes); no Aspect; the row is the master label.
   'Apex Sharing Reason': 'CustomShareRowCause',
+  // Workflow task subjects (issue #20, dev org): Object lists the objects with a workflow task (values are API
+  // names); Aspect Subject (or Comment); the row is the master subject.
+  'Workflow Task': 'ActionTask',
 };
 // Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
 const WB_ASPECT = {
   'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description', 'Name Field Label': 'namefieldlabel',
   'Error Message': 'errormessage', 'Informational Message': 'infomessage',
-  Title: 'title', Body: 'body', 'Action Button Label': 'actionbuttonlabel', 'Dismiss Button Label': 'dismissbuttonlabel', Header: 'header',
+  Subject: 'master', Title: 'title', Body: 'body', 'Action Button Label': 'actionbuttonlabel', 'Dismiss Button Label': 'dismissbuttonlabel', Header: 'header',
 };
 
 // Setup Components offered on Translation Workbench → Override (read from the live page).
@@ -4156,7 +4159,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   }
 
   const idx = org.orgIndex;
-  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons });
+  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons, workflowTasks: !!idx?.workflowTasks });
 }
 
 // ---------- reports, dashboards and report types (#138) ----------
@@ -4626,6 +4629,33 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
       ],
     });
   }
+
+  // Workflow task subjects (TW → Workflow Task → the object → Aspect Subject, one row per task, issue #20). Each
+  // task a workflow task creates gets its subject in the language of the user it is assigned to (dev org, Dec 2026:
+  // a French admin's change gave a task assigned to an English user the master subject). Viewing another language,
+  // the translation is searched too (idx.workflowTaskTranslations: background.js reads them).
+  const wtTranslated = new Map((idx.workflowTaskTranslations || []).map((t) => [`${t.object}.${t.name}`, t.subject]));
+  const wtHits = (idx.workflowTasks || [])
+    .map((w) => {
+      const tr = wtTranslated.get(`${w.object}.${w.name}`) || null;
+      return { ...w, tr, byTranslation: normalize(w.subject) !== needle && !!tr && normalize(tr) === needle };
+    })
+    .filter((w) => normalize(w.subject) === needle || w.byTranslation);
+  for (const w of wtHits.slice(0, MAX_ORG_WIDE)) {
+    add({
+      key: `wft:${w.object}.${w.name}`,
+      confidence: 'exact',
+      title: `Workflow task subject: ${w.subject}`,
+      subtitle: `A workflow task on ${objLabel(w.object)} (${w.name})`,
+      ...workbench(org, { component: 'Workflow Task', object: w.object, objectLabel: objLabel(w.object), aspect: 'Subject', row: w.subject, rows: [w.subject] }),
+      copy: `${w.object}.${w.name}`,
+      notes: [
+        ...(w.byTranslation ? [`"${w.tr}" is the ${languageName(org.userLanguage)} translation of this workflow task's subject "${w.subject}".`] : []),
+        'Each task this workflow task creates gets this subject in the language of the user it is assigned to. Tasks created before a change keep the subject they were given.',
+        'Found by the org-wide search of workflow task subjects.',
+      ],
+    });
+  }
 }
 
 // Managed-package labels with the same words as a field or object are usually a coincidence
@@ -4693,8 +4723,8 @@ function finalize(results, areas, orgWide = {}) {
     return false;
   });
   // Org-wide sources searched (#24) are named as searched, and no longer as places to check.
-  const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets', orgWide.sharingReasons && 'Apex sharing reasons'].filter(Boolean);
-  const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Apex Sharing Reason', 'sharingReasons'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
+  const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets', orgWide.sharingReasons && 'Apex sharing reasons', orgWide.workflowTasks && 'workflow task subjects'].filter(Boolean);
+  const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Apex Sharing Reason', 'sharingReasons'], ['Workflow Task', 'workflowTasks'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
   const notFoundHelp = unique.length
     ? null
     : [

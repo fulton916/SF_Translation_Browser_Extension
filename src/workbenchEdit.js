@@ -16,7 +16,7 @@ import { workbenchSaveTarget } from './reportSave.js';
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CUSTOM_FIELD = /__c$/;
 // Kinds whose translations the org-wide search keeps per language (orgIndex.js): a save drops that copy.
-export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet', 'sharingReason']);
+export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet', 'sharingReason', 'workflowTask']);
 // WebLink.PageOrSobjectType values the panel does not save button labels for (issue #13): CustomPageItem is the
 // home page (no CustomObjectTranslation), and Activity, Task and Event buttons may be kept on Activity's file.
 const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Event']);
@@ -28,6 +28,7 @@ const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Eve
  * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection,
  * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message), fs:Obj.Name (a field set label),
  * sr:Obj.Name (an Apex sharing reason label, Name without "__c", issue #19),
+ * wft:Obj.Name (a workflow task's subject, issue #20),
  * btn:Obj.Name (a custom button or link label, issue #13),
  * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it).
  */
@@ -94,6 +95,9 @@ export function workbenchTarget(r) {
     case 'sr':
       // An Apex sharing reason label (issue #19), named as its translation file names it (no "__c").
       return g.componentLabel === 'Apex Sharing Reason' && g.object === object && !after.includes('__') ? ok({ kind: 'sharingReason', object, name: after }) : null;
+    case 'wft':
+      // A workflow task's subject (issue #20). A package's task keeps Go to translation only.
+      return g.componentLabel === 'Workflow Task' && g.object === object && !after.includes('__') ? ok({ kind: 'workflowTask', object, name: after }) : null;
     case 'flow': {
       // The Translations file holds a flow's newest version only: a card of an older version (a newer one is not
       // active yet) keeps Go to translation, so the save never lands on a version the card does not name.

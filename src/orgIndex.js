@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations } from './sfApi.js';
+import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
@@ -15,8 +15,8 @@ export const ORG_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 5 * 60 * 1000;
 // The shape of the stored copy: 2 = sections split from standardSections, flow versions and footer buttons;
 // 3 = each flow's active version with every text Translation Workbench translates (reportFlows.js), and its Id;
-// 4 = field sets (issue #18); 5 = Apex sharing reasons (issue #19).
-const INDEX_VERSION = 5;
+// 4 = field sets (issue #18); 5 = Apex sharing reasons (issue #19); 6 = workflow task subjects (issue #20).
+const INDEX_VERSION = 6;
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 6;
 const STORAGE_PREFIX = 'sftl:orgIndex:';
@@ -243,12 +243,36 @@ export async function loadSharingReasons(session, warn) {
   return records.map((r) => sharingReasonOf(r.fullName, r.xml)).filter(Boolean);
 }
 
+/**
+ * A WorkflowTask readMetadata record → { object, name, subject } (fullName SFTL_Widget__c.SFTL_Review_Widget). Null
+ * when it is not one. Pure, unit tested.
+ */
+export function workflowTaskOf(fullName, xml) {
+  const m = /^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)$/.exec(String(fullName || ''));
+  const subject = xmlValue(xml || '', 'subject');
+  return m && subject && subject.trim() ? { object: m[1], name: m[2], subject } : null;
+}
+
+/**
+ * Workflow tasks (Translation Workbench → Workflow Task, issue #20), every object: listMetadata WorkflowTask, then
+ * readMetadata for their subjects (the Tooling WorkflowTask has Subject but no developer name, and FullName only
+ * one row at a time, dev org Dec 2026). Package tasks are left out, as listMetadataNames leaves them.
+ * [{ object, name, subject }].
+ */
+export async function loadWorkflowTasks(session, warn) {
+  const names = await listMetadataNames(session, 'WorkflowTask');
+  if (!names.length) return [];
+  const records = await readMetadataAll(session, 'WorkflowTask', names, warn);
+  return records.map((r) => workflowTaskOf(r.fullName, r.xml)).filter(Boolean);
+}
+
 const SOURCES = [
   ['layouts', 'Page layout sections', loadLayoutSections],
   ['flows', 'Flows', loadScreenFlows],
   ['buttons', 'Buttons', loadButtons],
   ['fieldSets', 'Field sets', loadFieldSets],
   ['sharingReasons', 'Apex sharing reasons', loadSharingReasons],
+  ['workflowTasks', 'Workflow task subjects', loadWorkflowTasks],
 ];
 
 // Errors that mean this user may not read the source (no Modify Metadata, no View Setup): reading it again
@@ -379,6 +403,16 @@ export function loadOrgSharingReasonTranslations(session, index, language) {
   return orgObjectTranslations(session, index, language, { kind: 'sharingReasons', what: 'Apex sharing reason translations', objects, parse: parseSharingReasonTranslations });
 }
 
+/**
+ * Viewing another language, a task assigned to this user shows its workflow task's translated subject (issue #20). The subjects of
+ * every object with a workflow task (index.workflowTasks), in `language`: read and kept as
+ * loadOrgSectionTranslations does. Returns { list: [{ object, name, subject (translation) }], warning }.
+ */
+export function loadOrgWorkflowTaskTranslations(session, index, language) {
+  const objects = (index?.workflowTasks || []).map((w) => w.object);
+  return orgObjectTranslations(session, index, language, { kind: 'workflowTasks', what: 'Workflow task subject translations', objects, parse: parseWorkflowTaskTranslations });
+}
+
 /** The CustomObjectTranslation entries of `objects` in `language`, parsed by `parse` (see loadOrgSectionTranslations). */
 function orgObjectTranslations(session, index, language, { kind, what, objects: names, parse }) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ list: [], warning: null });
@@ -461,7 +495,7 @@ export function loadFlowTranslations(session, language, { refresh = false } = {}
  */
 export const withFlowTranslations = (flow, language, map) => (flow && map ? { ...flow, translations: { language, entry: map.get(flow.name) || null } } : flow);
 
-/** Forget one org's section, field set and sharing reason translations in `language`, after a save changed them (issue #29). */
+/** Forget one org's section, field set, sharing reason and workflow task translations in `language`, after a save changed them (issue #29). */
 export function forgetSectionTranslations(host, language) {
   for (const k of translationMemory.keys()) if (k.startsWith(`${host}|${language}|`)) translationMemory.delete(k);
 }

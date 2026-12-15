@@ -32,6 +32,8 @@ const KINDS = {
   // The Translate page's Apex Sharing Reason box takes 40 (its fieldMaxLength, dev org Dec 2026, issue #19). The
   // Metadata API stored 256 there without an error: the page's limit is kept, as for the other kinds.
   sharingReason: [40, 'Apex sharing reason label'],
+  // The Translate page's Workflow Task Subject box takes 240 (its fieldMaxLength, dev org Dec 2026, issue #20).
+  workflowTask: [240, 'Workflow task subject'],
   validationRule: [765, 'Validation error message'],
   lookupFilter: [255, 'Lookup filter message'],
   customTab: [40, 'Web tab label'],

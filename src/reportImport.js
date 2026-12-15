@@ -7,7 +7,7 @@
 // Parsing, matching and grouping are pure and unit tested; saveImport gets its Salesforce calls passed in.
 
 import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
-import { RENAME_KINDS, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
+import { RENAME_KINDS, READ_FIRST_KINDS, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
 
 export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
@@ -256,7 +256,7 @@ const topTag = (xml) => /^<s:(\w+)/.exec(xml)?.[1] || '';
 
 /**
  * Groups Workbench saves into upsertMetadata calls. `saves`: [{ id, target, language, value }] (not Rename Tabs
- * names: those read their grammar first). Returns calls [{ type, records: [{ fullName, entries: [{ id, xml, read }] }] }]:
+ * names or workflow task subjects: those read their record first). Returns calls [{ type, records: [{ fullName, entries: [{ id, xml, read }] }] }]:
  * one type a call, at most 10 records and 200 entries, a record at most once a call, and two entries of the same
  * field, layout or flow in different calls. Pure.
  */
@@ -339,8 +339,9 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   };
   const fail = (r, reason) => finish(r, { ok: false, reason });
   const workbench = todo.filter((r) => r.target.kind === SAVE_KIND.WORKBENCH);
-  const grouped = workbench.filter((r) => !RENAME_KINDS.has(r.target.target.kind));
-  const oneByOne = workbench.filter((r) => RENAME_KINDS.has(r.target.target.kind));
+  // Rename Tabs names and workflow task subjects read their record first: each is saved on its own.
+  const grouped = workbench.filter((r) => !READ_FIRST_KINDS.has(r.target.target.kind));
+  const oneByOne = workbench.filter((r) => READ_FIRST_KINDS.has(r.target.target.kind));
   const labels = todo.filter((r) => r.target.kind === SAVE_KIND.LABEL);
   let workbenchStop = null; // the message every Workbench row left gets
   let labelStop = null;

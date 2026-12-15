@@ -57,6 +57,8 @@ const orgIndex = {
   ],
   // Shape of loadSharingReasons (dev org, issue #19).
   sharingReasons: [{ object: 'SFTL_Widget__c', name: 'SFTL_Partner_Access', label: 'SFTL Partner Access' }],
+  // Shape of loadWorkflowTasks (dev org, issue #20).
+  workflowTasks: [{ object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Review the widget' }],
 };
 const org = {
   userLanguage: 'en_US',
@@ -163,7 +165,7 @@ test('no org-wide data: no org-wide cards, and the help names Layout Section and
 test('org-wide data searched and nothing found: the help says so', () => {
   const out = run('zzqx nothing here');
   assert.equal(out.results.length, 0);
-  assert.match(out.notFoundHelp[0], /path guidance, or the page layout sections, custom buttons, screen flows, field sets and Apex sharing reasons of the whole org\.$/);
+  assert.match(out.notFoundHelp[0], /path guidance, or the page layout sections, custom buttons, screen flows, field sets, Apex sharing reasons and workflow task subjects of the whole org\.$/);
   assert.equal(out.notFoundHelp[1], 'Other places to check in Translation Workbench: Lookup Filter, Report, Dashboard.');
 });
 
@@ -354,6 +356,6 @@ test('a package field set: its namespaced name, and Translate with the package n
 
 test('field sets not read: not named as searched, and Field Set is a place to check', () => {
   const out = run('zzqx nothing here', {}, { ...org, orgIndex: { ...orgIndex, fieldSets: null } });
-  assert.match(out.notFoundHelp[0], /custom buttons, screen flows and Apex sharing reasons of the whole org\.$/);
+  assert.match(out.notFoundHelp[0], /custom buttons, screen flows, Apex sharing reasons and workflow task subjects of the whole org\.$/);
   assert.equal(out.notFoundHelp[1], 'Other places to check in Translation Workbench: Lookup Filter, Field Set, Report, Dashboard.');
 });
