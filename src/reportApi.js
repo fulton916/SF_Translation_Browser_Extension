@@ -384,11 +384,12 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
  * messages, and every messaging component's texts, of the org's own. One retrieve; an org without them reads only
  * four short lists.
  */
-async function chatStage({ session, codes, soft, part, pollMs }) {
+async function chatStage({ session, codes, soft, warnings, part, pollMs }) {
   part('chat', 'bot and messaging component translations');
   const chat = await loadReportChat(session, codes, { pollMs }).catch(soft('Bot and messaging component text'));
   part('chat', '');
   if (!chat) return [];
+  if (chat.botsUnread) warnings.push(`Bot text not checked: ${chat.botsUnread}`);
   return codes.flatMap((c) => [...chat.bots.flatMap((b) => botItems(b, c)), ...chat.components.flatMap((m) => componentItems(m, c))]);
 }
 

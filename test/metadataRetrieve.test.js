@@ -328,3 +328,25 @@ test('loadReportChat: an org without bots or messaging (the types unknown) reads
   assert.deepEqual(await loadReportChat({ host: 'chat2.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 }), { bots: [], components: [] });
   assert.equal(bodies.length, 4);
 });
+
+test('loadReportChat (review): a list that fails for another reason is passed on; a BotVersion read that fails keeps the components', async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => '<faultcode>sf:UNKNOWN_EXCEPTION</faultcode><faultstring>Timed out</faultstring>' });
+  await assert.rejects(loadReportChat({ host: 'chat3.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 }), /Timed out/);
+  const fx = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
+  globalThis.fetch = async (u, init = {}) => {
+    if (init.method !== 'POST') {
+      if (/FROM BotVersion/.test(decodeURIComponent(String(u)))) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'No access to BotVersion', errorCode: 'INSUFFICIENT_ACCESS' }]) };
+      return { ok: true, json: async () => ({ records: [], done: true }) };
+    }
+    const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)?.[1];
+    if (type === 'Bot') return soap('<result><fullName>SFTL_Helper</fullName><id>0Xxcf000000CLn3CAG</id></result>');
+    if (type === 'ConversationMessageDefinition') return soap('<result><fullName>SFTL_Widget_Picker</fullName><id>1mdcf000000PrcDAAS</id></result>');
+    if (type) return soap('');
+    if (/<s:retrieve>/.test(init.body)) return soap(`<result><id>${ID}</id></result>`);
+    const files = { 'bots/SFTL_Helper.bot': fx('SFTL_Helper.bot'), 'conversationMessageDefinitions/SFTL_Widget_Picker.conversationMessageDefinition': fx('SFTL_Widget_Picker.conversationMessageDefinition'), 'translations/fr.translation': fx('fr.translation') };
+    return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>`);
+  };
+  const chat = await loadReportChat({ host: 'chat4.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 });
+  assert.deepEqual([chat.bots.length, chat.components.length], [0, 1]);
+  assert.match(chat.botsUnread, /No access to BotVersion/);
+});

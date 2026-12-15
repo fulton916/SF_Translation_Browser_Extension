@@ -168,3 +168,15 @@ test('chat rows: counted per type, listed once in the org default language, not 
     assert.equal(saveTarget({ ...i, translated: false }), null);
   }
 });
+
+test('review: no rows in the primary language of a bot written in French', () => {
+  const frBot = { ...chat.bots[0], conversationLanguages: ['fr', 'en_US'] };
+  assert.deepEqual(botItems(frBot, 'fr'), []);
+  assert.ok(botItems(frBot, 'en_US').length > 0);
+});
+
+test('review: a bot and a template of the same API name and dialog stay two rows in the org default view', () => {
+  const tpl = { ...chat.bots[1], name: 'SFTL_Helper', dialogs: chat.bots[0].dialogs };
+  const items = [...botItems(chat.bots[0], 'fr'), ...botItems(tpl, 'fr')];
+  assert.equal(masterItems(items, 'en_US').length, items.length);
+});

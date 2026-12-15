@@ -603,13 +603,15 @@ const BOT_METADATA = { bot: 'Bot', template: 'BotTemplate', block: 'BotBlock' };
 /**
  * A bot's, bot template's or bot block's texts in one language (chatApi buildBot / buildBotPart, issue #10): each
  * dialog's name, then its messages. Bot text is translated in the bot builder (Dialog Translations tab), and only
- * into the languages the bot talks in (`conversationLanguages`): no rows for another language. A bot that names no
+ * into the languages the bot talks in (`conversationLanguages`, the primary one first): no rows for another language
+ * or for the primary one. A bot that names no
  * languages gets rows in every language. `object`: the Metadata type, so a bot and a template of the same API name
  * stay apart.
  */
 export function botItems(bot, language) {
   const langs = bot?.conversationLanguages || [];
-  if (!bot || (langs.length && !langs.includes(language))) return [];
+  // The first language is the primary one, the language the text is written in: nothing to translate into it.
+  if (!bot || (langs.length && (!langs.includes(language) || langs[0] === language))) return [];
   const kind = bot.kind || 'bot';
   const row = (d, part, master, translation, name, goto) => ({
     language,
@@ -722,7 +724,7 @@ export function masterItems(items, orgDefault) {
   const seen = new Map();
   for (const i of items || []) {
     if (i.goto?.page === 'label' && i.goto.masterLanguage && i.goto.masterLanguage !== orgDefault) continue;
-    const key = `${i.type}|${i.name}`;
+    const key = `${i.type}|${i.object || ''}|${i.name}`; // the object keeps a bot and a template of one name apart
     if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null, grammar: null }); // a row's grammar is its own language's (issue #21)
   }
   return [...seen.values()].sort(byTypeObjectName);

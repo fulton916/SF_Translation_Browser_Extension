@@ -468,22 +468,36 @@ export function buildReportChat({ files, bots = [], versions = [], templates = [
 /**
  * The org's own bots, bot templates, bot blocks and messaging components, with their translations into `codes`.
  * Read fresh (the report's "Run again" shows what changed). An org without bots or messaging gives empty lists.
- * Returns { bots, components } (buildReportChat).
+ * Returns { bots, components } (buildReportChat), and botsUnread: why the bots' versions were not read, or null.
  */
 export async function loadReportChat(session, codes, { pollMs } = {}) {
   const none = () => [];
   const own = (list) => list.filter((m) => !m.namespacePrefix);
-  const [bots, templates, blocks, comps] = await Promise.all(['Bot', 'BotTemplate', 'BotBlock', 'ConversationMessageDefinition'].map((t) => listMembers(session, t).then(own).catch(none)));
+  // An org without the feature does not know the type: no members. Any other failure is passed on, so the report
+  // says what it did not check.
+  const unknownType = (e) => {
+    if (/not supported|INVALID_TYPE|Unknown type/i.test(`${e?.code || ''} ${e?.message || ''}`)) return [];
+    throw e;
+  };
+  const [bots, templates, blocks, comps] = await Promise.all(['Bot', 'BotTemplate', 'BotBlock', 'ConversationMessageDefinition'].map((t) => listMembers(session, t).then(own, unknownType)));
   if (!bots.length && !templates.length && !blocks.length && !comps.length) return { bots: [], components: [] };
   const names = (list) => list.map((m) => m.fullName);
+  let botsUnread = null;
   const [files, versions, dialogRows] = await Promise.all([
     retrieveFiles(session, { Bot: names(bots), BotTemplate: names(templates), BotBlock: names(blocks), ConversationMessageDefinition: names(comps), Translations: codes }, { pollMs }),
-    bots.length ? queryAll(session, 'SELECT Id, VersionNumber, Status, BotDefinitionId FROM BotVersion ORDER BY VersionNumber') : [],
+    // A user who cannot read bot versions still gets the templates, blocks and messaging components.
+    bots.length
+      ? queryAll(session, 'SELECT Id, VersionNumber, Status, BotDefinitionId FROM BotVersion ORDER BY VersionNumber').catch((e) => {
+          if (e?.status === 401 || session.signal?.aborted) throw e;
+          botsUnread = e?.message || String(e);
+          return [];
+        })
+      : [],
     bots.length || templates.length || blocks.length ? queryAll(session, 'SELECT Id, DeveloperName, ParentId FROM ConversationDefinitionDialog').catch(none) : [],
   ]);
   const chat = buildReportChat({ files, bots, versions, templates, blocks, dialogRows });
   // A component's Id names it in Translation Workbench's list (content.js picks by Id, then by name).
   const idOf = new Map(comps.map((c) => [c.fullName, c.id]));
   for (const c of chat.components) c.id = idOf.get(c.name) || null;
-  return chat;
+  return { ...chat, botsUnread };
 }
