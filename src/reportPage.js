@@ -17,7 +17,7 @@ import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './re
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
-import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, withSavedMany } from './reportImport.js';
+import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows, withSavedMany } from './reportImport.js';
 import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
@@ -679,6 +679,7 @@ function saveRow(item, target, value) {
       drafts.delete(key);
       rowStates.delete(key);
       if (forReport === report) applySaved(key, saved, existing);
+      imported?.rowSaved.add(key); // an import saved after this keeps the row's text
       log('info', `Report: saved ${target.language} translation of ${item.type} ${item.name}`, { type: item.type, name: item.name, lang: target.language, length: value.length });
       chrome.runtime.sendMessage({ type: 'sftl:translationSaved', kind: target.kind, targetKind: target.target?.kind || null, host: session.host, language: target.language }).catch(() => {});
     })
@@ -802,7 +803,7 @@ async function readImport(file) {
       notice('error', `Import CSV: ${file.name} has no ${read.missing.join(', ')} column. Use a file from Export CSV, with its first row kept.`);
       return;
     }
-    imported = { file: file.name, encoding, ...read, rows: matchImport(read.records, report, { encoding }), results: null };
+    imported = { file: file.name, encoding, ...read, rows: matchImport(read.records, report, { encoding }), results: null, rowSaved: new Set() };
     $('import-show').value = '';
     $('import-status').textContent = '';
     showImport();
@@ -823,7 +824,7 @@ function showImport() {
   const c = countStatuses(imported.rows);
   const n = c.new + c.changed;
   const left = imported.empty ? ` ${imported.empty} ${imported.empty === 1 ? 'row has' : 'rows have'} no translation and ${imported.empty === 1 ? 'is' : 'are'} left out.` : '';
-  const plain = imported.encoding === 'utf-8' ? '' : ' The file is not saved as UTF-8: letters outside Western European ones may be lost. In Excel, save as "CSV UTF-8".';
+  const plain = imported.encoding === 'utf-8' ? '' : ' The file is not saved as UTF-8, so rows in languages with other letters (Polish, Russian, Japanese…) are skipped. In Excel, save as "CSV UTF-8" to import them.';
   $('import-title').textContent = `Import ${imported.file}`;
   $('import-summary').textContent = imported.records.length
     ? `${imported.records.length} of ${imported.total} rows have a translation: ${c.new} new, ${c.changed} changed, ${c.same} same, ${c.skipped} skipped.${left}${plain} Nothing is saved until you click Save.`
@@ -862,36 +863,44 @@ function showImport() {
   }
 }
 
-/** Save N translations: matched again against the report as it is now, then saved in groups, one import at a time. */
+/**
+ * Save N translations: queued after the row saves before it, then matched again against the report as it is then
+ * (a row saved since the preview is Same, or keeps its own row's text), then saved in groups.
+ */
 function saveImported() {
-  if (!imported || importing || imported.results) return;
-  imported.rows = matchImport(imported.records, report, { encoding: imported.encoding }); // a row saved since the preview is Same now
-  const rows = toSave();
-  if (!rows.length) return showImport();
+  if (!imported || importing || imported.results || !toSave().length) return;
   importing = true;
   importStop = false;
   const forReport = report;
+  const mine = imported;
   const started = Date.now();
+  let rows = [];
   $('import-stop').disabled = false;
-  $('import-status').textContent = saves.size ? 'Waiting for the saves before it…' : `Saving 0 of ${rows.length}…`;
-  showImport();
-  showRun();
+  $('import-status').textContent = saves.size ? 'Waiting for the saves before it…' : 'Saving…';
   const api = {
     soap: (kind, body) => soapCall(session, kind, '', body),
     saveWorkbench: (t, l, v) => saveWorkbenchTranslation(session, t, l, v),
     saveLabel: (x) => saveLabelTranslation(session, x),
     forget: () => forgetOrgCaches(session.host),
   };
-  saves
-    .add(() => saveImport(rows, api, { stopped: () => importStop, onProgress: (d, t) => ($('import-status').textContent = `Saving ${d} of ${t}…`) }))
+  const task = saves.add(() => {
+    mine.rows = skipSavedRows(matchImport(mine.records, forReport, { encoding: mine.encoding }), mine.rowSaved);
+    rows = mine.rows.filter((r) => r.status === STATUS.NEW || r.status === STATUS.CHANGED);
+    $('import-status').textContent = `Saving 0 of ${rows.length}…`;
+    showImport();
+    return saveImport(rows, api, { stopped: () => importStop, onProgress: (d, t) => ($('import-status').textContent = `Saving ${d} of ${t}…`) });
+  });
+  showImport();
+  showRun(); // after add: the queued import turns Run off
+  task
     .then((results) => {
-      imported.results = results;
+      mine.results = results;
       const ok = rows.filter((r) => results.get(r.row)?.ok);
       const cancelledCount = rows.filter((r) => results.get(r.row)?.cancelled).length;
       const failed = rows.length - ok.length - cancelledCount;
       $('import-status').textContent = `Saved ${ok.length} of ${rows.length}${failed ? `; ${failed} not saved (see Result)` : ''}${cancelledCount ? `; ${cancelledCount} not saved because Cancel was clicked` : ''}. ${duration(Date.now() - started)}.`;
       if (failed) $('import-show').value = 'failed';
-      if (ok.length && forReport === report) {
+      if (ok.length && forReport === report && report) {
         const saved = new Map(ok.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: results.get(r.row).existing }]));
         for (const k of saved.keys()) {
           drafts.delete(k);
@@ -918,7 +927,7 @@ function saveImported() {
     })
     .finally(() => {
       importing = false;
-      if (imported) showImport();
+      if (imported && report) showImport();
       showRun();
     });
 }

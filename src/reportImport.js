@@ -20,6 +20,8 @@ export const IMPORT_MESSAGES = {
   lostCharacters: 'The file lost characters of the master text (shown as ?). Save it in Excel as "CSV UTF-8", then import again.',
   cannotSave: 'The report cannot save this row. Use Go to translation.',
   twice: (row) => `The same item is on row ${row} of the file: only that row is used.`,
+  notUtf8: 'The file is not saved as UTF-8, so the letters of this language may be lost. In Excel, save as "CSV UTF-8", then import again.',
+  savedFromRow: 'Saved from its own row after the file was read: that text is kept.',
   cancelled: 'Cancel was clicked before this row.',
   notReadBack: 'Saved, but the read-back did not return it. Run again to see it.',
 };
@@ -106,6 +108,14 @@ export function parseCsv(text) {
 /** A cell as the report wrote it before report.js csvCell guarded it: "'=x" → "=x" (also +, -, @, tab, CR). */
 export const unguard = (v) => (/^'[=+\-@\t\r]/.test(v) ? v.slice(1) : v);
 
+// Languages whose letters Windows-1252 holds. A file that is not UTF-8 is read as Windows-1252, the code page of
+// Excel's plain "CSV" in Western Europe and the Americas; other code pages (1250 Polish, 1251 Cyrillic, Shift-JIS…)
+// and letters 1252 lacks (saved as ?) would come out wrong, so other languages need a "CSV UTF-8" file.
+const WESTERN = new Set(['ca', 'da', 'de', 'en', 'es', 'eu', 'fi', 'fr', 'ga', 'gl', 'id', 'in', 'is', 'it', 'ms', 'nl', 'no', 'pt', 'sv']);
+
+/** A file read as Windows-1252 keeps the letters of language `code`. */
+export const westernLanguage = (code) => WESTERN.has(String(code || '').split('_')[0].toLowerCase());
+
 /** Line breaks inside a text as one kind (\n): Excel writes LF inside a cell, Salesforce may hold CRLF. */
 const lines = (v) => String(v ?? '').replace(/\r\n?/g, '\n');
 
@@ -172,6 +182,7 @@ export function matchImport(records, report, { encoding = 'utf-8' } = {}) {
   return records.map((r) => {
     if (r.language && r.language === report?.orgDefault) return skip(r, IMPORT_MESSAGES.orgDefault);
     if (!run.has(r.language)) return skip(r, IMPORT_MESSAGES.notRun(r.language || 'This language'));
+    if (encoding !== 'utf-8' && !westernLanguage(r.language)) return skip(r, IMPORT_MESSAGES.notUtf8);
     const found = byName.get(`${r.language}\n${r.type}\n${r.name}`) || [];
     // The object label tells rows apart that share a name; a label renamed since the export still finds its one row.
     const sameObject = r.object == null ? found : found.filter((i) => (i.objectLabel || '') === r.object);
@@ -196,6 +207,15 @@ export function matchImport(records, report, { encoding = 'utf-8' } = {}) {
     if (bad) return skip(r, bad, item);
     return { ...r, status: item.translated ? STATUS.CHANGED : STATUS.NEW, reason: null, item, target, old: item.translated ? item.translation : null };
   });
+}
+
+/**
+ * `rows` with the rows of `keys` (rowKey) skipped: their report row was saved from its own Save box after the file
+ * was read, so the file's text does not replace it. Pure.
+ */
+export function skipSavedRows(rows, keys) {
+  if (!keys?.size) return rows;
+  return rows.map((r) => ((r.status === STATUS.NEW || r.status === STATUS.CHANGED) && keys.has(rowKey(r.item)) ? { ...r, status: STATUS.SKIPPED, reason: IMPORT_MESSAGES.savedFromRow, target: null } : r));
 }
 
 /** How many rows have each status: { new, changed, same, skipped }. */

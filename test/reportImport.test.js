@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ITEM_TYPE, labelItems, nameCheck, objectItems, parseObjectTranslation, renamedItems, toCsv } from '../src/report.js';
 import { rowKey } from '../src/reportSave.js';
-import { IMPORT_MESSAGES, STATUS, countStatuses, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults, withSavedMany } from '../src/reportImport.js';
+import { IMPORT_MESSAGES, STATUS, countStatuses, skipSavedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults, withSavedMany } from '../src/reportImport.js';
 import { SfError, WORKBENCH_MESSAGES } from '../src/sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from '../src/labelEdit.js';
 
@@ -199,6 +199,23 @@ test('nameCheck: the other number counts only with text, in the nominative or wi
   assert.deepEqual(nameCheck('de', forms, { gender: 'Masculine' }, true), { other: false, missing: [] });
   assert.deepEqual(nameCheck('de', [{ plural: true, caseType: 'Nominative', value: { translation: 'Kunden' } }], {}, true), { other: true, missing: ['gender'] });
   assert.deepEqual(nameCheck('fr', null, null), { other: true, missing: ['gender', 'starts-with'] }, 'a field needs no other number');
+});
+
+test('a file that is not UTF-8 imports only languages whose letters Windows-1252 holds', () => {
+  assert.ok(['fr', 'fr_CA', 'de', 'es_MX', 'pt_BR', 'nl_NL', 'en_GB'].every(westernLanguage));
+  assert.ok(!['pl', 'ru', 'ja', 'zh_CN', 'el', 'cs', 'tr'].some(westernLanguage));
+  const r = { ...report(), languages: [{ code: 'fr', name: 'French' }, { code: 'pl', name: 'Polish' }] };
+  r.items = [...r.items, ...gadgetItems().map((i) => ({ ...i, language: 'pl' }))];
+  const rows = [rec(2), rec(3, { language: 'pl', translation: 'W³aœciciel' })];
+  assert.deepEqual(matchImport(rows, r, { encoding: 'windows-1252' }).map((x) => [x.status, x.reason]), [[STATUS.NEW, null], [STATUS.SKIPPED, IMPORT_MESSAGES.notUtf8]]);
+  assert.deepEqual(matchImport(rows, r, { encoding: 'utf-8' }).map((x) => x.status), [STATUS.NEW, STATUS.NEW]);
+});
+
+test('a row saved from its own Save box after the file was read keeps its text', () => {
+  const rows = matchImport([rec(2), rec(3, { type: ITEM_TYPE.RECORD_TYPE, name: 'Demo_Gadget__c.Demo_Big', master: 'Big Gadget', translation: 'Grand' })], report());
+  const out = skipSavedRows(rows, new Set([rowKey(rows[0].item)]));
+  assert.deepEqual(out.map((x) => [x.status, x.reason]), [[STATUS.SKIPPED, IMPORT_MESSAGES.savedFromRow], [STATUS.NEW, null]]);
+  assert.equal(skipSavedRows(rows, new Set()), rows);
 });
 
 // ---------- grouping ----------
