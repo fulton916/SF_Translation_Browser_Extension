@@ -11,7 +11,7 @@ import { ITEM_TYPE, parseTranslations, parseReportType, reportTypeItems, masterI
 import { saveTarget, SAVE_KIND } from '../src/reportSave.js';
 import { ownReportTypes, scopeTargets } from '../src/reportApi.js';
 import { itemScope } from '../src/accessScope.js';
-import { workbenchEntry } from '../src/sfApi.js';
+import { workbenchEntry, readsFirst, reportTypeLabel, REPORT_TYPE_NAME_FIRST } from '../src/sfApi.js';
 import { planBatches } from '../src/reportImport.js';
 import { buildGotoUrl } from '../src/locator.js';
 
@@ -150,10 +150,29 @@ test('Save entries: the XML sent (as tested live) and the read-back of each text
 });
 
 test('Import CSV: texts of one report type go in separate calls, other report types share one', () => {
-  const saves = rowsOf(FR_NEW).slice(0, 3).map((r, i) => ({ id: i, target: saveTarget(r).target, language: 'fr', value: `v${i}` }));
+  const saves = [0, 2, 3].map((n) => rowsOf(FR_NEW)[n]).map((r, i) => ({ id: i, target: saveTarget(r).target, language: 'fr', value: `v${i}` }));
   saves.push({ id: 9, target: { kind: 'reportType', name: 'Other_Type', part: 'label' }, language: 'fr', value: 'x' });
   const calls = planBatches(saves);
   assert.deepEqual(calls.map((c) => c.records.map((r) => r.entries.map((e) => e.id))), [[[0, 9]], [[1]], [[2]]]);
+});
+
+test('A description is saved with its name: read first, the name\'s translation sent along (live: alone it is not kept)', () => {
+  const desc = { kind: 'reportType', name: API, part: 'description' };
+  assert.equal(readsFirst(desc), true);
+  assert.equal(readsFirst({ ...desc, part: 'label' }), false);
+  assert.equal(readsFirst({ kind: 'workflowTask' }), true);
+  // The name's translation in the record: none when untranslated (a comment) or not listed.
+  assert.equal(reportTypeLabel(`<Translations>${OTHER}${FR_DONE}</Translations>`, API), 'Widgets et peintures');
+  assert.equal(reportTypeLabel(`<Translations>${FR_NEW}</Translations>`, API), null);
+  assert.equal(reportTypeLabel('', API), null);
+  // A section's label is not the report type's.
+  assert.equal(reportTypeLabel(entry({ label: '<!-- x -->', basics: 'Bases' }), API), null);
+  assert.equal(
+    workbenchEntry({ ...desc, label: 'Widgets & peintures' }, 'fr', 'Widgets et leur peinture').xml,
+    `<s:reportTypes><s:description>Widgets et leur peinture</s:description><s:label>Widgets &amp; peintures</s:label><s:name>${API}</s:name></s:reportTypes>`
+  );
+  assert.throws(() => workbenchEntry({ ...desc, label: 5 }, 'fr', 'x'), /Unexpected label/);
+  assert.match(REPORT_TYPE_NAME_FIRST, /Translate the name first/);
 });
 
 test('ownReportTypes: package and Salesforce-made report types are left out; one an admin changed is kept', () => {

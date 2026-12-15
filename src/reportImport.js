@@ -7,7 +7,7 @@
 // Parsing, matching and grouping are pure and unit tested; saveImport gets its Salesforce calls passed in.
 
 import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
-import { RENAME_KINDS, READ_FIRST_KINDS, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
+import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
 
 export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
@@ -339,9 +339,9 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   };
   const fail = (r, reason) => finish(r, { ok: false, reason });
   const workbench = todo.filter((r) => r.target.kind === SAVE_KIND.WORKBENCH);
-  // Rename Tabs names and workflow task subjects read their record first: each is saved on its own.
-  const grouped = workbench.filter((r) => !READ_FIRST_KINDS.has(r.target.target.kind));
-  const oneByOne = workbench.filter((r) => READ_FIRST_KINDS.has(r.target.target.kind));
+  // Rename Tabs names, workflow task subjects and report type descriptions read their record first: each is saved on its own.
+  const grouped = workbench.filter((r) => !readsFirst(r.target.target));
+  const oneByOne = workbench.filter((r) => readsFirst(r.target.target));
   const labels = todo.filter((r) => r.target.kind === SAVE_KIND.LABEL);
   let workbenchStop = null; // the message every Workbench row left gets
   let labelStop = null;
