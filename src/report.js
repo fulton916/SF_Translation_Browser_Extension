@@ -4,7 +4,7 @@
 // Missing-translations report (README Roadmap Phase 4, issue #14): pure logic, no chrome.* or network
 // calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
 
-import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
+import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, PIPELINE_METRICS, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
 
 /**
@@ -47,6 +47,7 @@ export const ITEM_TYPE = {
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
   FLOW: 'Flow text', // reportFlows.js
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
+  PIPELINE_METRIC: 'Pipeline Inspection metric name', // a metric name an admin set in Pipeline Inspection Setup (issue #8)
   SPEC_TYPE: 'Product specification type', // Product Catalog Management (issue #27)
   EXPLANATION: 'Explanation message', // Decision Explainer message templates (issue #25)
   ALERT_CATEGORY: 'Record alert category', // a record alert category's label and description (issue #28)
@@ -207,7 +208,8 @@ export function parseTranslations(body) {
   const named = (tag) => blocks(body, tag).map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') }));
   // Untranslated, an app's label holds its master label as a comment, as a tab's does (dev org, Dec 2026).
   // So does a home page custom link's (issue #23, dev org: <customPageWebLinks><label><!-- SFTL Home Docs --></label><name>).
-  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks') };
+  // A renamed Pipeline Inspection metric with no translation has no <label> at all (scratch org, Dec 2026, issue #8).
+  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs') };
 }
 
 /** One GlobalValueSetTranslation record → [{ masterLabel, translation }]. */
@@ -551,6 +553,43 @@ export function homeLinkItems({ language, translation, master }) {
     });
 }
 
+// Why a row keeps Go to translation only (issue #8): a Metadata API save of these texts is stored, but users see it
+// only after a translation is saved on the Translation Workbench page (scratch org, Dec 2026, issue #137).
+export const NO_SAVE = {
+  pipelineMetric: 'No Save here: users would not see a metric name saved from the report until a translation is saved on the Translation Workbench page. Use Go to translation.',
+  forecastCategory: 'No Save here: users would not see a Forecast Category value saved from the report until a translation is saved on the Translation Workbench page. Use Go to translation.',
+};
+
+/**
+ * Pipeline Inspection metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped, issue #8):
+ * one row per renamed metric and language, from Translations.pipelineInspMetricConfigs by DeveloperName.
+ * `metrics`: sfApi loadPipelineMetrics rows { DeveloperName, MasterLabel, Language, Metric }; `translation`:
+ * parseTranslations of the language (null: not read, no rows). A metric whose own language is `language` holds its
+ * name there (MasterLabel): no row. No Save (NO_SAVE.pipelineMetric).
+ */
+export function pipelineMetricItems({ language, translation, metrics }) {
+  if (!translation) return [];
+  const byName = new Map((translation.pipelineInspMetricConfigs || []).map((t) => [t.name, t.label]));
+  return (metrics || [])
+    .filter((m) => m?.DeveloperName && m.MasterLabel && m.Language !== language)
+    .map((m) => {
+      const tr = byName.get(m.DeveloperName)?.translation || null;
+      const tile = PIPELINE_METRICS[m.Metric] || m.Metric;
+      return {
+        language,
+        type: ITEM_TYPE.PIPELINE_METRIC,
+        object: null,
+        objectLabel: tile ? `Pipeline Inspection: ${tile} metric` : 'Pipeline Inspection',
+        name: m.DeveloperName,
+        master: m.MasterLabel,
+        translated: !!tr,
+        translation: tr,
+        noSave: NO_SAVE.pipelineMetric,
+        goto: wb({ component: 'Pipeline Inspection Metric Configuration', row: m.MasterLabel, rows: [m.MasterLabel, m.DeveloperName] }),
+      };
+    });
+}
+
 /**
  * Industries Timeline setup names (issue #31): one TimelineObjectDefinitionLocalization row per translated name and
  * language. `timelines`: sfApi groupTimelines rows { Id, DeveloperName, MasterLabel, NamespacePrefix, translations }.
@@ -821,7 +860,8 @@ export function valueSetItems({ language, valueSet, values }) {
 // was changed is listed by its label (dev org: API name "Purchased List", label "Bought List" → masterLabel
 // "Bought List"). The names: Salesforce CLI's list (source-deploy-retrieve stdValueSetRegistry.json, v62). Every
 // org has all of them (dev org: the Tooling API found 142 of 142), so a set is checked only when its object is in
-// the org, or it already holds a translation.
+// the org, or it already holds a translation. ForecastCategoryName is not in that list, but it is a set of its own
+// (StandardValueSetTranslation "ForecastCategoryName-fr", scratch org, Dec 2026, issue #8).
 export const STANDARD_VALUE_SETS = [
   'AccountContactMultiRoles', 'AccountContactRole', 'AccountOwnership', 'AccountRating', 'AccountType', 'ACSizeTypeCreativeType', 'ACSizeTypeMediaType',
   'ACSizeTypeUnitOfMeasure', 'ACSTypeAppearanceOrder', 'AdOpportunityDealType', 'AdQuoteLineSkippable', 'AOIAdBleedAmountUom', 'AOIAPPriorityType',
@@ -831,7 +871,7 @@ export const STANDARD_VALUE_SETS = [
   'ASSAdSpaceType', 'ASSCreativeFormatType', 'ASSPage', 'ASSPosition', 'ASSProgramRunType', 'ASSPublisherDayPart', 'ASUType', 'ATCSDataType',
   'ATCSDisplayType', 'AssetStatus', 'CampaignMemberStatus', 'CampaignStatus', 'CampaignType', 'CareItemStatus', 'CaseContactRole', 'CaseOrigin',
   'CasePriority', 'CaseReason', 'CaseStatus', 'CaseType', 'ContactRole', 'ContractContactRole', 'ContractStatus', 'EntitlementType', 'EventSubject',
-  'EventType', 'FiscalYearPeriodName', 'FiscalYearPeriodPrefix', 'FiscalYearQuarterName', 'FiscalYearQuarterPrefix', 'FulfillmentStatus',
+  'EventType', 'FiscalYearPeriodName', 'FiscalYearPeriodPrefix', 'FiscalYearQuarterName', 'FiscalYearQuarterPrefix', 'ForecastCategoryName', 'FulfillmentStatus',
   'FulfillmentType', 'IdeaCategory', 'IdeaMultiCategory', 'IdeaStatus', 'IdeaThemeStatus', 'Industry', 'IPCancelationReasonType',
   'IPCBenefitPaymentFrequency', 'IPCCategory', 'IPolicyAuditTerm', 'IPolicyChangeSubType', 'IPolicyChangeType', 'IPolicyChannel', 'IPolicyPlanTier',
   'IPolicyPlanType', 'IPolicyPolicyType', 'IPolicyPremiumCalcMethod', 'IPolicyPremiumFrequency', 'IPolicyPremiumPaymentType', 'IPolicyStatus',
@@ -858,6 +898,8 @@ const STANDARD_VALUE_SET_FIELDS = {
   FulfillmentType: ['FulfillmentOrder', 'Type'],
   IdeaCategory: ['Idea', 'Categories'],
   IdeaMultiCategory: ['Idea', 'Categories'],
+  // Forecast Category (issue #8): Pipeline Inspection's forecast category tiles show its values (single category rollups).
+  ForecastCategoryName: ['Opportunity', 'ForecastCategoryName'],
   Industry: ['Account', 'Industry'],
   LeadSource: ['Lead', 'LeadSource'],
   OpportunityCompetitor: ['OpportunityCompetitor', 'CompetitorName'],
@@ -909,6 +951,7 @@ export function standardValueSetItems({ language, valueSet, values }) {
       objectLabel: valueSet.object ? valueSet.objectLabel || valueSet.object : `Standard value set ${valueSet.name}`,
       name: `${valueSet.name}: ${v.masterLabel}`,
       valueSet: valueSet.name,
+      ...(valueSet.name === 'ForecastCategoryName' ? { noSave: NO_SAVE.forecastCategory } : {}),
       master: v.masterLabel,
       translated: !!v.translation.translation,
       translation: v.translation.translation || null,

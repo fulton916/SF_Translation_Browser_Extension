@@ -155,6 +155,8 @@ const NOT_SCOPED = {
   [ITEM_TYPE.FLOW]: 'Flow access, the Run Flows permission and the pages that start a flow decide who sees its text',
   // The record pages that hold an Industries Timeline component, and their assignments, decide who sees its name (issue #31).
   [ITEM_TYPE.TIMELINE]: 'The record pages that hold a Timeline decide who sees its name',
+  // Pipeline Inspection access (its permission set and the Opportunity object) decides who sees a metric name (issue #8).
+  [ITEM_TYPE.PIPELINE_METRIC]: 'Pipeline Inspection access decides who sees a metric name',
   // Product Catalog Management access decides who sees a product specification type's name (issue #27).
   [ITEM_TYPE.SPEC_TYPE]: 'Product Catalog Management access decides who sees a product specification type',
   // Data Cloud access and the connector setup pages decide who sees a data connector's texts (issue #24).
