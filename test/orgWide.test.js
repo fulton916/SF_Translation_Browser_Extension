@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { locate, needsOrgWideSearch, SOURCE } from '../src/locator.js';
+import { workbenchTarget } from '../src/workbenchEdit.js';
 
 const account = { name: 'Account', label: 'Account', labelPlural: 'Accounts', custom: false, quickActions: [], recordTypeInfos: [], fields: [{ name: 'Name', label: 'Account Name', type: 'string', picklistValues: [] }] };
 const orgIndex = {
@@ -130,6 +131,22 @@ test('the button you pointed at keeps its confirmed page-metadata card', () => {
   const cards = out.results.filter((x) => x.key === 'btn:SFTL_Widget__c.Ship_It');
   assert.equal(cards.length, 1);
   assert.equal(cards[0].confidence, 'confirmed');
+});
+
+test('button and link cards get the panel edit box (issue #13)', () => {
+  const want = { kind: 'webLink', object: 'SFTL_Widget__c', name: 'Ship_It' };
+  // The org-wide card and the confirmed page-metadata card give the same save target.
+  assert.deepEqual(workbenchTarget(run('Ship It').results.find((x) => x.key === 'btn:SFTL_Widget__c.Ship_It')), want);
+  const pointed = run('Ship It', { selectionNames: ['sfdc:CustomButton.SFTL_Widget__c.Ship_It'] }).results.find((x) => x.key === 'btn:SFTL_Widget__c.Ship_It');
+  assert.deepEqual(workbenchTarget(pointed), want);
+  // A package's button keeps Go to translation (Override page).
+  assert.equal(workbenchTarget(run('Show It').results.find((x) => x.key === 'btn:Account.acme__Show_It')), null);
+  const card = (key, object, componentLabel = 'Button and Link Label') => ({ key, source: SOURCE.WORKBENCH, goto: { page: 'workbench', componentLabel, object } });
+  assert.equal(workbenchTarget(card('btn:Account.acme__Show_It', 'Account')), null, 'package prefix');
+  assert.equal(workbenchTarget(card('btn:Account.Ship_It', 'Contact')), null, 'the card names another object');
+  assert.equal(workbenchTarget(card('btn:Account.Ship_It', 'Account', 'Action')), null, 'another Workbench component');
+  assert.equal(workbenchTarget(card('btn:Account.Bad Name', 'Account')), null, 'not an API name');
+  assert.equal(workbenchTarget(card('btn:Ship_It', 'Account')), null, 'no object in the key');
 });
 
 test('no org-wide data: no org-wide cards, and the help names Layout Section and buttons', () => {

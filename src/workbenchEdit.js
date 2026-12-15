@@ -24,6 +24,7 @@ export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet']);
  * Result keys: field:Obj.Field, help:Obj.Field, rellist:Obj.Field (a related list title, issue #90),
  * picklist:Obj.Field.Value, rt:Obj.Name, qa:Name, vr:Id, tab:Name, app:Name, section:Obj.Name, area:layoutSection,
  * lf:Obj.Field.error / lf:Obj.Field.info (a lookup filter message), fs:Obj.Name (a field set label),
+ * btn:Obj.Name (a custom button or link label, issue #13),
  * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it).
  */
 export function workbenchTarget(r) {
@@ -95,6 +96,10 @@ export function workbenchTarget(r) {
       const t = workbenchSaveTarget({ type: ITEM_TYPE.FLOW, name: rest, goto: g });
       return t && Number.isInteger(r.flowVersion) ? { ...t, version: r.flowVersion } : t;
     }
+    case 'btn':
+      // A custom button or link label (issue #13): btn:Obj.Name, from page metadata or the org-wide search.
+      // A package's button keeps Go to translation.
+      return g.componentLabel === 'Button and Link Label' && g.object === object && !after.includes('__') ? ok({ kind: 'webLink', object, name: after }) : null;
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
