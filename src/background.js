@@ -6,7 +6,7 @@ import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadF
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, forecastTile, botIdsOf } from './locator.js';
 import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
-import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
+import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
@@ -931,8 +931,9 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       // Viewing another language, a section header shows its translation: match the section translations
       // too, when the text is no master section name (read once per org and language).
       // A field set's label in a custom page shows its translation too (issue #18): read when no master label matches.
-      // So does an Apex sharing reason in a record's sharing details (issue #19), and a workflow task's subject
-      // (issue #20). The reads run at the same time.
+      // So does an Apex sharing reason in a record's sharing details (issue #19). A task shows its workflow task's
+      // subject in its assignee's language, whatever the viewer's (issue #20): every active language is searched,
+      // whenever no master subject matches. The reads run at the same time.
       const viewingOther = !!org.userLanguage && !!org.defaultLanguage && org.userLanguage !== org.defaultLanguage;
       const isMasterSection = (orgIndex.layouts || []).some((l) => [...l.sections, ...(l.standardSections || [])].some((s) => normalize(s) === needle));
       const isMasterFieldSet = (orgIndex.fieldSets || []).some((f) => normalize(f.label) === needle);
@@ -949,8 +950,8 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         orgIndex.sharingReasons?.length && !isMasterReason && viewingOther
           ? loadOrgSharingReasonTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Apex sharing reason translations not searched org-wide: ${e.message || e}` }))
           : none,
-        orgIndex.workflowTasks?.length && !isMasterTask && viewingOther
-          ? loadOrgWorkflowTaskTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Workflow task subject translations not searched org-wide: ${e.message || e}` }))
+        orgIndex.workflowTasks?.length && !isMasterTask
+          ? loadOrgWorkflowTaskTranslationsAll(session, orgIndex, org.defaultLanguage, org.userLanguage).catch((e) => ({ list: null, warning: `Workflow task subject translations not searched org-wide: ${e.message || e}` }))
           : none,
       ]);
       const sectionTranslations = sectionTr.list;

@@ -4633,12 +4633,16 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
   // Workflow task subjects (TW → Workflow Task → the object → Aspect Subject, one row per task, issue #20). Each
   // task a workflow task creates gets its subject in the language of the user it is assigned to (dev org, Dec 2026:
   // a French admin's change gave a task assigned to an English user the master subject). Viewing another language,
-  // the translation is searched too (idx.workflowTaskTranslations: background.js reads them).
-  const wtTranslated = new Map((idx.workflowTaskTranslations || []).map((t) => [`${t.object}.${t.name}`, t.subject]));
+  // the translations are searched too, in every active language (idx.workflowTaskTranslations, each with its
+  // language: background.js reads them), the viewer's first.
+  const wtTranslated = idx.workflowTaskTranslations || [];
   const wtHits = (idx.workflowTasks || [])
     .map((w) => {
-      const tr = wtTranslated.get(`${w.object}.${w.name}`) || null;
-      return { ...w, tr, byTranslation: normalize(w.subject) !== needle && !!tr && normalize(tr) === needle };
+      const own = normalize(w.subject) === needle;
+      const tr = own ? null : wtTranslated
+        .filter((t) => t.object === w.object && t.name === w.name && normalize(t.subject) === needle)
+        .sort((a, b) => (b.language === org.userLanguage) - (a.language === org.userLanguage))[0] || null;
+      return { ...w, tr, byTranslation: !!tr };
     })
     .filter((w) => normalize(w.subject) === needle || w.byTranslation);
   for (const w of wtHits.slice(0, MAX_ORG_WIDE)) {
@@ -4650,7 +4654,7 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
       ...workbench(org, { component: 'Workflow Task', object: w.object, objectLabel: objLabel(w.object), aspect: 'Subject', row: w.subject, rows: [w.subject] }),
       copy: `${w.object}.${w.name}`,
       notes: [
-        ...(w.byTranslation ? [`"${w.tr}" is the ${languageName(org.userLanguage)} translation of this workflow task's subject "${w.subject}".`] : []),
+        ...(w.byTranslation ? [`"${w.tr.subject}" is the ${languageName(w.tr.language || org.userLanguage)} translation of this workflow task's subject "${w.subject}".`] : []),
         'Each task this workflow task creates gets this subject in the language of the user it is assigned to. Tasks created before a change keep the subject they were given.',
         'Found by the org-wide search of workflow task subjects.',
       ],

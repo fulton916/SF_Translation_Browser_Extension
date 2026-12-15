@@ -160,6 +160,18 @@ test('lookup viewing French: the translated subject finds the task, with a note 
   assert.ok(m && !/translation of this workflow task/.test(m.notes[0]));
 });
 
+test('lookup viewing English: a task assigned to a French user shows the French subject, and it finds the task (review)', () => {
+  // A task gets its subject in its assignee's language, whatever the viewer's: every active language is searched.
+  const en = { ...org, orgIndex: { ...orgIndex, workflowTaskTranslations: [
+    { object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Widget prüfen', language: 'de' },
+    { object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Vérifier le widget', language: 'fr' },
+  ] } };
+  const r = run('SFTL Vérifier le widget', en).results.find((x) => x.key === 'wft:SFTL_Widget__c.SFTL_Review_Widget');
+  assert.ok(r);
+  assert.equal(r.notes[0], '"SFTL Vérifier le widget" is the French translation of this workflow task\'s subject "SFTL Review the widget".');
+  assert.equal(run('SFTL Vérifier', en).results.some((x) => x.key.startsWith('wft:')), false);
+});
+
 test('lookup: workflow task subjects searched are named so; not read, Workflow Task is a place to check', () => {
   const searched = run('zzqx nothing here');
   assert.match(searched.notFoundHelp[0], /Apex sharing reasons and workflow task subjects of the whole org\.$/);

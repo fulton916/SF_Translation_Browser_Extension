@@ -3,7 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslations, sharingReasonOf, workflowTaskOf, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
+import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslations, loadOrgWorkflowTaskTranslationsAll, sharingReasonOf, workflowTaskOf, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 
 // Shapes as read from the dev org (Nov 2026): SFTL_Widget__c-Widget Layout, SFTL_Widget_Intake.
 const LAYOUT = `<?xml version="1.0" encoding="UTF-8"?>
@@ -533,5 +533,33 @@ test('loadOrgWorkflowTaskTranslations reads one file per object, translated subj
   globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
   const failed = await loadOrgWorkflowTaskTranslations(session, { at: 13, workflowTasks: index.workflowTasks }, 'de');
   assert.match(failed.warning, /^Workflow task subject translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  globalThis.fetch = realFetch;
+});
+
+test('loadOrgWorkflowTaskTranslationsAll: every active language but the org default, each match with its language (issue #20 review)', async () => {
+  const index = { at: 21, workflowTasks: [{ object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'SFTL Review the widget' }] };
+  const realFetch = globalThis.fetch;
+  let languageQueries = 0;
+  const withLanguages = (rows) => async (url, opts = {}) => {
+    if (/query/.test(decodeURIComponent(url)) && /FROM Translation/.test(decodeURIComponent(url))) {
+      languageQueries++;
+      if (!rows) return { ok: false, status: 403, json: async () => [{ errorCode: 'INSUFFICIENT_ACCESS', message: 'no' }], text: async () => '[{"errorCode":"INSUFFICIENT_ACCESS","message":"no"}]' };
+      return { ok: true, json: async () => ({ done: true, records: rows }), text: async () => JSON.stringify({ done: true, records: rows }) };
+    }
+    return realFetch(url, opts);
+  };
+  globalThis.fetch = withLanguages([{ Language: 'fr', IsActive: true }, { Language: 'de', IsActive: true }, { Language: 'it', IsActive: false }, { Language: 'en_US', IsActive: true }]);
+  const all = await loadOrgWorkflowTaskTranslationsAll(session, index, 'en_US', 'en_US');
+  assert.deepEqual(calls.filter((c) => c.startsWith('read')).sort(), ['readCustomObjectTranslation:1', 'readCustomObjectTranslation:1'], 'fr and de, not it (inactive) or en_US (org default)');
+  assert.deepEqual(all, { list: [{ object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget', subject: 'Vérifier le widget', language: 'fr' }], warning: null });
+  await loadOrgWorkflowTaskTranslationsAll(session, index, 'en_US', 'en_US');
+  assert.equal(languageQueries, 1, 'the languages are read once per read of the org data');
+  // Languages not readable: the viewer's language only.
+  clearOrgIndexMemory();
+  calls = [];
+  globalThis.fetch = withLanguages(null);
+  const fr = await loadOrgWorkflowTaskTranslationsAll(session, { ...index, at: 22 }, 'en_US', 'fr');
+  assert.deepEqual(fr.list.map((t) => t.language), ['fr']);
+  assert.deepEqual(await loadOrgWorkflowTaskTranslationsAll(session, { at: 23 }, 'en_US', 'fr'), { list: [], warning: null }, 'no tasks: nothing read');
   globalThis.fetch = realFetch;
 });

@@ -413,6 +413,42 @@ export function loadOrgWorkflowTaskTranslations(session, index, language) {
   return orgObjectTranslations(session, index, language, { kind: 'workflowTasks', what: 'Workflow task subject translations', objects, parse: parseWorkflowTaskTranslations });
 }
 
+const languageMemory = new Map();
+
+/**
+ * A task shows its workflow task's subject in the language of the user it is assigned to, whatever the viewer's
+ * language (dev org, Dec 2026). So a subject that is no master subject is looked for in every active Translation
+ * Workbench language besides the org default (`orgDefault`), the viewer's first. The languages are read once per
+ * read of the org-wide data (Translation, IsActive); without them (Workbench off, no access) the viewer's
+ * language only. Returns { list: [{ object, name, subject, language }], warning }.
+ */
+export async function loadOrgWorkflowTaskTranslationsAll(session, index, orgDefault, userLanguage) {
+  if (!index?.workflowTasks?.length) return { list: [], warning: null };
+  const key = `${session.host}|${index.at}`;
+  if (!languageMemory.has(key)) {
+    languageMemory.set(
+      key,
+      queryAll(session, 'SELECT Language, IsActive FROM Translation').then(
+        (rows) => [...new Set((rows || []).filter((r) => r?.IsActive === true && r.Language).map((r) => r.Language))],
+        (e) => {
+          if (e?.status === 401) {
+            languageMemory.delete(key);
+            throw e;
+          }
+          return null;
+        }
+      )
+    );
+  }
+  const active = await languageMemory.get(key);
+  const languages = [...new Set([userLanguage, ...(active || [])])].filter((l) => l && l !== orgDefault);
+  const read = await Promise.all(languages.map((l) => loadOrgWorkflowTaskTranslations(session, index, l).then((r) => ({ ...r, language: l }))));
+  return {
+    list: read.flatMap((r) => r.list.map((t) => ({ ...t, language: r.language }))),
+    warning: read.find((r) => r.warning)?.warning || null,
+  };
+}
+
 /** The CustomObjectTranslation entries of `objects` in `language`, parsed by `parse` (see loadOrgSectionTranslations). */
 function orgObjectTranslations(session, index, language, { kind, what, objects: names, parse }) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ list: [], warning: null });
@@ -509,5 +545,6 @@ export function forgetFlowTranslations(host, language) {
 export function clearOrgIndexMemory() {
   memory.clear();
   translationMemory.clear();
+  languageMemory.clear();
   flowTranslationMemory.clear();
 }
