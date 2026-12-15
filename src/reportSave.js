@@ -31,8 +31,17 @@ export function workbenchSaveTarget(item) {
   const object = item.object;
   const after = object && String(item.name).startsWith(`${object}.`) ? String(item.name).slice(object.length + 1) : null;
   // Package items are not in the report (report.js isOwnItem); one here still keeps Go to translation only.
-  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name', 'valueSet'].includes(k) || isOwnItem(v)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
+  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name', 'valueSet'].includes(k) || isOwnItem(v)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section', 'part', 'column'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
   switch (item.type) {
+    case ITEM_TYPE.REPORT_TYPE: {
+      // report.js reportTypeItems: `reportType` { name, part, section, column }; a section's or column's master text is the row's.
+      const r = item.reportType;
+      if (!r || g.componentLabel !== 'Custom Report Type' || object) return null;
+      if (r.part === 'label' || r.part === 'description') return item.name === (r.part === 'label' ? r.name : `${r.name}: Description`) ? ok({ kind: 'reportType', name: r.name, part: r.part }) : null;
+      if (r.part === 'section') return r.section === item.master ? ok({ kind: 'reportType', name: r.name, part: 'section', section: r.section }) : null;
+      if (r.part === 'column') return r.column === item.master ? ok({ kind: 'reportType', name: r.name, part: 'column', section: r.section, column: r.column }) : null;
+      return null;
+    }
     case ITEM_TYPE.FIELD_LABEL:
       return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldLabel', object, field: after }) : null;
     case ITEM_TYPE.HELP_TEXT:

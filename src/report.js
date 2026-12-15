@@ -54,6 +54,7 @@ export const ITEM_TYPE = {
   ALERT_TEMPLATE: 'Record alert template', // a record alert template's label, subject and description (issue #28)
   DATA_CONNECTOR: 'Data connector text', // a Data Cloud data connector's, attribute's, option's or error's text (issue #24)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
+  REPORT_TYPE: 'Report type text', // a custom report type's name, description, section names and renamed columns (issue #7)
   BOT: 'Bot text', // a bot's, bot template's or bot block's dialog names and messages (issue #10)
   MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
 };
@@ -204,7 +205,10 @@ export function parseObjectTranslation(body) {
   };
 }
 
-/** One Translations record (one language) → its custom tabs, apps, home page custom links, metric names and global quick actions, each [{ name, label }]. */
+/**
+ * One Translations record (one language) → its custom tabs, apps, home page custom links, metric names and global quick
+ * actions, each [{ name, label }], and its custom report types (parseReportTypeTranslations).
+ */
 export function parseTranslations(body) {
   if (!body) return null;
   const named = (tag) => blocks(body, tag).map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') }));
@@ -220,7 +224,50 @@ export function parseTranslations(body) {
     const b = qaBlocks.find((x) => text(x, 'name') === name && isLabel(x));
     return { name, label: b ? slot(b, 'label') : { master: null, translation: null } };
   });
-  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs'), quickActions };
+  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs'), quickActions, reportTypes: parseReportTypeTranslations(body) };
+}
+
+/**
+ * The custom report types of a Translations record (issue #7): [{ name, label, description, sections: [{ name, label,
+ * columns: [{ name, label }] }] }], each text a slot. A section and a column are named by their master text: the
+ * section's name, the column's renamed label (displayNameOverride). Only renamed columns are listed: another column
+ * shows its field's label. Dev org, Dec 2026, untranslated:
+ * <reportTypes><description><!-- SFTL Widgets Paint --></description><label><!-- SFTL Widgets Paint --></label>
+ * <name>SFTL_Widgets_Accounts</name><sections><columns><label><!-- Widget Paint Shade --></label><name>Widget Paint
+ * Shade</name></columns><label><!-- Widget Basics --></label><name>Widget Basics</name></sections></reportTypes>.
+ * The description's comment holds the label, not the description: its master text is only in the ReportType file.
+ */
+export function parseReportTypeTranslations(body) {
+  return blocks(body, 'reportTypes').map((b) => {
+    const own = dropBlocks(b, ['sections']);
+    return {
+      name: text(own, 'name'),
+      label: slot(own, 'label'),
+      description: slot(own, 'description'),
+      sections: blocks(b, 'sections').map((sec) => {
+        const head = dropBlocks(sec, ['columns']);
+        return { name: text(head, 'name'), label: slot(head, 'label'), columns: blocks(sec, 'columns').map((c) => ({ name: text(c, 'name'), label: slot(c, 'label') })) };
+      }),
+    };
+  });
+}
+
+/**
+ * A ReportType file (retrieve, issue #7) → its master texts: { label, description, sections: [{ name, columns: [name] }] }.
+ * A section is named by its masterLabel; its columns here are the renamed ones (displayNameOverride), as the
+ * Translations file lists them. Null without a body.
+ */
+export function parseReportType(body) {
+  if (!body) return null;
+  const own = dropBlocks(body, ['sections']);
+  return {
+    label: text(own, 'label'),
+    description: text(own, 'description'),
+    sections: blocks(body, 'sections').map((sec) => ({
+      name: text(dropBlocks(sec, ['columns']), 'masterLabel'),
+      columns: blocks(sec, 'columns').map((c) => text(c, 'displayNameOverride')).filter(Boolean),
+    })),
+  };
 }
 
 /** One GlobalValueSetTranslation record → [{ masterLabel, translation }]. */
@@ -587,6 +634,58 @@ export function globalActionItems({ language, translation, master, actions = new
         goto: wb({ component: 'Action', object: GLOBAL_ACTION_OBJECT, objectLabel: GLOBAL_ACTION_OBJECT, aspect: 'Field Label', row: labelAndApi(qaMaster, a.name), rows: [qaMaster, a.name] }),
       };
     });
+}
+
+/**
+ * Custom report type texts (issue #7): per report type and language, its name (label), its description, each section's
+ * name and each renamed column's label. Translation Workbench → Custom Report Type lists them in its second list:
+ * Custom Report Type (name and, under Aspect, description), Custom Report Type Layout Section and Custom Report Type
+ * Column; the description's, a section's and a column's rows also show the report type's API name (dev org, Dec 2026).
+ * `names`: the org's own report types (API names); `translation`: parseTranslations of the language (null: not read,
+ * no rows); `masters`: Map API name → parseReportType (the retrieved ReportType files). Without its file, a report
+ * type's texts are taken from the Translations file (its comments and names hold them) and its description is left
+ * out (that comment holds the label). A report type the file does not list has no rows. Each row carries
+ * `reportType` { name, part, section, column } for Save.
+ */
+export function reportTypeItems({ language, translation, names = [], masters = new Map() }) {
+  if (!translation) return [];
+  const byName = new Map((translation.reportTypes || []).filter((t) => t.name).map((t) => [t.name, t]));
+  const rows = [];
+  for (const api of names) {
+    const tr = byName.get(api);
+    if (!tr || !isOwnItem(api)) continue;
+    const m = masters.get(api) || { label: tr.label?.master || null, description: null, sections: tr.sections.map((s) => ({ name: s.name, columns: s.columns.map((c) => c.name) })) };
+    const label = m.label || api;
+    const add = (part, name, master, found, goto, where = {}) => {
+      const translationText = found?.translation || null;
+      rows.push({
+        language,
+        type: ITEM_TYPE.REPORT_TYPE,
+        object: null,
+        objectLabel: `Report type: ${label}`,
+        name,
+        master,
+        translated: !!translationText,
+        translation: translationText,
+        reportType: { name: api, part, ...where },
+        goto,
+      });
+    };
+    // The second list's option values and names on the Translate page (dev org, Dec 2026).
+    const goto = (entity, entityLabel, args, rowWith = null) => ({ ...wb({ component: 'Custom Report Type', ...args }), crtEntity: entity, crtEntityLabel: entityLabel, ...(rowWith ? { rowWith } : {}) });
+    add('label', api, label, tr.label, goto('CustomReportType', 'Custom Report Type', { aspect: 'Field Label', row: label }));
+    if (m.description) add('description', `${api}: Description`, m.description, tr.description, goto('CustomReportType', 'Custom Report Type', { aspect: 'Description', row: m.description }, api));
+    for (const sec of m.sections || []) {
+      const trSec = sec.name && tr.sections.find((s) => s.name === sec.name);
+      if (!trSec) continue;
+      add('section', `${api}: Section ${sec.name}`, sec.name, trSec.label, goto('CrtLayoutSection', 'Custom Report Type Layout Section', { row: sec.name }, api), { section: sec.name });
+      for (const col of sec.columns || []) {
+        const trCol = trSec.columns.find((c) => c.name === col);
+        if (trCol) add('column', `${api}: Column ${col} (${sec.name})`, col, trCol.label, goto('CrtColumn', 'Custom Report Type Column', { row: col }, api), { section: sec.name, column: col });
+      }
+    }
+  }
+  return rows;
 }
 
 // Why a row keeps Go to translation only (issue #8): a Metadata API save of these texts is stored, but users see it

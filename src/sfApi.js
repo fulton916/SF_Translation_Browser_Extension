@@ -1241,7 +1241,7 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
 
 const LANGUAGE_CODE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
-const FREE_TEXT = new Set(['layout', 'section', 'value']);
+const FREE_TEXT = new Set(['layout', 'section', 'value', 'column']);
 
 export const WORKBENCH_MESSAGES = {
   noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
@@ -1342,6 +1342,7 @@ export function workbenchEntry(target, language, value = '') {
           return own(xmlBlocks(l, 'sections').find((s) => xmlValue(s, 'section') === t.section), 'label');
         }
       );
+    case 'reportType': return reportTypeEntry(t, need, val, name, tr);
     case 'globalQuickAction': return need('name'), global('quickActions');
     case 'customTab': return need('name'), global('customTabs');
     case 'customApplication': return need('name'), global('customApplications');
@@ -1352,6 +1353,47 @@ export function workbenchEntry(target, language, value = '') {
     case 'renamedField': return renameEntry(t, language, val, cot);
     default: throw new Error('This kind of translation cannot be saved from the panel.');
   }
+}
+
+// Custom report type texts (issue #7): the report type's entry in the Translations record of a language
+// (`reportTypes`). upsertMetadata merges what is sent into the entry: a column sent alone, then the label alone, kept
+// both, and a translated description stayed after the label was sent alone (dev org, Dec 2026). Users saw each text
+// in French at once (the report type picker and the report type's section and column names). But a description is
+// kept only with a translated label in the same entry: sent alone, or with an empty label, Salesforce answers success
+// and keeps nothing (dev org, German and Spanish, Dec 2026). So saveWorkbenchTranslation reads the label's translation
+// first (t.label, reportTypeLabel) and sends it again. Schema order: an entry's description, label, name, sections; a
+// section's columns, label, name; a column's label, name.
+const REPORT_TYPE_PARTS = new Set(['label', 'description', 'section', 'column']);
+
+/** The translated label of report type `name` in a Translations record, or null (none, or not in the record). */
+export function reportTypeLabel(record, name) {
+  const b = xmlBlocks(record || '', 'reportTypes').find((x) => xmlValue(dropBlocks(x, ['sections']), 'name') === name);
+  const v = b == null ? null : xmlValue(dropBlocks(b, ['sections']), 'label');
+  return v && v.trim() ? v : null;
+}
+
+/** The Translations entry of one report type text. `t`: { kind: 'reportType', name, part, section, column, label (a description's) }. */
+function reportTypeEntry(t, need, val, name, tr) {
+  if (!REPORT_TYPE_PARTS.has(t.part)) throw new Error('This report type text cannot be saved.');
+  need('name', ...(t.part === 'section' ? ['section'] : t.part === 'column' ? ['section', 'column'] : []));
+  if (t.label != null && typeof t.label !== 'string') throw new Error('Unexpected label for a Workbench translation.');
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  const sectionName = () => tag('name', escapeXml(t.section));
+  const inner =
+    t.part === 'label' || t.part === 'description'
+      ? val(t.part) + (t.part === 'description' && t.label ? tag('label', escapeXml(t.label)) : '') + name(t.name)
+      : name(t.name) + tag('sections', (t.part === 'column' ? tag('columns', val('label') + tag('name', escapeXml(t.column))) : val('label')) + sectionName());
+  const own = (b, tagName, drop) => (b == null ? undefined : xmlValue(dropBlocks(b, drop), tagName));
+  const read = (x) => {
+    const entry = xmlBlocks(x, 'reportTypes').find((b) => xmlValue(dropBlocks(b, ['sections']), 'name') === t.name);
+    if (entry == null) return undefined;
+    if (t.part === 'label' || t.part === 'description') return own(entry, t.part, ['sections']);
+    const sec = xmlBlocks(entry, 'sections').find((b) => xmlValue(dropBlocks(b, ['columns']), 'name') === t.section);
+    if (sec == null) return undefined;
+    if (t.part === 'section') return own(sec, 'label', ['columns']);
+    return own(xmlBlocks(sec, 'columns').find((c) => xmlValue(c, 'name') === t.column), 'label', []);
+  };
+  return tr(tag('reportTypes', inner), read);
 }
 
 // Flow text (issue #84): one element of a flow's entry in the Translations file of a language (`flowDefinitions`).
@@ -1432,6 +1474,10 @@ export const RENAME_KINDS = new Set(['renamedObject', 'renamedField']);
 // Kinds whose save reads the record first (saveWorkbenchTranslation): Rename Tabs names (their grammar) and workflow
 // task subjects (their Comment translation, issue #20). A grouped save (reportImport.js) leaves them to that save.
 export const READ_FIRST_KINDS = new Set([...RENAME_KINDS, 'workflowTask']);
+/** Does the save of `target` read its record first? READ_FIRST_KINDS, and a report type's description (its label goes with it, issue #7). */
+export const readsFirst = (target) => READ_FIRST_KINDS.has(target?.kind) || (target?.kind === 'reportType' && target.part === 'description');
+
+export const REPORT_TYPE_NAME_FIRST = "Salesforce keeps a report type's description only when its name is translated in that language. Translate the name first, then the description.";
 
 /** The Comment translation of a workflow task in a CustomObjectTranslation record (issue #20); null when it has none. */
 export function workflowTaskComment(record, name) {
@@ -1573,16 +1619,21 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   const limit = workbenchLimit(target);
   if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
   if (text.length > limit.max) throw new Error(limit.message);
-  if (READ_FIRST_KINDS.has(target?.kind)) {
+  if (readsFirst(target)) {
     // A Rename Tabs name: the language's gender and article go with the name (renameGrammar), read fresh. A workflow
-    // task subject: its Comment translation goes with it, or Salesforce clears it (issue #20).
+    // task subject: its Comment translation goes with it, or Salesforce clears it (issue #20). A report type's
+    // description: its name's translation goes with it, or Salesforce does not keep it (issue #7).
     const probe = workbenchEntry(target, language);
     const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${probe.type}</s:type><s:fullNames>${escapeXml(probe.fullName)}</s:fullNames></s:readMetadata>`).catch((err) => {
       throw asWorkbenchError(err);
     });
     const record = xmlBlocks(xml, 'records')[0] || '';
     if (target.kind === 'workflowTask') target = { ...target, description: workflowTaskComment(record, target.name) };
-    else {
+    else if (target.kind === 'reportType') {
+      const label = reportTypeLabel(record, target.name);
+      if (!label) throw new SfError(400, REPORT_TYPE_NAME_FIRST);
+      target = { ...target, label };
+    } else {
       const grammar = renameGrammar(record, target);
       if (target.kind === 'renamedObject' && !grammar.other) throw new SfError(400, WORKBENCH_MESSAGES.renameFirst, RENAME_FIRST);
       target = { ...target, grammar };

@@ -61,13 +61,28 @@ const FLOW_TEXTS = {
   'customError.errorMessage': [255, 'Flow custom error message'],
 };
 
+/** Custom report type texts (issue #7): part → [limit, what the message calls it]. The Translate page's boxes
+ * (fieldMaxLength, dev org Dec 2026): Custom Report Type 255 (Field Label) and 1000 (Description), Layout Section 80,
+ * Column 40. */
+const REPORT_TYPE_TEXTS = {
+  label: [255, 'Report type name'],
+  description: [1000, 'Report type description'],
+  section: [80, 'Report type section name'],
+  column: [40, 'Report type column name'],
+};
+
 /**
  * The limit of one Workbench save target (sfApi.js workbenchEntry): { max, message }, `message` naming the limit;
  * null for a target that is not one of the kinds above.
  */
 export function workbenchLimit(target) {
   const t = target || {};
-  const hit = t.kind === 'flowText' ? FLOW_TEXTS[`${t.part}.${t.tag}`] : Object.hasOwn(KINDS, t.kind || '') ? KINDS[t.kind] : null;
+  const hit =
+    t.kind === 'flowText'
+      ? FLOW_TEXTS[`${t.part}.${t.tag}`]
+      : t.kind === 'reportType'
+        ? (Object.hasOwn(REPORT_TYPE_TEXTS, t.part || '') ? REPORT_TYPE_TEXTS[t.part] : null)
+        : Object.hasOwn(KINDS, t.kind || '') ? KINDS[t.kind] : null;
   if (!hit) return null;
   const [max, what] = hit;
   return { max, message: `${what} translations hold at most ${max} characters.` };

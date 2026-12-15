@@ -1906,7 +1906,7 @@
     // Custom Report Type (#138): a second list picks the report type itself, a column or a layout section.
     if (p.crtEntity) {
       await waitFor(() => q('crtEntSelect'), 5000).catch(() => null);
-      if (!(await choose(q, 'crtEntSelect', [p.crtEntity]))) warnings.push('Pick "Custom Report Type" in the second list.');
+      if (!(await choose(q, 'crtEntSelect', [p.crtEntity]))) warnings.push(`Pick "${p.crtEntityLabel || 'Custom Report Type'}" in the second list.`);
     }
     // Messaging Component (#140): a second list picks the component (option value: its 1md Id), a third its name
     // or its Constant Values.
