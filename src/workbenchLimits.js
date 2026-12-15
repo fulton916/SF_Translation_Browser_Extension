@@ -35,6 +35,10 @@ const KINDS = {
   // The Translate page's Workflow Task Subject box takes 240 (its fieldMaxLength, dev org Dec 2026, issue #20).
   workflowTask: [240, 'Workflow task subject'],
   validationRule: [765, 'Validation error message'],
+  // Bot dialog names and messages, messaging component names and constants (issue #16): the Translations record keeps
+  // up to 3000 characters of each and refuses 3001 (scratch org, Dec 2026).
+  botText: [3000, 'Bot text'],
+  messagingComponent: [3000, 'Messaging component text'],
   lookupFilter: [255, 'Lookup filter message'],
   customTab: [40, 'Web tab label'],
   customApplication: [40, 'App label'],
