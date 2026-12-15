@@ -4,7 +4,7 @@
 // Missing-translations report (README Roadmap Phase 4, issue #14): pure logic, no chrome.* or network
 // calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
 
-import { HOME_PAGE_OBJECT, botTextGoto, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
+import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
 
 /**
@@ -51,6 +51,7 @@ export const ITEM_TYPE = {
   EXPLANATION: 'Explanation message', // Decision Explainer message templates (issue #25)
   ALERT_CATEGORY: 'Record alert category', // a record alert category's label and description (issue #28)
   ALERT_TEMPLATE: 'Record alert template', // a record alert template's label, subject and description (issue #28)
+  DATA_CONNECTOR: 'Data connector text', // a Data Cloud data connector's, attribute's, option's or error's text (issue #24)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
   BOT: 'Bot text', // a bot's, bot template's or bot block's dialog names and messages (issue #10)
   MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
@@ -681,6 +682,38 @@ export function recordAlertItems(setup, parsed, language) {
           goto: wb({ component, aspect, row: master, rows: [master, it.DeveloperName] }),
         });
       }
+    }
+  }
+  return rows;
+}
+
+/**
+ * Data Cloud data connectors (issue #24): one row per text and language. A connector's name, description and support
+ * message; an attribute's label, placeholder, tooltip and error message; an option's label; an error's message (an
+ * empty text has no row). `setup`: dataConnectors.js groupDataConnectors after withDataConnectorTranslations; a part
+ * whose connector file was not read (`tr` null) has no rows, since only the file says which text a translation is.
+ * Row names: the part's API name (an attribute's starts with its connector's), then which text unless it is the label
+ * ("SFTL_Feed: Description", "SFTL_Feed_region: Input Label"). Package connectors are left out.
+ */
+export function dataConnectorItems(setup, language) {
+  const rows = [];
+  for (const it of setup?.items || []) {
+    if (!it?.Id || !it.DeveloperName || !it.tr || it.connector?.NamespacePrefix) continue;
+    for (const t of DATA_CONNECTOR_TEXTS[it.kind] || []) {
+      const master = it.texts?.[t.field];
+      if (!master) continue;
+      const translation = it.tr[t.field]?.[language] || null;
+      rows.push({
+        language,
+        type: ITEM_TYPE.DATA_CONNECTOR,
+        object: null,
+        objectLabel: 'Data Cloud',
+        name: t.field === 'label' ? it.DeveloperName : `${it.DeveloperName}: ${t.aspect}`,
+        master,
+        translated: !!translation,
+        translation,
+        goto: wb(dataConnectorWorkbench(it, t, master)),
+      });
     }
   }
   return rows;

@@ -116,7 +116,7 @@ To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values (custom fields, global value sets, and
 standard picklists such as Lead Source and Opportunity Stage, by the label Salesforce shows), related list labels, record types,
-messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, and renamed standard objects and fields. It leaves out Salesforce's own
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, global quick actions, and help texts of standard fields.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
@@ -179,6 +179,18 @@ name, the others "<API name>: Subject" and "<API name>: Description". Its Object
 from the Translations file (one retrieve), which names each text: the Localization objects do not say which text a translation is. An
 org without Record Alerts adds no rows. A record alert's own page and a template's page show these texts as typed in every language
 (checked in a Health Cloud org, Dec 2026).
+
+**Data connector text** (type "Data connector text") is a text of one of the org's own Data Cloud data connectors (white-labeled
+connectors, Setup → Data Cloud → Other Connectors), one row per text and language: a connector's name, description and support
+message; an attribute's label, placeholder, tooltip and error message; an option's label; an error's message (an empty text has no
+row). Translation Workbench → Data Connector (Aspect Field Label, Description or Help Text), Data Connector Attribute (Object = the
+connector; Aspect Field Label, Input Label, Informational Message or Error Message), Data Connector Attribute Option (Object = the
+attribute) or Data Connector Error. A row is named by the part's API name, then the aspect unless it is the label
+("SFTL_Feed: Description"). Its Object column is "Data Cloud". The translations are read from the connectors' own files (one
+retrieve), which name each text; the Translations file is not used, because it gave an attribute's Input Label translation as its
+label too. Translation Workbench shows an error on the connector's Help Text aspect (Dec 2026). The connector picker and connection
+form (Setup → Data Cloud → Other Connectors → New) show these texts in the user's language (checked in French in a Trailhead
+playground with Data Cloud, Dec 2026). An org without data connectors adds no rows.
 
 **Bot text** (type "Bot text") is each dialog name and message of the org's own Einstein bots, bot templates and bot blocks, one
 row per text and language. A bot shows its active version (else its newest). Rows come only for the languages the bot, template or
