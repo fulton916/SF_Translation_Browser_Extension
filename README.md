@@ -180,8 +180,18 @@ Modify All Data), reads it back, shows it in the Translation column with a **Sav
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. Saves run one at a time (Ctrl+Enter in the box also
 saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
 editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
-**Go to translation**. Custom object tabs, standard fields and renamed standard objects
-and fields have **Go to translation** only. Running the report itself changes nothing in the org.
+**Go to translation**. Custom object tabs and renamed standard objects and fields save their Rename Tabs and Labels name (#32);
+standard fields have **Go to translation** only. Running the report itself changes nothing in the org.
+
+**Import CSV (many translations at once):** click **Export CSV**, fill in the **Translation** column (in Excel: save as
+"CSV UTF-8"; plain "CSV" and files with `;` between cells also work), then click **Import CSV** next to it. The file is read
+on this computer only. Each row with a translation is matched to a report row by language code, type, object and API name,
+and a preview lists them all before anything is saved: **New**, **Changed** (the old text struck through), **Same**, and
+**Skipped** with the reason (no matching row, a language not in this run, the master text changed since the export, over the
+length limit, a type the report cannot save, or a Rename Tabs and Labels name whose language has no gender, article or other
+number saved yet). **Save N translations** saves them with the same saves as the row Save: Workbench items in groups (one
+Metadata API call holds up to 10 records), Rename Tabs and Labels names and custom labels one at a time, each read back.
+**Cancel** stops before the next group; the result says which rows were saved and why the others were not.
 
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
 language had and which of them were translated: item names only, not the translations, and nothing is sent anywhere. It keeps the latest
@@ -602,6 +612,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |
 | `src/reportPage.js`, `src/report.html` | Report page that shows the result |
 | `src/reportSave.js` | Report: which rows Save can write and what it writes, one save at a time (pure logic, unit tested) |
+| `src/reportImport.js` | Report: Import CSV: reads Excel's files, matches rows, groups the saves into Metadata API calls (unit tested) |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons, field sets (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
 | `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (`version.mjs` is unit tested) |

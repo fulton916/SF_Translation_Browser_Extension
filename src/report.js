@@ -132,6 +132,16 @@ export function grammarLine(code, grammar) {
   return { text: parts.length ? parts.join(' · ') : null, missing };
 }
 
+/**
+ * What Salesforce needs before it takes a Rename Tabs and Labels name in `language` (issue #3, sfApi.js
+ * saveWorkbenchTranslation): { other: the other number of an object's name (`otherPlural`: true for the plural)
+ * has text in `forms`, always true for a field (otherPlural null); missing: grammarLine's missing }. Pure.
+ */
+export function nameCheck(language, forms, grammar, otherPlural = null) {
+  const other = otherPlural == null || (forms || []).some((c) => c.plural === otherPlural && (!c.caseType || c.caseType === 'Nominative') && !!c.value?.translation?.trim());
+  return { other, missing: grammarLine(language, grammar).missing };
+}
+
 /** One CustomObjectTranslation record → the parts the report checks. */
 export function parseObjectTranslation(body) {
   if (!body) return null;
@@ -365,7 +375,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
   if (hasTab && (translation.caseValues || []).length) {
     const tabMaster = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || label;
     const tabText = plural(translation.caseValues)?.translation || translation.caseValues.find((c) => c.value?.translation)?.value.translation || null;
-    const tab = item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true });
+    const tab = { ...item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true }), nameCheck: nameCheck(language, translation.caseValues, translation.grammar, false) };
     out.push(tabText ? { ...tab, grammar: grammarLine(language, translation.grammar) } : tab);
   }
   return out;
@@ -422,11 +432,11 @@ export function renamedItems({ object, objectLabel = null, language, translation
   // Each row carries its grammar line (issue #21): gender and starts-with as saved for this language. Salesforce
   // takes no name without them (dev org: "Gender is required for language FRENCH"), so a missing one goes with a
   // missing name: the language then shows Salesforce's own name, with its own gender.
-  const row = (name, masterText, found, goto, grammar) => ({ language, type: ITEM_TYPE.RENAMED, object, objectLabel: label, name, master: masterText, translated: !!found, translation: found || null, goto, grammar: grammarLine(language, grammar) });
+  const row = (name, masterText, found, goto, grammar, check) => ({ language, type: ITEM_TYPE.RENAMED, object, objectLabel: label, name, master: masterText, translated: !!found, translation: found || null, goto, grammar: grammarLine(language, grammar), nameCheck: check });
   const out = [];
   const objectName = shownName(master.caseValues);
   if (objectName && nameWords(objectName) !== nameWords(object)) {
-    out.push(row(object, objectName, shownName(translation.caseValues), { page: 'rename', object, custom: false, tabLabel: label, plural: false }, translation.grammar));
+    out.push(row(object, objectName, shownName(translation.caseValues), { page: 'rename', object, custom: false, tabLabel: label, plural: false }, translation.grammar, nameCheck(language, translation.caseValues, translation.grammar, true)));
   }
   for (const key of renamedFieldKeys(master)) {
     const fieldName = shownName(master.fields.find((f) => f.name === key).caseValues);
@@ -434,7 +444,7 @@ export function renamedItems({ object, objectLabel = null, language, translation
     const api = fieldNames.get(key) || null;
     const entry = (translation.fields || []).find((f) => f.name === key);
     const found = shownName(entry?.caseValues);
-    out.push(row(`${object}.${api || key}`, fieldName, found, { page: 'rename', object, custom: false, tabLabel: label, fieldLabel: fieldName, fieldName: api, renameKey: key }, entry?.grammar));
+    out.push(row(`${object}.${api || key}`, fieldName, found, { page: 'rename', object, custom: false, tabLabel: label, fieldLabel: fieldName, fieldName: api, renameKey: key }, entry?.grammar, nameCheck(language, null, entry?.grammar)));
   }
   return out;
 }
