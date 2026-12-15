@@ -157,6 +157,8 @@ const NOT_SCOPED = {
   [ITEM_TYPE.TIMELINE]: 'The record pages that hold a Timeline decide who sees its name',
   // Product Catalog Management access decides who sees a product specification type's name (issue #27).
   [ITEM_TYPE.SPEC_TYPE]: 'Product Catalog Management access decides who sees a product specification type',
+  // Data Cloud access and the connector setup pages decide who sees a data connector's texts (issue #24).
+  [ITEM_TYPE.DATA_CONNECTOR]: "Data Cloud access decides who sees a data connector's texts",
   // Record Alerts access and the record pages that show alerts decide who sees a category or template (issue #28).
   [ITEM_TYPE.ALERT_CATEGORY]: 'Record Alerts access and the pages that show alerts decide who sees a record alert category',
   [ITEM_TYPE.ALERT_TEMPLATE]: 'Record Alerts access and the pages that show alerts decide who sees a record alert template',

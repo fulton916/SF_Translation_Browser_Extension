@@ -525,6 +525,12 @@ export const WB_COMPONENT = {
   // Record alert categories and templates (issue #28, Health Cloud org): Aspect picks the text (a template's subject
   // is "Body").
   'Record Alert Category': 'RecordAlertCategory',
+  // Data Cloud data connectors (issue #24, dev org): an attribute's and an error's Object list is the connector, an
+  // option's is the attribute (values are 15-character Ids).
+  'Data Connector': 'DataConnector',
+  'Data Connector Attribute': 'DataConnectorAttribute',
+  'Data Connector Attribute Option': 'DataConnectorAttributeOpt',
+  'Data Connector Error': 'DataConnectorError',
   'Record Alert Template': 'RecordAlertTemplate',
   // Reports and dashboards (#138, dev org).
   Report: 'Report',
@@ -549,7 +555,7 @@ export const WB_COMPONENT = {
 // Prompt Version aspects (dev org, Dec 2026, issue #139): with one chosen, each row shows that text of a version.
 const WB_ASPECT = {
   'Field Label': 'master', 'Help Text': 'help', 'Related List Label': 'relationshiplabel', Description: 'description', 'Name Field Label': 'namefieldlabel',
-  'Error Message': 'errormessage', 'Informational Message': 'infomessage',
+  'Error Message': 'errormessage', 'Informational Message': 'infomessage', 'Input Label': 'inputlabel',
   Subject: 'master', Title: 'title', Body: 'body', 'Action Button Label': 'actionbuttonlabel', 'Dismiss Button Label': 'dismissbuttonlabel', Header: 'header',
 };
 
@@ -2526,6 +2532,163 @@ function addSpecTypeResults(org, needle, pageUrls, add) {
   }
 }
 
+// ---------- Data Cloud data connectors (issue #24) ----------
+
+/**
+ * The texts of each kind: `field` (dataConnectors.js's name), `master` (the Tooling field with the text as typed),
+ * `aspect` (Translation Workbench's Aspect, null when it has none), `fileAspect` (the DataConnector file's), `what`.
+ * Workbench crashed on the connector's Help Text aspect in the dev org ("field 'SupportMessage' can not be filtered").
+ */
+export const DATA_CONNECTOR_TEXTS = {
+  connector: [
+    { field: 'label', master: 'MasterLabel', aspect: 'Field Label', fileAspect: 'Master', what: 'name' },
+    { field: 'description', master: 'Description', aspect: 'Description', fileAspect: 'Description', what: 'description' },
+    { field: 'help', master: 'SupportMessage', aspect: 'Help Text', fileAspect: 'Help', what: 'support message' },
+  ],
+  attribute: [
+    { field: 'label', master: 'MasterLabel', aspect: 'Field Label', fileAspect: 'Master', what: 'label' },
+    { field: 'inputLabel', master: 'Placeholder', aspect: 'Input Label', fileAspect: 'InputLabel', what: 'placeholder' },
+    { field: 'infoMessage', master: 'Tooltip', aspect: 'Informational Message', fileAspect: 'InfoMessage', what: 'tooltip' },
+    { field: 'errorMessage', master: 'ValidationMessageError', aspect: 'Error Message', fileAspect: 'ErrorMessage', what: 'error message' },
+  ],
+  option: [{ field: 'label', master: 'MasterLabel', aspect: null, fileAspect: 'Master', what: 'label' }],
+  error: [{ field: 'label', master: 'MasterLabel', aspect: null, fileAspect: 'Master', what: 'message' }],
+};
+
+/** Translation Workbench's Setup Component of each kind. */
+export const DATA_CONNECTOR_COMPONENT = {
+  connector: 'Data Connector',
+  attribute: 'Data Connector Attribute',
+  option: 'Data Connector Attribute Option',
+  error: 'Data Connector Error',
+};
+
+
+/**
+ * The Translate page steps of one text of a data connector part (dataConnectors.js groupDataConnectors item). An
+ * attribute's and an error's Object list is the connector, an option's is the attribute.
+ */
+export function dataConnectorWorkbench(item, text, master) {
+  const parent = item.kind === 'option' ? { id: item.attribute?.Id, label: item.attribute?.MasterLabel } : item.kind === 'connector' ? null : { id: item.connector.Id, label: item.connector.MasterLabel };
+  return {
+    component: DATA_CONNECTOR_COMPONENT[item.kind],
+    ...(parent?.id ? { object: String(parent.id).slice(0, 15), objectLabel: parent.label } : {}),
+    aspect: text?.aspect || undefined,
+    row: truncate(master, 80),
+    rows: [master, item.DeveloperName],
+    pkg: item.NamespacePrefix || item.connector?.NamespacePrefix || null,
+  };
+}
+
+/**
+ * The data connector texts that are the text: as typed, or a translation. `setup`: dataConnectors.js
+ * groupDataConnectors. Each hit: { item, text (DATA_CONNECTOR_TEXTS entry, or null when a translation matched and the
+ * connector's file was not read), language (the translation's, or null for the text as typed), within (the text holds
+ * a connector's name as typed: only with `contains`, on the connectors' own page) }.
+ */
+export function dataConnectorHits(setup, needle, { contains = false } = {}) {
+  const hits = [];
+  if (!setup || !needle) return hits;
+  for (const item of setup.items || []) {
+    const texts = DATA_CONNECTOR_TEXTS[item.kind] || [];
+    const typed = texts.filter((t) => item.texts?.[t.field] && normalize(item.texts[t.field]) === needle);
+    if (typed.length) {
+      for (const t of typed) hits.push({ item, text: t, language: null });
+      continue;
+    }
+    // A connector's name inside a longer text ("New SFTL Widget Feed Source", the title of its connection form).
+    // On a French page the title holds the French name ("Nouvelle source Flux de widgets SFTL").
+    if (contains && item.kind === 'connector') {
+      // Before the connector's file is read, its LocalizedValue rows stand in (which text each is, is not known yet).
+      const translated = item.tr ? Object.entries(item.tr.label || {}) : (item.local || []).map((l) => [l.Language, l.Value]);
+      const names = [[null, item.texts?.label], ...translated].map(([lang, n]) => [lang, normalize(n)]);
+      const held = names.find(([, n]) => n && n.length >= 4 && needle !== n && wordContains(needle, n));
+      if (held) {
+        hits.push({ item, text: held[0] && !item.tr ? null : texts[0], language: held[0], within: true });
+        continue;
+      }
+    }
+    if (item.tr) {
+      for (const t of texts) for (const [lang, v] of Object.entries(item.tr[t.field] || {})) if (normalize(v) === needle) hits.push({ item, text: t, language: lang });
+    } else {
+      const langs = new Set();
+      for (const l of item.local || []) if (normalize(l.Value) === needle && !langs.has(l.Language)) langs.add(l.Language) && hits.push({ item, text: null, language: l.Language });
+    }
+  }
+  return hits;
+}
+
+/**
+ * Whether a card needs the connectors' files (background.js): a hit on an own connector's part with translations
+ * whose file is not read, to name which text a translation is and which languages translate a text.
+ */
+export function dataConnectorNeedsFiles(hits) {
+  return (hits || []).some((h) => !h.item.tr && !h.item.connector?.NamespacePrefix && (h.item.local || []).length);
+}
+
+const DATA_CONNECTOR_THING = { connector: 'data connector', attribute: 'data connector attribute', option: 'data connector attribute option', error: 'data connector error' };
+
+function dataConnectorResult(org, { item, text: t, language, within }, confidence) {
+  const thing = DATA_CONNECTOR_THING[item.kind];
+  const master = t ? item.texts[t.field] : item.texts.label;
+  const wb = workbench(org, dataConnectorWorkbench(item, t, master || item.DeveloperName));
+  const notes = [];
+  if (!t) {
+    const aspects = DATA_CONNECTOR_TEXTS[item.kind].map((x) => x.aspect).filter(Boolean);
+    notes.push(`The text is this ${thing}'s ${languageName(language)} translation${aspects.length > 1 ? `: pick the aspect that shows it (${aspects.join(', ')})` : ''}.`);
+  } else {
+    if (within) notes.push(`The text holds this ${thing}'s ${t.what}, "${language ? item.tr.label[language] : item.texts.label}"${language ? ` (${languageName(language)} translation)` : ''}. Salesforce writes the words around it.`);
+    else if (confidence === 'confirmed') notes.push(language ? `The text is this ${thing}'s ${t.what}, ${languageName(language)} translation.` : `The text is this ${thing}'s ${t.what}.`);
+    else notes.push(language ? `Same words as this ${thing}'s ${t.what}, ${languageName(language)} translation.` : `Same words as this ${thing}'s ${t.what}.`);
+    if (item.tr) {
+      const langs = Object.keys(item.tr[t.field] || {}).sort();
+      notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.');
+    } else if (!(item.local || []).length) notes.push('No translations yet.');
+    if (t.field === 'help' && item.kind === 'connector')
+      notes.push('Translation Workbench shows an error for the Help Text aspect of data connectors (Salesforce, Dec 2026). Translate the support message in the connector\'s metadata file instead: a translation with aspect "Help".');
+  }
+  if (item.kind === 'option') notes.push(`Option of the attribute "${item.attribute?.MasterLabel}".`);
+  if (item.kind !== 'connector') notes.push(`Connector: ${item.connector.MasterLabel}.`);
+  const kindTitle = { connector: 'Data connector', attribute: 'Data connector attribute', option: 'Data connector option', error: 'Data connector error' }[item.kind];
+  return {
+    key: `dconn:${item.kind}:${item.Id}:${t?.field || 'any'}${within ? ':within' : ''}`,
+    ...wb,
+    confidence,
+    title: `${kindTitle}: ${truncate(item.texts.label || item.DeveloperName, 80)}`,
+    subtitle: `Data Cloud (data connector ${item.connector.MasterLabel}, API name ${item.DeveloperName})`,
+    copy: master || item.DeveloperName,
+    copyLabel: 'text',
+    notes,
+  };
+}
+
+/**
+ * Whether the page is Data Cloud's connector setup (Setup → Data Cloud → Other Connectors): its "New" picker shows each
+ * connector's name and description, and its connection form the connector's name in the title ("New SFTL Widget Feed
+ * Source") and its attributes' and options' labels (checked live in a Trailhead playground with Data Cloud, Dec 2026).
+ */
+export function isConnectorSetupPage(urls = []) {
+  return (urls || []).some((u) => {
+    try {
+      return /^\/lightning\/setup\/ConnectorsFrameworkSetup\//.test(new URL(u).pathname);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function addDataConnectorResults(org, needle, pageUrls, add) {
+  const page = isConnectorSetupPage(pageUrls);
+  for (const h of dataConnectorHits(org.dataConnectors, needle, { contains: page })) {
+    // On the connector setup page the text is the connector's own: as typed, or in the user's language (the page shows
+    // translations, checked live in French); elsewhere it is the same words. A translation in another language than
+    // the user's is a coincidence.
+    let confidence = page && !h.within && (!h.language || (h.text && h.language === org.userLanguage)) ? 'confirmed' : 'exact';
+    if (h.within || (h.language && h.language !== org.userLanguage)) confidence = 'partial';
+    add(dataConnectorResult(org, h, confidence));
+  }
+}
+
 // ---------- Record alert categories and templates (issue #28) ----------
 
 // The texts of a category and a template (recordAlerts.js RECORD_ALERT_FIELDS, kept here so locator.js reads no org).
@@ -3788,6 +3951,10 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     // 4c. Record alert category and template texts (issue #28): read on their pages, or org-wide when nothing else on
     // the page confirmed the text (background.js).
     if (org.recordAlerts) addRecordAlertResults(org, needle, pageUrls, add);
+
+    // 4d. Data Cloud data connector texts (issue #24): org-wide, when nothing else on the page confirmed the text
+    // (background.js).
+    if (org.dataConnectors) addDataConnectorResults(org, needle, pageUrls, add);
 
     // 5. Validation rule messages (org-wide)
     for (const vr of org.validationRules || []) {

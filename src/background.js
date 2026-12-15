@@ -4,8 +4,9 @@
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
-import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, forecastTile, botIdsOf } from './locator.js';
+import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
 import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
+import { loadDataConnectors, loadDataConnectorFiles, withDataConnectorTranslations } from './dataConnectors.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, loadHomeLinkTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
@@ -537,6 +538,8 @@ function logLookup(text, url, hints, result) {
 const explanationUnread = new Map();
 // Orgs whose record alert Translations file could not be retrieved (issue #28): host → when.
 const alertFieldsUnread = new Map();
+// Orgs whose data connector files could not be retrieved (issue #24): host → when.
+const connectorFilesUnread = new Map();
 
 async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
@@ -926,6 +929,27 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     if (byLanguage) {
       recordAlerts = withRecordAlertFields(recordAlerts, byLanguage);
       input.org = { ...input.org, recordAlerts };
+      located = locate(input);
+    }
+  }
+  // Nothing confirmed: a Data Cloud data connector's text is searched too (issue #24). An org without data connectors
+  // answers with an empty list, kept 5 minutes. Not warned here: on an unrelated page a failed read only means no card.
+  if (orgWide && needle) {
+    let dataConnectors = await loadDataConnectors(session, { refresh }).catch(() => null);
+    const hits = dataConnectors?.items.length ? dataConnectorHits(dataConnectors, needle, { contains: isConnectorSetupPage(urls) }) : [];
+    // A matched text: which text a translation is, and which languages translate it, are named only in the
+    // connector's file (one retrieve of the org's own connectors, kept 5 minutes). A failed retrieve (no Metadata API
+    // access) is kept 5 minutes, so lookups do not wait on it each time.
+    if (dataConnectorNeedsFiles(hits) && (refresh || !(Date.now() - (connectorFilesUnread.get(session.host) || 0) < 300000))) {
+      const files = await loadDataConnectorFiles(session, dataConnectors, { refresh }).catch((e) => {
+        connectorFilesUnread.set(session.host, Date.now());
+        warnings.push(`Data connector translations not read: ${e.message || e}`);
+        return null;
+      });
+      if (files) dataConnectors = withDataConnectorTranslations(dataConnectors, files);
+    }
+    if (hits.length) {
+      input.org = { ...input.org, dataConnectors };
       located = locate(input);
     }
   }

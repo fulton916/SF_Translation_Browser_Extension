@@ -7,6 +7,7 @@
 import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
+import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
 import { layoutName, loadButtons, loadFieldSets } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
 import {
@@ -20,6 +21,7 @@ import {
   timelineItems,
   specTypeItems,
   recordAlertItems,
+  dataConnectorItems,
   explanationItems,
   verificationItems,
   botItems,
@@ -184,7 +186,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles, recordAlerts, workflowTaskObjects] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles, recordAlerts, workflowTaskObjects, dataConnectors] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -240,25 +242,28 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     queryAll(session, 'SELECT EntityDefinition.QualifiedApiName FROM WorkflowTask WHERE NamespacePrefix = null', { tooling: true })
       .then((r) => r.map((t) => t.EntityDefinition?.QualifiedApiName))
       .catch(soft(`Workflow task subjects ${NO_FIELDS}`)),
+    // Data Cloud data connectors (issue #24). An org without them has none: an empty list, no warning.
+    loadDataConnectors(session, { refresh: true }).catch(soft('Data connector texts')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
   // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
   // says how far each of them is.
-  const parts = { objects: '', files: '', sets: '', chat: '', standard: '', alerts: '' };
+  const parts = { objects: '', files: '', sets: '', chat: '', standard: '', alerts: '', connectors: '' };
   const part = (key, text) => {
     parts[key] = text;
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
-  const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows] = await Promise.all([
+  const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
     flowAndTabStage(stages, flowDefs, customTabs, apps, buttons),
     valueSetStage(stages, valueSets),
     chatStage(stages),
     standardValueSetStage(stages, standardSetFiles),
     recordAlertStage(stages, recordAlerts),
+    dataConnectorStage(stages, dataConnectors),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
@@ -266,7 +271,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -439,6 +444,20 @@ async function recordAlertStage({ session, codes, soft, warnings, part, pollMs }
   const left = codes.filter((c) => !byLanguage[c]);
   if (left.length) warnings.push(`Record alert categories and templates not checked in ${left.join(', ')}: Salesforce left ${left.length > 1 ? 'those languages' : 'that language'} out of the files it sent.`);
   return codes.flatMap((c) => recordAlertItems(setup, byLanguage[c], c));
+}
+
+/**
+ * The rows of Data Cloud data connectors (issue #24). Each text's translations are read from the org's own connector
+ * files (one retrieve, every language): the LocalizedValue rows do not say which text a translation is.
+ */
+async function dataConnectorStage({ session, codes, soft, part, pollMs }, setup) {
+  if (!ownConnectorNames(setup).length) return [];
+  part('connectors', 'data connector translations');
+  const files = await loadDataConnectorFiles(session, setup, { refresh: true, pollMs }).catch(soft('Data connector texts'));
+  part('connectors', '');
+  if (!files) return [];
+  const read = withDataConnectorTranslations(setup, files);
+  return codes.flatMap((c) => dataConnectorItems(read, c));
 }
 
 /** The rows of the org's own global value sets. */
