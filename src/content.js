@@ -560,7 +560,7 @@
       panel.append(nf);
     }
     // How old the org-wide data is (page layouts, buttons and screen flows, read once per org).
-    const parts = [p.orgIndex?.layouts && 'page layouts', p.orgIndex?.buttons && 'buttons', p.orgIndex?.flows && 'screen flows', p.orgIndex?.fieldSets && 'field sets'].filter(Boolean);
+    const parts = [p.orgIndex?.layouts && 'page layouts', p.orgIndex?.buttons && 'buttons', p.orgIndex?.flows && 'screen flows', p.orgIndex?.fieldSets && 'field sets', p.orgIndex?.sharingReasons && 'Apex sharing reasons'].filter(Boolean);
     const searched = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
     if (p.orgIndex?.at && searched) panel.append(el('div', 'muted', `Searched the ${searched} of the whole org (org data read ${ageText(p.orgIndex.at)}).`));
     for (const w of p.warnings || []) panel.append(el('div', 'warn', w));

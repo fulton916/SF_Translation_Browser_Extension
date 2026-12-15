@@ -39,6 +39,7 @@ export const ITEM_TYPE = {
   QUICK_ACTION: 'Quick action',
   BUTTON_LINK: 'Button or link',
   FIELD_SET: 'Field set label', // a field set's label (issue #18): custom pages and components show it
+  SHARING_REASON: 'Apex sharing reason', // a custom object's sharing reason (issue #19): a record's sharing details show it
   TAB: 'Tab',
   APP: 'App', // a Lightning or Classic app's name (Translations "customApplications", issue #4)
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
@@ -185,6 +186,9 @@ export function parseObjectTranslation(body) {
     webLinks: blocks(body, 'webLinks').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
     // Untranslated, the label holds the master label as a comment (dev org: `<label><!-- SFTL Contact Info --></label>`).
     fieldSets: blocks(body, 'fieldSets').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
+    // Apex sharing reasons (issue #19), named without "__c" (dev org: <name>SFTL_Partner_Access</name>); untranslated,
+    // the label holds the master label as a comment, as for field sets.
+    sharingReasons: blocks(body, 'sharingReasons').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
   };
 }
 
@@ -239,7 +243,7 @@ export const isOwnItem = (apiName) => !namespaceOf(apiName);
 
 /**
  * Field labels and help texts, related list labels, picklist values, record types, validation messages, layout
- * sections, quick actions, buttons and links, field sets of one object, and its tab (custom objects with a tab). `translation`/`master`: parseObjectTranslation of "<object>-<language>" and of
+ * sections, quick actions, buttons and links, field sets, Apex sharing reasons of one object, and its tab (custom objects with a tab). `translation`/`master`: parseObjectTranslation of "<object>-<language>" and of
  * "<object>-<org default>" (the master texts, as comments). `objectLabel`: the object's label for display.
  * `actions`: Map of "Object.Name" → label, the quick actions with a label of their own; others show a Salesforce
  * standard label (Case.LogACall), which Translation Workbench does not list. `buttonLabels`: Map of "Object.Name" →
@@ -362,6 +366,13 @@ export function objectItems({ object, objectLabel = null, language, translation,
     if (!fs.name || !fs.label || !isOwnItem(fs.name)) continue;
     const fsMaster = master?.fieldSets?.find((x) => x.name === fs.name)?.label?.master || fs.label.master || fs.name;
     out.push(item(ITEM_TYPE.FIELD_SET, `${object}.${fs.name}`, fsMaster, fs.label, wb({ component: 'Field Set', object, objectLabel: label, row: fsMaster, rows: [fsMaster] })));
+  }
+  // Apex sharing reasons (issue #19): Translate → Apex Sharing Reason lists one row per reason, its master label
+  // only (dev org, Dec 2026). The Object list names the object by its label (its values are key prefixes: a00).
+  for (const sr of translation.sharingReasons || []) {
+    if (!sr.name || !sr.label || !isOwnItem(sr.name)) continue;
+    const srMaster = master?.sharingReasons?.find((x) => x.name === sr.name)?.label?.master || sr.label.master || sr.name;
+    out.push(item(ITEM_TYPE.SHARING_REASON, `${object}.${sr.name}`, srMaster, sr.label, wb({ component: 'Apex Sharing Reason', object, objectLabel: label, row: srMaster, rows: [srMaster] })));
   }
   // A custom object's Name field label (issue #11): Rename Tabs and Labels → Custom Tabs → Edit shows it as
   // "Record Name" on the object's own page, as the lookup card does (locator.js fieldLabelResult). Objects without

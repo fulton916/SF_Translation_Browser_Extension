@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations } from './sfApi.js';
+import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
@@ -15,8 +15,8 @@ export const ORG_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 5 * 60 * 1000;
 // The shape of the stored copy: 2 = sections split from standardSections, flow versions and footer buttons;
 // 3 = each flow's active version with every text Translation Workbench translates (reportFlows.js), and its Id;
-// 4 = field sets (issue #18).
-const INDEX_VERSION = 4;
+// 4 = field sets (issue #18); 5 = Apex sharing reasons (issue #19).
+const INDEX_VERSION = 5;
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 6;
 const STORAGE_PREFIX = 'sftl:orgIndex:';
@@ -221,11 +221,34 @@ export async function loadFieldSets(session) {
     .filter((f) => f.name && f.label && f.object);
 }
 
+/**
+ * A SharingReason readMetadata record → { object, name, label }: `name` as the translation file names it, without
+ * "__c" (fullName SFTL_Widget__c.SFTL_Partner_Access__c → SFTL_Partner_Access). Null when it is not one. Pure, unit tested.
+ */
+export function sharingReasonOf(fullName, xml) {
+  const m = /^([A-Za-z][A-Za-z0-9_]*__c)\.([A-Za-z][A-Za-z0-9_]*?)__c$/.exec(String(fullName || ''));
+  const label = xmlValue(xml || '', 'label');
+  return m && label && label.trim() ? { object: m[1], name: m[2], label } : null;
+}
+
+/**
+ * Apex sharing reasons (Translation Workbench → Apex Sharing Reason, issue #19), every custom object: listMetadata
+ * SharingReason, then readMetadata for their labels (the Tooling API has no such object: "CustomShareRowCause is not
+ * supported", dev org Dec 2026). Package reasons are left out, as listMetadataNames leaves them. [{ object, name, label }].
+ */
+export async function loadSharingReasons(session, warn) {
+  const names = await listMetadataNames(session, 'SharingReason');
+  if (!names.length) return [];
+  const records = await readMetadataAll(session, 'SharingReason', names, warn);
+  return records.map((r) => sharingReasonOf(r.fullName, r.xml)).filter(Boolean);
+}
+
 const SOURCES = [
   ['layouts', 'Page layout sections', loadLayoutSections],
   ['flows', 'Flows', loadScreenFlows],
   ['buttons', 'Buttons', loadButtons],
   ['fieldSets', 'Field sets', loadFieldSets],
+  ['sharingReasons', 'Apex sharing reasons', loadSharingReasons],
 ];
 
 // Errors that mean this user may not read the source (no Modify Metadata, no View Setup): reading it again
@@ -346,6 +369,16 @@ export function loadOrgFieldSetTranslations(session, index, language) {
   return orgObjectTranslations(session, index, language, { kind: 'fieldSets', what: 'Field set translations', objects, parse: parseFieldSetTranslations });
 }
 
+/**
+ * Viewing another language, a record's sharing details show an Apex sharing reason's translation (issue #19). The
+ * sharing reason labels of every object with one (index.sharingReasons), in `language`: read and kept as
+ * loadOrgSectionTranslations does. Returns { list: [{ object, name (no "__c"), label (translation) }], warning }.
+ */
+export function loadOrgSharingReasonTranslations(session, index, language) {
+  const objects = (index?.sharingReasons || []).map((s) => s.object);
+  return orgObjectTranslations(session, index, language, { kind: 'sharingReasons', what: 'Apex sharing reason translations', objects, parse: parseSharingReasonTranslations });
+}
+
 /** The CustomObjectTranslation entries of `objects` in `language`, parsed by `parse` (see loadOrgSectionTranslations). */
 function orgObjectTranslations(session, index, language, { kind, what, objects: names, parse }) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ list: [], warning: null });
@@ -428,7 +461,7 @@ export function loadFlowTranslations(session, language, { refresh = false } = {}
  */
 export const withFlowTranslations = (flow, language, map) => (flow && map ? { ...flow, translations: { language, entry: map.get(flow.name) || null } } : flow);
 
-/** Forget one org's section and field set translations in `language`, after a save changed them (issue #29). */
+/** Forget one org's section, field set and sharing reason translations in `language`, after a save changed them (issue #29). */
 export function forgetSectionTranslations(host, language) {
   for (const k of translationMemory.keys()) if (k.startsWith(`${host}|${language}|`)) translationMemory.delete(k);
 }
