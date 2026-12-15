@@ -3994,7 +3994,15 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     const specTypeName = results.some((r) => r.key.startsWith('spectype:') && r.confidence === 'confirmed');
     // A record's Sharing Detail page is a Setup page (…salesforce-setup.com/p/share/…), but its Reason column shows an
     // Apex sharing reason's label, which an admin typed (issue #19).
-    const sharingReason = results.some((r) => r.key.startsWith('sr:') && r.confidence === 'exact');
+    // Only there: elsewhere in Setup the same words are Salesforce's (a reason could be named "Read Only").
+    const sharingPage = pageUrls.some((u) => {
+      try {
+        return new URL(u).pathname.startsWith('/p/share/');
+      } catch {
+        return false;
+      }
+    });
+    const sharingReason = sharingPage && results.some((r) => r.key.startsWith('sr:') && r.confidence === 'exact');
     if (!(inObjectManager && results.some(ownMetadata)) && !specTypeName && !sharingReason) add(setupTextResult());
   }
 

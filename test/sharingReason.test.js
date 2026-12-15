@@ -145,6 +145,9 @@ test('lookup on the Sharing Detail page (a Setup page): a sharing reason is admi
   assert.deepEqual(run('SFTL Partner Access').results.map((x) => x.key), ['sr:SFTL_Widget__c.SFTL_Partner_Access']);
   // Salesforce's own reasons ("Manual Sharing") keep the Setup page's Salesforce text card.
   assert.ok(run('Manual Sharing').results.some((x) => x.key === 'setup:builtin'));
+  // Another Setup page: the same words keep the Salesforce text card.
+  const other = run('SFTL Partner Access', org, 'https://x.develop.my.salesforce-setup.com/lightning/setup/ObjectManager/home');
+  assert.ok(other.results.some((x) => x.key === 'setup:builtin'));
 });
 
 test('lookup viewing French: the translation shown finds the reason, with a note naming the master label', () => {
