@@ -291,7 +291,7 @@ test('a read with no answer is given up after the time limit: the report names t
 test('progress: how many lists are read, then what is being read', async () => {
   const steps = [];
   await report({ files: null, options: { onProgress: (s) => steps.push(s) } });
-  assert.ok(steps.includes('Reading custom labels, objects, tabs and apps… 0 of 23') && steps.includes('Reading custom labels, objects, tabs and apps… 23 of 23'));
+  assert.ok(steps.includes('Reading custom labels, objects, tabs and apps… 0 of 24') && steps.includes('Reading custom labels, objects, tabs and apps… 24 of 24'));
   assert.ok(steps.some((s) => /tab and flow translations 3 of 3/.test(s)), steps.join(' | '));
 });
 
