@@ -169,6 +169,19 @@ Workbench → Explainability Message Template, row = the message as typed, token
 "Decision Explainer". A translation keeps the tokens as typed: they are filled in when an explanation shows. An org without Business
 Rules Engine adds no rows.
 
+**Bot text** (type "Bot text") is each dialog name and message of the org's own Einstein bots, bot templates and bot blocks, one
+row per text and language. A bot shows its active version (else its newest). Rows come only for the languages the bot, template or
+block talks in (bot builder → Overview → Languages or Conversation Languages): a language the bot does not have is not a missing
+translation. Its Object column is "Bot <name>: dialog <dialog>" (or "Bot template …", "Bot block …"). **Go to translation** opens the
+dialog's Dialog Translations tab in the bot builder and finds the row; pick the language in the builder's language list. A question's
+retry messages and choices are not listed. Bot text has no **Save**: it is translated in the bot builder, not Translation Workbench.
+
+**Messaging component text** (type "Messaging component text") is the name and each text (title, options) of the org's own messaging
+components (Setup → Messaging Components), one row per text and language: Translation Workbench → Messaging Component, then the
+component and "Messaging Component Name" or "Constant Values". A translation the same as the master text reads as missing: Salesforce
+returns an untranslated text with the master text. No **Save** yet; **Go to translation** opens the Workbench list. An org without
+bots or messaging components adds no rows.
+
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
 The language list also has the org default language (for example English): it lists every checked item once with its master text. Click a column header to sort A to Z, again for Z to A, and a third time for the report order.
 

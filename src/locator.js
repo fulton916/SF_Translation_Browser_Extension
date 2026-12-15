@@ -2821,6 +2821,25 @@ function findBotTexts(bot, needle, part, dialogId) {
   return own.length ? own : hits;
 }
 
+/**
+ * "Go to translation" of one text of a bot, template or block (a dialog's name, or its message number `index`, from
+ * 1): its row on the dialog's Dialog Translations tab. Null when the dialog's Id is unknown. The side panel's cards
+ * and the report's rows (report.js botItems, issue #10) use it.
+ */
+export function botTextGoto(bot, d, part, message, index) {
+  if (!d.id) return null;
+  return {
+    page: 'botTranslations',
+    ...botWhere(bot, d.id),
+    // d.rows (issue #2): a question's retries and choices are rows too. Older cached data has none.
+    rowIndex: part === 'message' && d.rows?.includes(message.id) ? 1 + d.rows.indexOf(message.id) : index,
+    rowCount: 1 + (d.rows?.length || d.messages.length),
+    rowType: part === 'name' ? 'Dialog' : 'Message',
+    text: part === 'name' ? d.label : htmlToText(message.text),
+    translations: Object.fromEntries(Object.entries(d.translations || {}).map(([l, t]) => [l, part === 'name' ? t.label : t.messages?.[message.id]]).filter(([, v]) => v)),
+  };
+}
+
 /** The card of one text of a bot: its row on the dialog's Dialog Translations tab in the bot builder. */
 function botTextResult(org, bot, { d, part, index, message, language }, confidence) {
   const shown = part === 'name' ? d.label : htmlToText(message.text);
@@ -2860,18 +2879,7 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
     // The rows have no text of their own in the primary language: content.js finds the row by its place.
     // rowCount: the rows the tab has for the dialog as saved; translations: this row's text in each language, to find
     // the row by it when the tab shows another number of rows.
-    goto: d.id
-      ? {
-          page: 'botTranslations',
-          ...where,
-          // d.rows (issue #2): a question's retries and choices are rows too. Older cached data has none.
-          rowIndex: part === 'message' && d.rows?.includes(message.id) ? 1 + d.rows.indexOf(message.id) : index,
-          rowCount: 1 + (d.rows?.length || d.messages.length),
-          rowType: part === 'name' ? 'Dialog' : 'Message',
-          text: shown,
-          translations: Object.fromEntries(Object.entries(d.translations || {}).map(([l, t]) => [l, part === 'name' ? t.label : t.messages?.[message.id]]).filter(([, v]) => v)),
-        }
-      : null,
+    goto: botTextGoto(bot, d, part, message, index),
     copy: shown,
     copyLabel: 'text',
     notes,

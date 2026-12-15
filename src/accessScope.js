@@ -155,6 +155,9 @@ const NOT_SCOPED = {
   [ITEM_TYPE.VERIFICATION]: 'The flows that run an identity verification decide who sees its field labels',
   // The expression sets that use a template, and the apps that show their explanations, decide who sees a message (issue #25).
   [ITEM_TYPE.EXPLANATION]: 'The expression sets and apps that show explanations decide who sees a message',
+  // Chat customers see a bot's and a messaging component's text, not Salesforce users (issue #10).
+  [ITEM_TYPE.BOT]: 'The chat channels that use a bot decide who sees its text',
+  [ITEM_TYPE.MESSAGING]: 'The bots and flows that send a messaging component decide who sees its text',
 };
 
 /**

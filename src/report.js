@@ -4,7 +4,7 @@
 // Missing-translations report (README Roadmap Phase 4, issue #14): pure logic, no chrome.* or network
 // calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
 
-import { languageName, namespaceOf, workbench } from './locator.js';
+import { botTextGoto, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
 
 /**
@@ -47,6 +47,8 @@ export const ITEM_TYPE = {
   SPEC_TYPE: 'Product specification type', // Product Catalog Management (issue #27)
   EXPLANATION: 'Explanation message', // Decision Explainer message templates (issue #25)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
+  BOT: 'Bot text', // a bot's, bot template's or bot block's dialog names and messages (issue #10)
+  MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
 };
 export const ITEM_TYPES = Object.values(ITEM_TYPE);
 
@@ -591,6 +593,80 @@ export function explanationItems(templates, language) {
         goto: wb({ component: 'Explainability Message Template', row: t.Message }),
       };
     });
+}
+
+// ---------- chatbots and messaging components (issue #10) ----------
+
+const BOT_KIND_NAME = { bot: 'Bot', template: 'Bot template', block: 'Bot block' };
+const BOT_METADATA = { bot: 'Bot', template: 'BotTemplate', block: 'BotBlock' };
+
+/**
+ * A bot's, bot template's or bot block's texts in one language (chatApi buildBot / buildBotPart, issue #10): each
+ * dialog's name, then its messages. Bot text is translated in the bot builder (Dialog Translations tab), and only
+ * into the languages the bot talks in (`conversationLanguages`): no rows for another language. A bot that names no
+ * languages gets rows in every language. `object`: the Metadata type, so a bot and a template of the same API name
+ * stay apart.
+ */
+export function botItems(bot, language) {
+  const langs = bot?.conversationLanguages || [];
+  if (!bot || (langs.length && !langs.includes(language))) return [];
+  const kind = bot.kind || 'bot';
+  const row = (d, part, master, translation, name, goto) => ({
+    language,
+    type: ITEM_TYPE.BOT,
+    object: BOT_METADATA[kind],
+    objectLabel: `${BOT_KIND_NAME[kind]} ${bot.label}: dialog ${d.label}`,
+    name,
+    master,
+    translated: !!translation,
+    translation: translation || null,
+    goto,
+  });
+  const out = [];
+  for (const d of bot.dialogs || []) {
+    const t = d.translations?.[language];
+    if (d.label) out.push(row(d, 'name', d.label, t?.label, `${bot.name}.${d.name}`, botTextGoto(bot, d, 'name', null, 0)));
+    (d.messages || []).forEach((m, i) => {
+      const tr = t?.messages?.[m.id];
+      out.push(row(d, 'message', htmlToText(m.text), tr ? htmlToText(tr) : null, `${bot.name}.${d.name}: message ${i + 1}`, botTextGoto(bot, d, 'message', m, i + 1)));
+    });
+  }
+  return out;
+}
+
+/** What a messaging component constant is, from its Translations name: "Title", "Option 2 Title". */
+function constantName(name) {
+  const opt = /^Constants\.\w+\.ListItem\.(\d+)\.(\w+)$/.exec(name);
+  return opt ? `Option ${opt[1]} ${opt[2]}` : name.replace(/^Constants\./, '');
+}
+
+/**
+ * A messaging component's texts in one language (chatApi buildComponents, issue #10): its name, then each constant
+ * (title, options). Translation Workbench → Messaging Component translates them: the name under "Messaging
+ * Component Name", the constants under "Constant Values". No rows in the component's own language.
+ */
+export function componentItems(comp, language) {
+  if (!comp || comp.language === language) return [];
+  const t = comp.translations?.[language];
+  const goto = (row, part) => {
+    const g = wb({ component: 'Messaging Component', row: row.slice(0, 80), rows: [row] });
+    return { ...g, messageDef: comp.id || null, messageDefLabel: comp.label, messageDefPart: part };
+  };
+  const row = (name, master, translation, part) => ({
+    language,
+    type: ITEM_TYPE.MESSAGING,
+    object: 'ConversationMessageDefinition',
+    objectLabel: `Messaging component ${comp.label}`,
+    name,
+    master,
+    translated: !!translation,
+    translation: translation || null,
+    goto: goto(master, part),
+  });
+  return [
+    row(comp.name, comp.label, t?.label, 'MessageDefinitionLabel'),
+    ...(comp.constants || []).map((c) => row(`${comp.name}: ${constantName(c.name)}`, c.text, t?.constants?.[c.name], 'ConstantValues')),
+  ];
 }
 
 /** Values of one Global Value Set (`valueSet`: { name, label }; `values`: parseValueSetTranslation). */
