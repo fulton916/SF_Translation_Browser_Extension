@@ -115,8 +115,8 @@ passed. **Cancel** stops the report. One read that gets no answer for 5 minutes 
 To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values (custom fields, global value sets, and
-standard picklists such as Lead Source and Opportunity Stage, by the label Salesforce shows), related list labels, record types,
-messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, and renamed standard objects and fields. It leaves out Salesforce's own
+standard picklists such as Lead Source, Opportunity Stage and Forecast Category, by the label Salesforce shows), related list labels, record types,
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, renamed Pipeline Inspection metric names, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, and renamed standard objects and fields. It leaves out Salesforce's own
 section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, global quick actions, and help texts of standard fields.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
@@ -145,6 +145,14 @@ name there only when it was changed. A name saved unchanged (the same as the API
 named `<Object>` or `<Object>.<Field API name>`. **Go to translation** opens Rename Tabs and Labels for the object and language: for
 the object, Step 1 with Singular marked; for a field, it clicks Next and marks the field on Step 2. A missing row has **Save**, as
 in the panel (see Edit translations): text typed in the row is filled in on that page when Go to translation opens it.
+
+**Pipeline Inspection metric name** (type "Pipeline Inspection metric name") is a name an admin gave a Pipeline Inspection metric
+(Setup → Pipeline Inspection Setup → Define How Metrics Are Grouped), one row per renamed metric and language: Translation Workbench →
+Pipeline Inspection Metric Configuration. Its Object column names the metric, for example "Pipeline Inspection: Commit metric". An org
+without Pipeline Inspection, or with no renamed metric, adds no rows. These rows, and the Forecast Category value rows ("Picklist value",
+Opportunity), have no **Save**. Salesforce stores a Forecast Category translation saved through the API, but users see it only after a
+translation is saved on the Translation Workbench page (checked in a scratch org, Dec 2026), and the report saves metric names the same
+way, so it leaves both to that page. Use **Go to translation**, which marks the row there.
 
 **Timeline name** (type "Timeline name") is the name of each Industries Timeline setup (Setup → Timeline; Health Cloud, Financial
 Services Cloud and the other Industries clouds), one row per active setup and language: Translation Workbench → Timeline Object Definition. Its
@@ -246,7 +254,7 @@ the object. Record types and renamed standard objects need Read on the object, a
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
 value set values, list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
-actions that a Lightning record page of the object lists (Dynamic Actions), flow text, field set labels (custom pages and components show them), Apex sharing reason labels (a record's sharing details show them), workflow task subjects (who may see the tasks they create decides), app names (app visibility on profiles and permission sets decides who sees them), home page custom links (home page layouts decide who sees them), Timeline names, identity verification field labels, explanation messages and record alert categories and templates stay, marked "not scoped". Flow text is not
+actions that a Lightning record page of the object lists (Dynamic Actions), flow text, field set labels (custom pages and components show them), Apex sharing reason labels (a record's sharing details show them), workflow task subjects (who may see the tasks they create decides), app names (app visibility on profiles and permission sets decides who sees them), home page custom links (home page layouts decide who sees them), Pipeline Inspection metric names, Timeline names, identity verification field labels, explanation messages and record alert categories and templates stay, marked "not scoped". Flow text is not
 scoped because who sees a flow depends on more than user settings: the Run Flows permission, the flow's own access setting, and the
 pages, buttons and actions that start it.
 A line per language says how many rows were hidden and for how many users. With no active users in a language, or when the access

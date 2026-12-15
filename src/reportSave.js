@@ -158,7 +158,8 @@ export function flowSaveTarget(item) {
  * tooLong }, `target` as workbenchSaveTarget gives it, `max` and `tooLong` (the message) its kind's limit.
  */
 export function saveTarget(item) {
-  if (!item || item.translated !== false || !item.language || !item.goto) return null;
+  // A row that says why it has no Save (report.js NO_SAVE: Pipeline Inspection metric names, Forecast Category, issue #8).
+  if (!item || item.translated !== false || !item.language || !item.goto || item.noSave) return null;
   const g = item.goto;
   if (item.type === ITEM_TYPE.CUSTOM_LABEL && g.page === 'label') {
     // The label's own language holds its master text: there is nothing to translate into it.

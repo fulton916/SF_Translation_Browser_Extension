@@ -196,7 +196,7 @@ export function matchImport(records, report, { encoding = 'utf-8' } = {}) {
     }
     if (item.translated && lines(item.translation).trim() === lines(r.translation)) return { ...r, status: STATUS.SAME, reason: null, item, target: null };
     const target = saveTarget(asMissing(item));
-    if (!target) return skip(r, IMPORT_MESSAGES.cannotSave, item);
+    if (!target) return skip(r, item.noSave || IMPORT_MESSAGES.cannotSave, item);
     // Salesforce takes a name only with the language's gender and article, and an object's name only when its other
     // number (singular or plural) has one too (issue #32): the row Save's message (report.js nameCheck).
     if (target.kind === SAVE_KIND.WORKBENCH && RENAME_KINDS.has(target.target.kind)) {

@@ -569,6 +569,8 @@ function translationCell(i, names) {
   if (!target) {
     const td = el('td', 'missing', 'Missing');
     td.append(...grammarBadge(i));
+    // Why this row has no Save (issue #8).
+    if (i.noSave) td.append(el('div', 'save-note', i.noSave));
     return td;
   }
   const key = rowKey(i);

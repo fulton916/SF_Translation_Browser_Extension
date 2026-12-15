@@ -33,8 +33,8 @@ test('a standard value set names its picklist field', () => {
   assert.equal(standardValueSetField('SalesTeamRole', OBJECTS), null, 'its object (OpportunityTeamMember) is not in the org');
   assert.equal(standardValueSetField('FiscalYearPeriodName', OBJECTS), null);
   assert.equal(standardValueSetField('Case', OBJECTS), null, 'an object name alone is not a set of it');
-  assert.equal(STANDARD_VALUE_SETS.length, 142);
-  assert.equal(new Set(STANDARD_VALUE_SETS).size, 142);
+  assert.equal(STANDARD_VALUE_SETS.length, 143, '142 from the CLI list, and ForecastCategoryName (issue #8)');
+  assert.equal(new Set(STANDARD_VALUE_SETS).size, 143);
 });
 
 test('standard value set rows: one per value, matched by the label Salesforce shows', () => {

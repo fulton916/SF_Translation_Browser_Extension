@@ -2210,7 +2210,7 @@ function utilityItemLabelResult({ bar, item }) {
 }
 
 // Pipeline Inspection metric tiles (PipelineInspMetricConfig.Metric picklist, read from its describe).
-const PIPELINE_METRICS = {
+export const PIPELINE_METRICS = {
   TotalPipeline: 'Total',
   ClosedWon: 'Closed Won',
   Commit: 'Commit',
