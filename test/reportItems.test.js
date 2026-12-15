@@ -167,7 +167,8 @@ test('a standard object with only one new type is read; a layout-only one withou
     const url = decodeURIComponent(String(u));
     if (init.method === 'POST') {
       const names = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
-      read.push(...names);
+      // Standard value sets (issue #6) are read for every org: only object files count here.
+      if (!/StandardValueSetTranslation/.test(init.body)) read.push(...names);
       const section = '<layouts><layout>L</layout><sections><label><!-- Facts --></label><section>Facts</section></sections></layouts>';
       const customLinks = section.replace(/Facts/g, 'Custom Links');
       const link = '<webLinks><label><!-- Docs --></label><name>Docs</name></webLinks>';
@@ -344,7 +345,8 @@ test('an unlisted object is read by name; an empty file gives no row; a failed r
       const url = decodeURIComponent(String(u));
       if (init.method === 'POST') {
         const names = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
-        read.push(...names);
+        // Standard value sets (issue #6) are read for every org: only object files count here.
+        if (!/StandardValueSetTranslation/.test(init.body)) read.push(...names);
         if (fail && names.some((n) => /^NewThing/.test(n))) throw new Error('no access');
         const field = '<fields><label><!-- Color --></label><name>Color__c</name></fields>';
         return { ok: true, text: async () => envelope(names.map((n) => record('X', `<fullName>${n}</fullName>${/^Goal/.test(n) ? '' : field}`))) };

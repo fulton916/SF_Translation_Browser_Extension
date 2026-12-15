@@ -18,7 +18,7 @@ import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
 import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows, withSavedMany } from './reportImport.js';
-import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, tooLongMessage, typedLength, withSaved } from './reportSave.js';
+import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
@@ -557,6 +557,8 @@ function translationCell(i, names) {
       const b = el('span', 'badge ok', 'Saved');
       b.title = 'Saved from this report and read back from Salesforce';
       td.append(b);
+      const note = savedNote(i);
+      if (note) td.append(el('div', 'save-note', note));
     }
     if (i.grammar?.text) td.append(el('div', 'grammar', i.grammar.text));
     td.append(...grammarBadge(i));

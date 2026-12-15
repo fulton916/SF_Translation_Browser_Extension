@@ -27,6 +27,9 @@ import {
   tabItems,
   appItems,
   valueSetItems,
+  STANDARD_VALUE_SETS,
+  standardValueSetField,
+  standardValueSetItems,
   isOwnItem,
   summarize,
   renamedItems,
@@ -177,7 +180,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -221,23 +224,30 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     loadExplanationTemplates(session, { refresh: true }).catch(soft('Explanation message templates')),
     // Field sets (issue #18): their objects. A custom object's file is read anyway; a standard object's only with one.
     loadFieldSets(session).catch(soft(`Field set labels ${NO_FIELDS}`)),
+    // Standard value sets that hold a translation (issue #6): checked even when their object is not in the list.
+    // Not read: the sets are still checked by their objects.
+    listMetadataNames(session, 'StandardValueSetTranslation').catch((e) => {
+      if (e?.status === 401 || session.signal?.aborted) throw e;
+      return null;
+    }),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
   // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
   // says how far each of them is.
-  const parts = { objects: '', files: '', sets: '', chat: '' };
+  const parts = { objects: '', files: '', sets: '', chat: '', standard: '' };
   const part = (key, text) => {
     parts[key] = text;
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
-  const [objectRows, fileRows, setRows, chatRows] = await Promise.all([
+  const [objectRows, fileRows, setRows, chatRows, standardRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets }),
     flowAndTabStage(stages, flowDefs, customTabs, apps),
     valueSetStage(stages, valueSets),
     chatStage(stages),
+    standardValueSetStage(stages, standardSetFiles),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
@@ -245,7 +255,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -404,6 +414,57 @@ async function valueSetStage({ session, codes, soft, part }, valueSets) {
   return sets.flatMap((v) =>
     codes.flatMap((c) => valueSetItems({ language: c, valueSet: { name: v.DeveloperName, label: v.MasterLabel }, values: parseValueSetTranslation(setXml[`${v.DeveloperName}-${c}`]) }))
   );
+}
+
+/**
+ * The rows of standard value sets (issue #6): Lead Source, Opportunity Stage… A set is checked when its object is in
+ * the org, or when `files` (listMetadata StandardValueSetTranslation "<set>-<language>") shows it holds a translation.
+ * State and country picklists (AddressCountryCode, AddressStateCode) are not standard value sets: Salesforce ships
+ * their translations, and Workbench lists them under Address Country and Address State.
+ */
+async function standardValueSetStage({ session, org, codes, soft, notes, part }, files) {
+  const objects = (org.objects || []).map((o) => o.name);
+  const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
+  const translated = new Set((files || []).map((f) => String(f).replace(/-[^-]+$/, '')));
+  const known = new Set(STANDARD_VALUE_SETS);
+  const sets = [...STANDARD_VALUE_SETS, ...[...translated].filter((n) => !known.has(n) && !/^Address(Country|State)Code$/.test(n))]
+    .filter((n) => API_NAME.test(n))
+    .map((name) => ({ name, ...(standardValueSetField(name, objects) || { object: null, field: null }) }))
+    .filter((s) => s.object || translated.has(s.name));
+  if (!sets.length) return [];
+  part('standard', 'standard picklist values');
+  // FieldDefinition: whether the field is there (a wrong split such as IdeaThemeStatus, which is IdeaTheme.Status, has
+  // no Idea.ThemeStatus), and its label in the user's language, as the Workbench tree names it: "Lead Status" or
+  // "Statut de la piste" for Lead.Status, whose describe label is "Status" (dev org, Dec 2026). Not read: every set
+  // with an object is checked, and its rows name the field by the set.
+  const objectNames = [...new Set(sets.map((s) => s.object).filter(Boolean))];
+  const fieldNames = [...new Set(sets.map((s) => s.field).filter(Boolean))];
+  const defs = objectNames.length
+    ? await queryAll(session, `SELECT EntityDefinition.QualifiedApiName, QualifiedApiName, Label FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName IN ('${objectNames.join("','")}') AND QualifiedApiName IN ('${fieldNames.join("','")}')`, { tooling: true }).catch((e) => {
+        if (e?.status === 401 || session.signal?.aborted) throw e;
+        notes.push(`Standard picklist fields not read: ${e?.message || e}`);
+        return null;
+      })
+    : [];
+  const treeLabel = new Map((defs || []).map((d) => [`${d.EntityDefinition?.QualifiedApiName}.${d.QualifiedApiName}`, d.Label || d.QualifiedApiName]));
+  const fieldOf = (s) => (treeLabel.has(`${s.object}.${s.field}`) ? [{ label: treeLabel.get(`${s.object}.${s.field}`) }] : []);
+  const checked = sets.filter((s) => translated.has(s.name) || (s.object && (!defs || fieldOf(s).length)));
+  // A set named "<Object><Field>" whose field is not there is another object's (IdeaThemeStatus) or not "<Object><Field>"
+  // at all (WorkTypeDefApptType): the log names it, so a set that should be checked can be added to report.js.
+  const dropped = sets.filter((s) => !checked.includes(s)).map((s) => s.name);
+  if (dropped.length) notes.push(`Standard value sets not checked, their field was not found: ${dropped.join(', ')}.`);
+  if (!checked.length) return part('standard', ''), [];
+  const names = checked.flatMap((s) => codes.map((c) => `${s.name}-${c}`));
+  const xml = await readMetadata(session, 'StandardValueSetTranslation', names, (d, n) => part('standard', `standard picklist values ${d} of ${n}`)).catch(soft('Standard picklist values'));
+  part('standard', '');
+  if (!xml) return [];
+  return checked.flatMap((s) => {
+    // A translated set whose field was not found is named by its set, not by a guessed object.
+    const fields = fieldOf(s);
+    const object = fields.length || !defs ? s.object : null;
+    const valueSet = { name: s.name, object, objectLabel: labelOf.get(object), fieldLabels: fields.map((f) => f.label) };
+    return codes.flatMap((c) => standardValueSetItems({ language: c, valueSet, values: parseValueSetTranslation(xml[`${s.name}-${c}`]) }));
+  });
 }
 
 /**

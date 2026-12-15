@@ -689,6 +689,116 @@ export function valueSetItems({ language, valueSet, values }) {
     }));
 }
 
+// ---------- standard value sets (issue #6) ----------
+// A standard picklist's values (Lead Source, Opportunity Stage…) live in a StandardValueSet, translated in
+// StandardValueSetTranslation "<set>-<language>". Salesforce does not translate them itself: a French user sees an
+// untranslated value in the master language (dev org, Dec 2026: Account Industry "Other", Rating "Hot"). Each record
+// lists every value of the set, untranslated ones as a comment, by the label Salesforce shows: a value whose label
+// was changed is listed by its label (dev org: API name "Purchased List", label "Bought List" → masterLabel
+// "Bought List"). The names: Salesforce CLI's list (source-deploy-retrieve stdValueSetRegistry.json, v62). Every
+// org has all of them (dev org: the Tooling API found 142 of 142), so a set is checked only when its object is in
+// the org, or it already holds a translation.
+export const STANDARD_VALUE_SETS = [
+  'AccountContactMultiRoles', 'AccountContactRole', 'AccountOwnership', 'AccountRating', 'AccountType', 'ACSizeTypeCreativeType', 'ACSizeTypeMediaType',
+  'ACSizeTypeUnitOfMeasure', 'ACSTypeAppearanceOrder', 'AdOpportunityDealType', 'AdQuoteLineSkippable', 'AOIAdBleedAmountUom', 'AOIAPPriorityType',
+  'AOICustomerDayPart', 'AOIMaxFreqInterval', 'AOIMaxUserFreqInterval', 'AOIMediaType', 'AOISponsorshipType', 'AOIUEGoalType', 'AOIUEGoalUnitType',
+  'AOLConditionRequirements', 'APTCMediaType', 'AQLAdBleedAmountUom', 'AQLAPPriorityType', 'AQLASPLineStatus', 'AQLConditionRequirements',
+  'AQLCustomerDayPart', 'AQLMediaType', 'AQLMFrequencyInterval', 'AQLMUFInterval', 'AQLSponsorshipType', 'AQLUEGoalType', 'AQLUEGoalUnitType', 'ASAType',
+  'ASSAdSpaceType', 'ASSCreativeFormatType', 'ASSPage', 'ASSPosition', 'ASSProgramRunType', 'ASSPublisherDayPart', 'ASUType', 'ATCSDataType',
+  'ATCSDisplayType', 'AssetStatus', 'CampaignMemberStatus', 'CampaignStatus', 'CampaignType', 'CareItemStatus', 'CaseContactRole', 'CaseOrigin',
+  'CasePriority', 'CaseReason', 'CaseStatus', 'CaseType', 'ContactRole', 'ContractContactRole', 'ContractStatus', 'EntitlementType', 'EventSubject',
+  'EventType', 'FiscalYearPeriodName', 'FiscalYearPeriodPrefix', 'FiscalYearQuarterName', 'FiscalYearQuarterPrefix', 'FulfillmentStatus',
+  'FulfillmentType', 'IdeaCategory', 'IdeaMultiCategory', 'IdeaStatus', 'IdeaThemeStatus', 'Industry', 'IPCancelationReasonType',
+  'IPCBenefitPaymentFrequency', 'IPCCategory', 'IPolicyAuditTerm', 'IPolicyChangeSubType', 'IPolicyChangeType', 'IPolicyChannel', 'IPolicyPlanTier',
+  'IPolicyPlanType', 'IPolicyPolicyType', 'IPolicyPremiumCalcMethod', 'IPolicyPremiumFrequency', 'IPolicyPremiumPaymentType', 'IPolicyStatus',
+  'IPolicySubStatusCode', 'IPolicyTerm', 'IPParticipantRole', 'IPPRelationshipToInsured', 'LeadSource', 'LeadStatus', 'MCGeographicalCoverage',
+  'MChannelPricingCategory', 'MCPeriodicalType', 'MCPublicationFrequency', 'MediaChannelMediaType', 'OpportunityCompetitor', 'OpportunityStage',
+  'OpportunityType', 'OrderItemSummaryChgRsn', 'OrderStatus', 'OrderSummaryRoutingSchdRsn', 'OrderSummaryStatus', 'OrderType', 'PartnerRole',
+  'Product2Family', 'QuantityUnitOfMeasure', 'ProcessExceptionCategory', 'ProcessExceptionPriority', 'ProcessExceptionSeverity', 'ProcessExceptionStatus',
+  'QuestionOrigin', 'QuickTextCategory', 'QuickTextChannel', 'QuoteStatus', 'RoleInTerritory2', 'ResourceAbsenceType', 'ReturnOrderLineItemProcessPlan',
+  'ReturnOrderLineItemReasonForRejection', 'ReturnOrderLineItemReasonForReturn', 'ReturnOrderLineItemRepaymentMethod', 'ReturnOrderShipmentType',
+  'ReturnOrderStatus', 'SalesAgreementStatus', 'SalesTeamRole', 'Salutation', 'ServiceAppointmentStatus', 'ServiceContractApprovalStatus',
+  'ServTerrMemRoleType', 'SocialPostClassification', 'SocialPostEngagementLevel', 'SocialPostReviewedStatus', 'SolutionStatus', 'TaskPriority',
+  'TaskStatus', 'TaskSubject', 'TaskType', 'WorkOrderLineItemStatus', 'WorkOrderPriority', 'WorkOrderStatus', 'WorkTypeDefApptType', 'WorkTypeGroupAddInfo',
+];
+
+// Sets whose picklist is not "<Object><Field>". A set shared by several fields (Lead Source is also Account Source,
+// Contact and Opportunity Lead Source; Industry is on Account and Lead) names the first one.
+const STANDARD_VALUE_SET_FIELDS = {
+  AccountContactMultiRoles: ['AccountContactRelation', 'Roles'],
+  AccountContactRole: ['AccountContactRole', 'Role'],
+  CaseContactRole: ['CaseContactRole', 'Role'],
+  ContactRole: ['OpportunityContactRole', 'Role'],
+  ContractContactRole: ['ContractContactRole', 'Role'],
+  FulfillmentStatus: ['FulfillmentOrder', 'Status'],
+  FulfillmentType: ['FulfillmentOrder', 'Type'],
+  IdeaCategory: ['Idea', 'Categories'],
+  IdeaMultiCategory: ['Idea', 'Categories'],
+  Industry: ['Account', 'Industry'],
+  LeadSource: ['Lead', 'LeadSource'],
+  OpportunityCompetitor: ['OpportunityCompetitor', 'CompetitorName'],
+  OpportunityStage: ['Opportunity', 'StageName'],
+  OrderItemSummaryChgRsn: ['OrderItemSummaryChange', 'Reason'],
+  OrderSummaryRoutingSchdRsn: ['OrderSummaryRoutingSchedule', 'Reason'],
+  PartnerRole: ['Partner', 'Role'],
+  QuantityUnitOfMeasure: ['Product2', 'QuantityUnitOfMeasure'],
+  RoleInTerritory2: ['UserTerritory2Association', 'RoleInTerritory2'],
+  SalesTeamRole: ['OpportunityTeamMember', 'TeamMemberRole'],
+  Salutation: ['Contact', 'Salutation'],
+  ServTerrMemRoleType: ['ServiceTerritoryMember', 'TerritoryType'],
+  WorkTypeGroupAddInfo: ['WorkTypeGroup', 'AdditionalInformation'],
+};
+
+/**
+ * The picklist field of a standard value set: { object, field }, or null when its object is not in `objects` (the
+ * org's object API names). "<Object><Field>" names are split at the longest object name that starts them
+ * (CampaignMemberStatus → CampaignMember.Status). Pure.
+ */
+export function standardValueSetField(name, objects) {
+  const have = new Set(objects || []);
+  const known = STANDARD_VALUE_SET_FIELDS[name];
+  if (known) return have.has(known[0]) ? { object: known[0], field: known[1] } : null;
+  const object = [...have].filter((o) => o.length < String(name).length && String(name).startsWith(o) && /^[A-Z]/.test(name.slice(o.length))).sort((a, b) => b.length - a.length)[0];
+  return object ? { object, field: name.slice(object.length) } : null;
+}
+
+/**
+ * Values of one standard value set (`valueSet`: { name, object, objectLabel, fieldLabels }, object null when the set
+ * is checked only for its translations; fieldLabels: the field's label in the org default language, then in the
+ * user's, since the Workbench tree names a standard field in the language Setup is shown in (issue #137); `values`: parseValueSetTranslation of its StandardValueSetTranslation).
+ * Rows are named "<set>: <master label>" and carry `valueSet` for Save (reportSave.js). Workbench lists the values
+ * under Picklist Value → the object → the field.
+ */
+export function standardValueSetItems({ language, valueSet, values }) {
+  // The tree can name a standard field by its full label: Lead.Status is "Status" in the describe and "Lead Status"
+  // in the tree (dev org, Dec 2026). Also tried: "<object> <field>" and the set's name in words.
+  const own = (valueSet.fieldLabels || []).filter(Boolean);
+  const spaced = String(valueSet.name).replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  const labels = [...new Set([...own, ...(own.length && valueSet.objectLabel && !own[0].startsWith(`${valueSet.objectLabel} `) ? [`${valueSet.objectLabel} ${own[0]}`] : []), ...(own.length ? [spaced] : [])])];
+  const where = labels[0] || valueSet.name;
+  return (values || [])
+    .filter((v) => v.masterLabel && v.translation)
+    .map((v) => ({
+      language,
+      type: ITEM_TYPE.PICKLIST_VALUE,
+      object: valueSet.object || null,
+      objectLabel: valueSet.object ? valueSet.objectLabel || valueSet.object : `Standard value set ${valueSet.name}`,
+      name: `${valueSet.name}: ${v.masterLabel}`,
+      valueSet: valueSet.name,
+      master: v.masterLabel,
+      translated: !!v.translation.translation,
+      translation: v.translation.translation || null,
+      goto: wb({
+        component: 'Picklist Value',
+        ...(valueSet.object ? { object: valueSet.object, objectLabel: valueSet.objectLabel || valueSet.object } : {}),
+        row: `${v.masterLabel} (field: ${where})`,
+        rows: [v.masterLabel],
+        parent: labels[0] || null,
+      }),
+    }))
+    .map((i) => (labels.length > 1 ? { ...i, goto: { ...i.goto, parents: labels } } : i));
+}
+
 /**
  * The report: per language, how many items were checked and which have no translation.
  * Returns { languages: [{ code, name, checked, missing, byType: { type → missing count } }], items, missing }:

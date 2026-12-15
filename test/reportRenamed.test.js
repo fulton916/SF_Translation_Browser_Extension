@@ -106,9 +106,11 @@ async function report({ listed = ['Account-en_US', 'Account-de'], describe = tru
   globalThis.fetch = async (u, init = {}) => {
     const url = decodeURIComponent(String(u));
     if (init.method === 'POST') {
-      if (/<s:listMetadata>/.test(init.body)) return { ok: true, text: async () => `<listMetadataResponse>${listed.map((n) => `<result><fullName>${n}</fullName></result>`).join('')}</listMetadataResponse>` };
+      // Standard value sets (issue #6) are listed and read for every org: none here, and only object files count.
+      const standard = /StandardValueSetTranslation/.test(init.body);
+      if (/<s:listMetadata>/.test(init.body)) return { ok: true, text: async () => `<listMetadataResponse>${(standard ? [] : listed).map((n) => `<result><fullName>${n}</fullName></result>`).join('')}</listMetadataResponse>` };
       const names = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
-      read.push(...names);
+      if (!standard) read.push(...names);
       // Nothing else of the org's own on Account: no custom field.
       const files = { 'Account-en_US': ACCOUNT_EN, 'Account-fr': ACCOUNT_FR, 'Account-de': ACCOUNT_DE, ...own };
       return { ok: true, text: async () => envelope(names.map((n) => (files[n] || record(`<fullName>${n}</fullName>`)).replace(CUSTOM_FIELD, ''))) };

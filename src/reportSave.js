@@ -45,6 +45,11 @@ export function workbenchSaveTarget(item) {
         const valueSet = String(item.name).slice(0, Math.max(0, String(item.name).indexOf(': ')));
         return valueSet && item.name === `${valueSet}: ${item.master}` ? ok({ kind: 'globalValueSetValue', valueSet, value: item.master }) : null;
       }
+      // A standard value set's value (issue #6, report.js standardValueSetItems): "<set>: <master label>", saved by the
+      // label Salesforce shows, which is the set's masterLabel even when the value's API name differs.
+      if (item.valueSet && g.componentLabel === 'Picklist Value') {
+        return item.name === `${item.valueSet}: ${item.master}` ? ok({ kind: 'standardValueSetValue', valueSet: item.valueSet, value: item.master }) : null;
+      }
       if (!after) return null;
       const colon = after.indexOf(': ');
       const field = colon > 0 ? after.slice(0, colon) : '';
@@ -162,6 +167,17 @@ export function saveTarget(item) {
 }
 
 /** The message when the typed text is longer than the row's limit: it names the limit. */
+/**
+ * What a saved row adds under "Saved", or null. A standard picklist value (issue #6) saved through the Metadata API is
+ * stored, but users see it only after a translation is changed and saved on the Translation Workbench page: then
+ * the values of that set saved before show at once (dev org, Dec 2026: Lead Source in French, twice; saving unchanged text there does
+ * not count). Forecast Category in the panel: issue #137.
+ */
+export function savedNote(item) {
+  if (!item?.valueSet || item.goto?.componentLabel !== 'Picklist Value') return null;
+  return 'Users see standard picklist values saved here after the next translation changed and saved on the Translation Workbench page. Save the last one on that page instead: click its Go to translation, double-click its translation there, type it, and click Save. The values of that picklist saved here show then too.';
+}
+
 export const tooLongMessage = (target) => target?.tooLong || `A translation holds at most ${target?.max} characters.`;
 
 /** The typed text's length, as the box counts it, and whether it is over the row's limit. */
