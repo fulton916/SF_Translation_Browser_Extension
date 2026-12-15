@@ -715,6 +715,7 @@ export function groupPrompts(prompts, versions, local) {
 }
 
 const promptCache = new Map();
+const PV_FIELDS = 'MasterLabel, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber';
 
 /**
  * The org's own In-App Guidance prompts and walkthroughs (Setup → In-App Guidance), with every translation
@@ -732,7 +733,11 @@ export function loadPrompts(session, { refresh = false } = {}) {
     const prompts = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none);
     if (!prompts.length) return [];
     const [versions, local] = await Promise.all([
-      queryAll(session, 'SELECT Id, ParentId, MasterLabel, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber FROM PromptVersion').catch(none),
+      // MasterLabel names the version for the panel's Edit (issue #15). An org that refuses the column still gets its
+      // prompts: the card then names the version by the prompt's label.
+      queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS} FROM PromptVersion`)
+        .catch((e) => (/INVALID_FIELD/.test(`${e?.code || ''} ${e?.message || ''}`) ? queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS.replace('MasterLabel, ', '')} FROM PromptVersion`) : Promise.reject(e)))
+        .catch(none),
       queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(none),
     ]);
     return groupPrompts(prompts, versions, local);

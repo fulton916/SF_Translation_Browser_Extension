@@ -273,3 +273,34 @@ test('groupPrompts: only the newest version of each step; a single-step prompt w
   assert.equal(r.goto.rowId, '0bt000000000092AAA');
   assert.equal(r.title, 'In-App Guidance prompt Tip');
 });
+
+test('the editor names the version and step as the Translations file does (issue #15)', async () => {
+  const { promptFileVersion } = await import('../src/workbenchEdit.js');
+  const rec = (inner) => `<records><fullName>fr</fullName>${inner}</records>`;
+  const tour = rec('<prompts><label>Tour</label><name>Demo_Tour</name><promptVersions><name>Tour v3</name><stepNumber>1</stepNumber><title>Un</title></promptVersions><promptVersions><name>Tour v3</name><stepNumber>2</stepNumber></promptVersions></prompts>');
+  const tip = rec('<prompts><name>Demo_Tip</name><promptVersions><name>Tip file name</name><title>T</title></promptVersions></prompts>');
+  assert.deepEqual(promptFileVersion([tour], { name: 'Demo_Tour', version: 'Demo Tour', step: 2 }), { version: 'Tour v3', step: 2 });
+  // The file's own name wins over the card's label; a single prompt the API numbered as step 1 has no step in the file.
+  assert.deepEqual(promptFileVersion([tip], { name: 'Demo_Tip', version: 'Other label', step: null }), { version: 'Tip file name', step: null });
+  assert.deepEqual(promptFileVersion([tip], { name: 'Demo_Tip', version: 'Other label', step: 1 }), { version: 'Tip file name', step: null });
+  // Another prompt's entry, a step the file does not have, or no record: the card's own values stay.
+  assert.equal(promptFileVersion([tour, tip], { name: 'Demo_Other', step: null }), null);
+  assert.equal(promptFileVersion([tour], { name: 'Demo_Tour', step: 3 }), null);
+  assert.equal(promptFileVersion([], { name: 'Demo_Tour', step: 1 }), null);
+  // The first language without the prompt is passed over.
+  assert.deepEqual(promptFileVersion([rec(''), tour], { name: 'Demo_Tour', step: 1 }), { version: 'Tour v3', step: 1 });
+});
+
+test('an org that refuses PromptVersion.MasterLabel still gets its prompts (issue #15)', async () => {
+  const urls = [];
+  globalThis.fetch = async (u) => {
+    const url = decodeURIComponent(u);
+    urls.push(url);
+    if (url.includes('MasterLabel, Title')) return { ok: false, status: 400, text: async () => '[{"message":"No such column \'MasterLabel\' on entity \'PromptVersion\'.","errorCode":"INVALID_FIELD"}]' };
+    const records = url.includes('FROM PromptVersionLocalization') ? [] : url.includes('FROM PromptVersion') ? [{ Id: 'V1', ParentId: 'P1', Title: 'T' }] : [{ Id: 'P1', DeveloperName: 'A', MasterLabel: 'A' }];
+    return { ok: true, json: async () => ({ done: true, records }) };
+  };
+  const loaded = await loadPrompts({ host: 'iag-nolabel.my.salesforce.com', sid: 's' });
+  assert.equal(loaded[0].versions[0].Title, 'T');
+  assert.ok(urls.some((u) => u.includes('FROM PromptVersion') && !u.includes('MasterLabel')));
+});

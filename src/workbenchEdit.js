@@ -179,6 +179,22 @@ export function layoutsWithSection(xml, section) {
     .filter(Boolean);
 }
 
+/**
+ * The version of prompt `target.name` as Translations records (`records`, readMetadata) name it: { version, step }
+ * from the first record whose entry has the card's step, or the entry's only version when the prompt is not a
+ * walkthrough there (no <stepNumber>). Null when no record lists the prompt. Pure, unit tested (issue #15).
+ */
+export function promptFileVersion(records, target) {
+  for (const r of records || []) {
+    const entry = xmlBlocks(r, 'prompts').find((b) => xmlValue(dropBlocks(b, ['promptVersions']), 'name') === target.name);
+    if (entry == null) continue;
+    const versions = xmlBlocks(entry, 'promptVersions').map((v) => ({ version: xmlValue(v, 'name'), step: xmlValue(v, 'stepNumber') ? Number(xmlValue(v, 'stepNumber')) : null }));
+    const hit = versions.find((v) => v.step === (target.step ?? null)) || (versions.length === 1 && versions[0].step == null ? versions[0] : null);
+    if (hit?.version) return hit;
+  }
+  return null;
+}
+
 const asPlain = (e) => (e?.status === 401 || !(e instanceof SfError) ? e : new SfError(e.status, plainWorkbenchError(e), e.code));
 
 /**
@@ -246,6 +262,16 @@ export async function loadWorkbenchEditor(session, target) {
     const renameKey = renameKeyOf(xml, target.field);
     if (!renameKey) throw new SfError(404, `${target.object}.${target.field} has Salesforce's own name in this org (Rename Tabs and Labels did not rename it), so the panel does not save it. Use Go to translation.`);
     targets = [{ ...target, renameKey }];
+  }
+  if (target.kind === 'prompt') {
+    // The card names the version by PromptVersion's label and step; the Translations file is what a save must match
+    // (issue #15). Its entry for the prompt, in any language that has one, gives the version's name and step.
+    const names = languages.slice(0, 10).map((l) => `<s:fullNames>${escapeXml(l.code)}</s:fullNames>`).join('');
+    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type>${names}</s:readMetadata>`).catch((e) => {
+      throw asPlain(e);
+    });
+    const own = promptFileVersion(xmlBlocks(xml, 'records'), target);
+    if (own) targets = [{ ...target, ...own }];
   }
   const codes = languages.map((l) => l.code);
   const items = [];
