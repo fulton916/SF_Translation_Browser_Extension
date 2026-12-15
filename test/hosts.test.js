@@ -76,3 +76,76 @@ test('org hosts: manifest host_permissions cover every org page pattern', () => 
   };
   for (const page of ORG_PAGES) assert.ok(manifest.host_permissions.some((perm) => covers(perm, page)), page);
 });
+
+// Issue #1: Gov Cloud Plus - Defense (.mil) and Salesforce on Alibaba Cloud (China, .cn) org pages.
+import { OPTIONAL_ORG_PAGES, OPTIONAL_ORIGINS, ALL_ORG_PAGES, cloudOf, isMyDomainHost, isSetupHost, myDomainGuess } from '../src/hosts.js';
+
+const GOV_CN_URLS = [
+  'https://acme.my.salesforce.mil/001/o',
+  'https://acme.lightning.force.mil/lightning/r/Account/001/view',
+  'https://acme.lightning.crmforce.mil/lightning/page/home',
+  'https://acme.my.salesforce-setup.mil/lightning/setup/SetupOneHome/home',
+  'https://acme--uat.sandbox.lightning.force.mil/lightning/page/home',
+  'https://acme--c.vf.force.mil/apex/MyPage',
+  'https://acme.my.sfcrmproducts.cn/001/o',
+  'https://acme.lightning.sfcrmapps.cn/lightning/r/Account/001/view',
+  'https://acme.setup.sfcrmproducts.cn/lightning/setup/SetupOneHome/home',
+  'https://acme--uat.sandbox.my.sfcrmproducts.cn/',
+];
+
+test('org hosts: Gov Cloud and China org pages are accepted', () => {
+  for (const url of GOV_CN_URLS) {
+    const origin = new URL(url).origin;
+    assert.equal(orgOrigin(url), origin, url);
+    assert.equal(reportPath(url), `src/report.html?org=${encodeURIComponent(origin)}`, url);
+  }
+  assert.equal(cloudOf('acme.lightning.force.mil').id, 'gov');
+  assert.equal(cloudOf('acme.setup.sfcrmproducts.cn').id, 'china');
+  assert.equal(cloudOf('acme.lightning.force.com').id, 'commercial');
+});
+
+test('org hosts: .mil and .cn hosts that are not org pages are refused', () => {
+  for (const url of [
+    'https://login.sfcrmproducts.cn/',
+    'https://sfcrmproducts.cn/',
+    'https://www.salesforce.mil/',
+    'https://example.mil/',
+    'https://force.mil/',
+    'https://acme.my.salesforce.mil.example.com/',
+    'http://acme.my.salesforce.mil/',
+  ]) {
+    assert.equal(orgOrigin(url), null, url);
+  }
+});
+
+test('org hosts: My Domain, Setup and the My Domain host of a Lightning or Setup page, in every cloud', () => {
+  for (const h of ['demo.my.salesforce.com', 'demo--uat.sandbox.my.salesforce.com', 'demo.my.salesforce.mil', 'demo.my.sfcrmproducts.cn']) assert.ok(isMyDomainHost(h), h);
+  for (const h of ['demo.lightning.force.com', 'demo.my.salesforce-setup.com', 'demo.lightning.force.mil', 'demo.setup.sfcrmproducts.cn', 'help.salesforce.com']) assert.ok(!isMyDomainHost(h), h);
+  for (const h of ['demo.my.salesforce-setup.com', 'demo.my.salesforce-setup.mil', 'demo.setup.sfcrmproducts.cn']) assert.ok(isSetupHost(h), h);
+  for (const h of ['demo.my.salesforce.com', 'demo.lightning.sfcrmapps.cn', 'demo.my.sfcrmproducts.cn']) assert.ok(!isSetupHost(h), h);
+  const pairs = [
+    ['demo.lightning.force.com', 'demo.my.salesforce.com'],
+    ['demo--uat.sandbox.my.salesforce-setup.com', 'demo--uat.sandbox.my.salesforce.com'],
+    ['demo.lightning.force.mil', 'demo.my.salesforce.mil'],
+    ['demo.lightning.crmforce.mil', 'demo.my.salesforce.mil'],
+    ['demo.my.salesforce-setup.mil', 'demo.my.salesforce.mil'],
+    ['demo.lightning.sfcrmapps.cn', 'demo.my.sfcrmproducts.cn'],
+    ['demo--uat.sandbox.setup.sfcrmproducts.cn', 'demo--uat.sandbox.my.sfcrmproducts.cn'],
+    ['demo--c.vf.force.com', 'demo--c.vf.force.com'],
+  ];
+  for (const [page, api] of pairs) assert.equal(myDomainGuess(page), api, page);
+});
+
+test('org hosts: Gov Cloud and China hosts are optional permissions only, so current users are not asked again', () => {
+  assert.deepEqual([...manifest.optional_host_permissions].sort(), [...OPTIONAL_ORIGINS].sort());
+  const covers = (perm, page) => {
+    const p = /^https:\/\/\*(\.[^/]+)\/\*$/.exec(perm);
+    const q = /^https:\/\/\*(\.[^/]+)\/\*$/.exec(page);
+    return Boolean(p && q && q[1].endsWith(p[1]));
+  };
+  for (const page of OPTIONAL_ORG_PAGES) assert.ok(OPTIONAL_ORIGINS.some((perm) => covers(perm, page)), page);
+  for (const domain of ['.salesforce.mil', '.sfcrmproducts.cn']) assert.ok(OPTIONAL_ORIGINS.includes(`https://*${domain}/*`), `sid cookies on ${domain}`);
+  const required = [...manifest.host_permissions, ...manifest.content_scripts.flatMap((s) => s.matches)];
+  for (const perm of required) assert.ok(!/\.(mil|cn)\/\*$/.test(perm), perm);
+  assert.deepEqual(ALL_ORG_PAGES, [...ORG_PAGES, ...OPTIONAL_ORG_PAGES]);
+});

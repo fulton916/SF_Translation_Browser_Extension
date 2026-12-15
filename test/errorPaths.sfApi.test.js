@@ -93,3 +93,43 @@ test('getSession: a page with no sid cookie (a Salesforce site that is not an or
     assert.deepEqual(calls.getAll, [], url);
   }
 });
+
+// Issue #1: Gov Cloud (.mil) and China (.cn) pages look for the API cookie in their own cloud.
+test('getSession: a Gov Cloud Lightning page uses the .mil My Domain cookie of its org', async () => {
+  const calls = browser({
+    cookies: { 'demo.lightning.force.mil': `${ORG}!l` },
+    all: [
+      { domain: '.other.my.salesforce.mil', value: `${OTHER_ORG}!other` },
+      { domain: '.demo.my.salesforce.mil', value: `${ORG}!api` },
+    ],
+  });
+  assert.deepEqual(await getSession('https://demo.lightning.force.mil/lightning/page/home'), { host: 'demo.my.salesforce.mil', sid: `${ORG}!api` });
+  assert.deepEqual(calls.getAll, [{ name: 'sid', domain: 'salesforce.mil', secure: true }]);
+});
+
+test('getSession: a Gov Cloud My Domain page uses its own sid', async () => {
+  const calls = browser({ cookies: { 'demo.my.salesforce.mil': `${ORG}!own` } });
+  assert.deepEqual(await getSession('https://demo.my.salesforce.mil/001/o'), { host: 'demo.my.salesforce.mil', sid: `${ORG}!own` });
+  assert.deepEqual(calls.getAll, []);
+});
+
+test('getSession: a China Setup page uses the .cn My Domain cookie of its org', async () => {
+  const calls = browser({
+    cookies: { 'demo.setup.sfcrmproducts.cn': `${ORG}!s` },
+    all: [
+      { domain: '.demo.setup.sfcrmproducts.cn', value: `${ORG}!s` },
+      { domain: '.demo.my.sfcrmproducts.cn', value: `${ORG}!api` },
+    ],
+  });
+  assert.deepEqual(await getSession('https://demo.setup.sfcrmproducts.cn/lightning/setup/Home'), { host: 'demo.my.sfcrmproducts.cn', sid: `${ORG}!api` });
+  assert.deepEqual(calls.getAll, [{ name: 'sid', domain: 'sfcrmproducts.cn', secure: true }]);
+});
+
+test('getSession: with no cookie in the list, China and Gov Cloud Lightning pages fall back to their My Domain host', async () => {
+  const cn = browser({ cookies: { 'demo.lightning.sfcrmapps.cn': `${ORG}!l`, 'demo.my.sfcrmproducts.cn': `${ORG}!guessed` } });
+  assert.deepEqual(await getSession('https://demo.lightning.sfcrmapps.cn/'), { host: 'demo.my.sfcrmproducts.cn', sid: `${ORG}!guessed` });
+  assert.equal(cn.get[1].url, 'https://demo.my.sfcrmproducts.cn');
+  const gov = browser({ cookies: { 'demo.lightning.crmforce.mil': `${ORG}!l`, 'demo.my.salesforce.mil': `${ORG}!guessed` } });
+  assert.deepEqual(await getSession('https://demo.lightning.crmforce.mil/'), { host: 'demo.my.salesforce.mil', sid: `${ORG}!guessed` });
+  assert.equal(gov.get[1].url, 'https://demo.my.salesforce.mil');
+});

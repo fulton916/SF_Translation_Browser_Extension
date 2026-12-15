@@ -4,6 +4,7 @@
 import { PAGE_COMPONENT_KINDS, namespaceOf, personContactField } from './locator.js';
 import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
 import { workbenchLimit } from './workbenchLimits.js';
+import { CLOUDS, cloudOf, isMyDomainHost, myDomainGuess } from './hosts.js';
 
 // Salesforce API access from the extension service worker.
 // Session: reuse the browser's existing login (sid cookie), the same approach
@@ -31,18 +32,17 @@ export async function getSession(pageUrl) {
   if (!pageSid) {
     throw new SfError(401, 'No Salesforce session found in this tab. Log in, reload the page, and try again.');
   }
-  if (hostname.endsWith('.my.salesforce.com')) return { host: hostname, sid: pageSid.value };
+  if (isMyDomainHost(hostname)) return { host: hostname, sid: pageSid.value };
 
-  // Lightning (*.lightning.force.com) and Setup (*.my.salesforce-setup.com) cookies
-  // are not valid for the API. Find the My Domain cookie for the same org.
+  // Lightning (*.lightning.force.com) and Setup (*.my.salesforce-setup.com) cookies are not valid for the API.
+  // Find the My Domain cookie for the same org, in the page's own cloud (Gov Cloud .mil, China .cn: issue #1).
+  const cloud = cloudOf(hostname) || CLOUDS[0];
   const orgId = pageSid.value.split('!')[0];
-  const all = await chrome.cookies.getAll({ name: 'sid', domain: 'salesforce.com', secure: true });
-  const match = all.find((c) => c.domain.endsWith('.my.salesforce.com') && c.value.startsWith(orgId + '!'));
+  const all = await chrome.cookies.getAll({ name: 'sid', domain: cloud.cookieDomain, secure: true });
+  const match = all.find((c) => c.domain.endsWith(cloud.myDomain) && c.value.startsWith(orgId + '!'));
   if (match) return { host: match.domain.replace(/^\./, ''), sid: match.value };
 
-  const guess = hostname
-    .replace(/\.lightning\.force\.com$/, '.my.salesforce.com')
-    .replace(/\.my\.salesforce-setup\.com$/, '.my.salesforce.com');
+  const guess = myDomainGuess(hostname);
   const guessed = await chrome.cookies.get({ url: `https://${guess}`, name: 'sid' });
   if (guessed) return { host: guess, sid: guessed.value };
   throw new SfError(401, `Could not find an API session for ${hostname}. Open Setup once in this org, then retry.`);

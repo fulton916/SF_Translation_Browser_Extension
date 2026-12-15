@@ -13,7 +13,7 @@ import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
-import { ORG_PAGES as SF_PAGES, orgOrigin } from './hosts.js';
+import { ALL_ORG_PAGES as SF_PAGES, OPTIONAL_ORG_PAGES, OPTIONAL_ORIGINS, orgOrigin, isMyDomainHost } from './hosts.js';
 import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
 import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
 
@@ -40,6 +40,44 @@ const openPage = (path, fromTab) =>
     ...(fromTab?.windowId != null ? { windowId: fromTab.windowId } : {}),
     ...(fromTab?.index != null ? { index: fromTab.index + 1 } : {}),
   });
+
+/** True for a page on a My Domain host (x.my.salesforce.com, or its Gov Cloud or China form). */
+const isMyDomainPage = (url) => {
+  try {
+    const u = new URL(url || '');
+    return u.protocol === 'https:' && isMyDomainHost(u.hostname);
+  } catch {
+    return false;
+  }
+};
+
+// ---------- Gov Cloud and China pages (issue #1) ----------
+// Their hosts are optional_host_permissions: the toolbar popup asks for them. Once Chrome grants them, the
+// content scripts run there too (registered here: the manifest's content_scripts holds only commercial hosts).
+const OPTIONAL_SCRIPT_ID = 'sftl-optional-clouds';
+async function syncOptionalScripts() {
+  const granted = await chrome.permissions.contains({ origins: OPTIONAL_ORIGINS }).catch(() => false);
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [OPTIONAL_SCRIPT_ID] }).catch(() => []);
+  if (granted && !registered.length) {
+    await chrome.scripting.registerContentScripts([
+      { id: OPTIONAL_SCRIPT_ID, matches: OPTIONAL_ORG_PAGES, js: CONTENT_FILES, allFrames: true, runAt: 'document_idle' },
+    ]);
+    // Tabs already open get the scripts now, without a reload (content.js skips a live copy).
+    for (const t of await chrome.tabs.query({ url: OPTIONAL_ORG_PAGES })) {
+      chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES }).catch(() => {});
+    }
+    await log('info', 'setup', 'Gov Cloud and China pages turned on');
+  } else if (!granted && registered.length) {
+    await chrome.scripting.unregisterContentScripts({ ids: [OPTIONAL_SCRIPT_ID] });
+  }
+}
+const syncOptional = () => syncOptionalScripts().catch((e) => log('error', 'setup', `Gov Cloud and China pages: ${e.message}`));
+chrome.permissions.onAdded.addListener(syncOptional);
+chrome.permissions.onRemoved.addListener(syncOptional);
+chrome.runtime.onStartup.addListener(syncOptional);
+
+// The content scripts, the same files as manifest.json content_scripts.
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
 
 const MENU_SELECTION = 'sftl-selection';
 const MENU_ELEMENT = 'sftl-element';
@@ -97,6 +135,7 @@ async function devAfterReload() {
 
 chrome.runtime.onInstalled.addListener(() => {
   devAfterReload();
+  syncOptional();
   // Callbacks read lastError so a failure is logged, not listed as "Unchecked runtime.lastError".
   const checked = (what) => () => {
     const err = chrome.runtime.lastError;
@@ -410,7 +449,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------- "Check this page" (issue #82): every text of the page, looked up a few at a time ----------
 
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
 const pageChecks = new Map(); // tabId → the running check: { cancelled }
 const checkResults = textCache();
 
@@ -975,7 +1013,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       // Translations file (shared with the flows' translations) when the org has one and no master label matches.
       // Only for the text of a link on a Classic page (the file is large in a big org): a Links component shows on
       // the Home tab, and in the sidebar of every Classic page when the org shows custom sidebar components there.
-      const classicLink = (hints?.tags || []).includes('a') && (urls || []).some((u) => /^https:\/\/[^/]+\.my\.salesforce\.com\//.test(u || '') && !/\/lightning\//.test(u));
+      const classicLink = (hints?.tags || []).includes('a') && (urls || []).some((u) => isMyDomainPage(u) && !/\/lightning\//.test(u));
       const homeLinks = classicLink ? (orgIndex.buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace) : [];
       const isMasterButton = (orgIndex.buttons || []).some((b) => normalize(b.label) === needle);
       const none = Promise.resolve({ list: null, warning: null });

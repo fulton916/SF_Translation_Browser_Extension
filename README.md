@@ -570,7 +570,11 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
   Salesforce's text in the page, so the extension sees Chrome's translation, not Salesforce's. When you test
   another language, turn it off for Salesforce: Chrome's translate icon in the address bar → ⋮ → Never
   translate this site.
-- Gov Cloud (`.mil`) and China (`.sfcrmproducts.cn`) domains are not mapped yet (#26).
+- Government Cloud Plus - Defense (`.mil` hosts) and Salesforce on Alibaba Cloud (China: `.sfcrmapps.cn` and
+  `.sfcrmproducts.cn` hosts) work after one step: click the extension's toolbar button, then **Turn on for Gov
+  Cloud and China orgs**, and allow it in Chrome's prompt. Chrome asks for these hosts only when you click, so
+  users of other orgs are not asked. Government Cloud and Government Cloud Plus orgs on `.com` hosts need no step.
+  The host names come from Salesforce and Alibaba Cloud documents, not from a test in such an org.
 - Experience Cloud sites are not supported (different session).
 - Some Setup component names in Translation Workbench vary slightly by org edition. The panel says
   which to pick; if it is missing in your dropdown, check the nearest match.

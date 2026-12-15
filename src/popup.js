@@ -4,6 +4,7 @@
 // Toolbar popup: "Check this page" for this tab, the missing-translations report for its org, and the test log.
 
 import { reportPath } from './report.js';
+import { OPTIONAL_ORIGINS } from './hosts.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +35,27 @@ if (path) {
   for (const id of ['check', 'report']) {
     $(id).disabled = true;
     $(`${id}-note`).textContent = 'Open a Salesforce tab of the org first.';
+  }
+  // Gov Cloud (.mil) and China (.cn) hosts are optional (issue #1). Until Chrome grants them, this popup cannot
+  // read the address of such a tab, so it offers them here, where the other buttons need an org tab.
+  if (!(await chrome.permissions.contains({ origins: OPTIONAL_ORIGINS }))) {
+    $('clouds').hidden = false;
+    $('clouds').addEventListener('click', async () => {
+      // Chrome shows its prompt only from a click: request() is the first await in the handler.
+      let granted;
+      try {
+        granted = await chrome.permissions.request({ origins: OPTIONAL_ORIGINS });
+      } catch (e) {
+        $('clouds-note').textContent = e.message;
+        return;
+      }
+      if (!granted) {
+        $('clouds-note').textContent = 'Not turned on. Click again to allow it.';
+        return;
+      }
+      $('clouds').disabled = true;
+      $('clouds-note').textContent = 'Turned on. Right-click text on a Gov Cloud or China Salesforce page.';
+    });
   }
 }
 $('log').addEventListener('click', () => openNext('src/log.html', tab).then(() => window.close()));

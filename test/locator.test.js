@@ -764,3 +764,12 @@ test('older content.js without auraClasses: tags only, still same text', () => {
   const r = pathHit(runPath('Who draws the first sketch?', { hints: { tags: ['li', 'ol', 'div'] } }));
   assert.equal(r.confidence, 'exact');
 });
+
+test('isSetupPage: Gov Cloud and China Setup hosts and classic Setup pages (issue #1)', () => {
+  assert.equal(isSetupPage(['https://acme.setup.sfcrmproducts.cn/x']), true);
+  assert.equal(isSetupPage(['https://acme.my.salesforce-setup.mil/x']), true);
+  assert.equal(isSetupPage(['https://acme.my.sfcrmproducts.cn/_ui/common/i18n/RenameTabStageManager']), true);
+  assert.equal(isSetupPage(['https://acme.my.salesforce.mil/setup/forcecomHomepage.apexp']), true);
+  assert.equal(isSetupPage(['https://acme.lightning.sfcrmapps.cn/lightning/r/Account/001000000000001AAA/view']), false);
+  assert.equal(isSetupPage(['https://acme.my.sfcrmproducts.cn/001000000000001AAA']), false);
+});

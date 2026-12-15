@@ -16,6 +16,7 @@
     button:hover:not(:disabled) { background: var(--raised); }
     button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
     button:disabled { cursor: default; color: var(--muted); }
+    button[hidden] { display: none; }
     button strong { display: block; font-weight: 600; }
     small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
   </style>
@@ -30,6 +31,10 @@
     <button id="report">
       <strong>Missing translations report</strong>
       <small id="report-note">Every active language: what has no translation yet.</small>
+    </button>
+    <button id="clouds" hidden>
+      <strong>Turn on for Gov Cloud and China orgs</strong>
+      <small id="clouds-note">Lets this extension read Salesforce pages on .mil and .cn hosts.</small>
     </button>
     <button id="log">
       <strong>Test log</strong>

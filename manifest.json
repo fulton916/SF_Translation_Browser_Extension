@@ -9,6 +9,14 @@
     "https://*.salesforce.com/*",
     "https://*.salesforce-setup.com/*"
   ],
+  "optional_host_permissions": [
+    "https://*.salesforce.mil/*",
+    "https://*.sfcrmproducts.cn/*",
+    "https://*.force.mil/*",
+    "https://*.crmforce.mil/*",
+    "https://*.my.salesforce-setup.mil/*",
+    "https://*.sfcrmapps.cn/*"
+  ],
   "action": {
     "default_title": "SF Translation Locator: check this page, missing translations report and test log",
     "default_popup": "src/popup.html"
