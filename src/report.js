@@ -47,6 +47,8 @@ export const ITEM_TYPE = {
   TIMELINE: 'Timeline name', // Industries Timeline setups (issue #31)
   SPEC_TYPE: 'Product specification type', // Product Catalog Management (issue #27)
   EXPLANATION: 'Explanation message', // Decision Explainer message templates (issue #25)
+  ALERT_CATEGORY: 'Record alert category', // a record alert category's label and description (issue #28)
+  ALERT_TEMPLATE: 'Record alert template', // a record alert template's label, subject and description (issue #28)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
   BOT: 'Bot text', // a bot's, bot template's or bot block's dialog names and messages (issue #10)
   MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
@@ -604,6 +606,45 @@ export function explanationItems(templates, language) {
         goto: wb({ component: 'Explainability Message Template', row: t.Message }),
       };
     });
+}
+
+/**
+ * Record alert categories and templates (issue #28): one row per text and language, a category's label and
+ * description, a template's label, subject and description (an empty description has no row). `setup`: recordAlerts.js
+ * groupRecordAlerts; `parsed`: that language's parseRecordAlertTranslations, null when its file was not read (no rows
+ * then: a row needs its aspect, which only the file names). The label's row is named by the API name, the others
+ * "<API name>: Subject" and "<API name>: Description". Package items are left out.
+ */
+export function recordAlertItems(setup, parsed, language) {
+  if (!setup || !parsed) return [];
+  const TEXTS = {
+    category: [['label', 'MasterLabel', 'Field Label', null], ['description', 'Description', 'Description', 'Description']],
+    template: [['label', 'MasterLabel', 'Field Label', null], ['subject', 'Subject', 'Body', 'Subject'], ['description', 'Description', 'Description', 'Description']],
+  };
+  const rows = [];
+  for (const [kind, list, file] of [['category', setup.categories, parsed.categories], ['template', setup.templates, parsed.templates]]) {
+    const component = kind === 'category' ? 'Record Alert Category' : 'Record Alert Template';
+    for (const it of list || []) {
+      if (!it?.Id || !it.DeveloperName || it.NamespacePrefix) continue;
+      const tr = file?.[it.DeveloperName] || {};
+      for (const [field, masterField, aspect, suffix] of TEXTS[kind]) {
+        const master = it[masterField];
+        if (!master) continue;
+        rows.push({
+          language,
+          type: kind === 'category' ? ITEM_TYPE.ALERT_CATEGORY : ITEM_TYPE.ALERT_TEMPLATE,
+          object: null,
+          objectLabel: 'Record Alerts',
+          name: suffix ? `${it.DeveloperName}: ${suffix}` : it.DeveloperName,
+          master,
+          translated: !!tr[field],
+          translation: tr[field] || null,
+          goto: wb({ component, aspect, row: master, rows: [master, it.DeveloperName] }),
+        });
+      }
+    }
+  }
+  return rows;
 }
 
 // ---------- chatbots and messaging components (issue #10) ----------
