@@ -20,6 +20,8 @@ import {
   specTypeItems,
   explanationItems,
   verificationItems,
+  botItems,
+  componentItems,
   objectItems,
   recordNameMaster,
   tabItems,
@@ -32,6 +34,7 @@ import {
   renameKeyField,
 } from './report.js';
 import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
+import { loadReportChat } from './chatApi.js';
 
 /**
  * The org default language and the active Translation Workbench languages besides it.
@@ -223,17 +226,18 @@ export async function loadMissingTranslations(session, { only = null, onProgress
 
   // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
   // says how far each of them is.
-  const parts = { objects: '', files: '', sets: '' };
+  const parts = { objects: '', files: '', sets: '', chat: '' };
   const part = (key, text) => {
     parts[key] = text;
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
-  const [objectRows, fileRows, setRows] = await Promise.all([
+  const [objectRows, fileRows, setRows, chatRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets }),
     flowAndTabStage(stages, flowDefs, customTabs, apps),
     valueSetStage(stages, valueSets),
+    chatStage(stages),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
@@ -241,7 +245,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -373,6 +377,20 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
   part('files', '');
   return { tabs, apps: appRows, flows };
+}
+
+/**
+ * The rows of chatbot and messaging text (issue #10): every bot's, bot template's and bot block's dialog names and
+ * messages, and every messaging component's texts, of the org's own. One retrieve; an org without them reads only
+ * four short lists.
+ */
+async function chatStage({ session, codes, soft, warnings, part, pollMs }) {
+  part('chat', 'bot and messaging component translations');
+  const chat = await loadReportChat(session, codes, { pollMs }).catch(soft('Bot and messaging component text'));
+  part('chat', '');
+  if (!chat) return [];
+  if (chat.botsUnread) warnings.push(`Bot text not checked: ${chat.botsUnread}`);
+  return codes.flatMap((c) => [...chat.bots.flatMap((b) => botItems(b, c)), ...chat.components.flatMap((m) => componentItems(m, c))]);
 }
 
 /** The rows of the org's own global value sets. */

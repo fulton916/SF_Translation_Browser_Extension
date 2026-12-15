@@ -78,13 +78,24 @@ export function dialogGridRows(dialogXml) {
 /** The dialogs directly in a block of XML (a bot version, a template, a block version): [{ name, label, messages, rows }]. */
 const dialogsOf = (xml) => childBlocks(xml, 'botDialogs').map((d) => ({ name: ownValue(d, 'developerName'), label: ownValue(d, 'label'), messages: dialogMessages(d), rows: dialogGridRows(d) }));
 
-/** A Bot file (retrieve or readMetadata) → { label, versions: [{ name: 'v1', dialogs: [{ name, label, messages }] }] }. Pure. */
+/**
+ * A Bot file (retrieve or readMetadata) → { label, versions: [{ name: 'v1', languages: ['en_US', 'fr'], dialogs:
+ * [{ name, label, messages }] }] }. A version's languages (bot builder → Overview → Languages) are its nlpProviders
+ * (scratch org, Dec 2026: one per language, the primary one first). Pure.
+ */
 export function parseBot(xml) {
   return {
     label: ownValue(xml, 'label'),
-    versions: childBlocks(xml, 'botVersions').map((v) => ({ name: ownValue(v, 'fullName'), dialogs: dialogsOf(v) })),
+    versions: childBlocks(xml, 'botVersions').map((v) => ({
+      name: ownValue(v, 'fullName'),
+      languages: childBlocks(v, 'nlpProviders').map((p) => ownValue(p, 'language')).filter(Boolean),
+      dialogs: dialogsOf(v),
+    })),
   };
 }
+
+/** "en_US,fr" (a template's or block's conversationLanguages) → ['en_US', 'fr']. */
+const languageList = (s) => String(s || '').split(/[,;]/).map((x) => x.trim()).filter(Boolean);
 
 /** One language's texts of the dialogs in a Translations block: { Dialog_Name: { label, messages: { messageIdentifier: text } } }. */
 function dialogTranslations(xml) {
@@ -135,6 +146,8 @@ export function buildBot({ id, name, versionId, versionNumber }, files, dialogRo
     versionId,
     version: v.name || version,
     languages: translations.map(([l]) => l),
+    // The languages the bot talks in (its primary one too); [] when the file names none.
+    conversationLanguages: v.languages || [],
     dialogs: v.dialogs.map((d) => ({
       ...d,
       id: idOf.get(d.name) || null,
@@ -157,11 +170,17 @@ export const BOT_PARTS = {
   block: { type: 'BotBlock', file: (n) => `botBlocks/${n}.botBlock`, translations: 'botBlocks' },
 };
 
-/** A BotTemplate file → { label, versions: [{ name: null, dialogs }] }; a BotBlock file → one version per botBlockVersions. Pure. */
+/**
+ * A BotTemplate file → { label, versions: [{ name: null, languages, dialogs }] }; a BotBlock file → one version per
+ * botBlockVersions. languages: its conversationLanguages ("en_US,fr", Overview → Conversation Languages). Pure.
+ */
 export function parseBotPart(kind, xml) {
   const label = ownValue(xml, 'masterLabel');
-  if (kind === 'template') return { label, versions: [{ name: null, dialogs: dialogsOf(xml) }] };
-  return { label, versions: childBlocks(xml, 'botBlockVersions').map((v) => ({ name: ownValue(v, 'fullName'), dialogs: dialogsOf(v) })) };
+  if (kind === 'template') return { label, versions: [{ name: null, languages: languageList(ownValue(xml, 'conversationLanguages')), dialogs: dialogsOf(xml) }] };
+  return {
+    label,
+    versions: childBlocks(xml, 'botBlockVersions').map((v) => ({ name: ownValue(v, 'fullName'), languages: languageList(ownValue(v, 'conversationLanguages')), dialogs: dialogsOf(v) })),
+  };
 }
 
 /** A Translations file → one template's or block's dialogs in that language, by version name (a template: ''), or null. Pure. */
@@ -201,6 +220,7 @@ export function buildBotPart({ kind, id, name, versionId }, files, dialogRows = 
     versionId: versionId || null,
     version: v.name,
     languages: translations.map(([l]) => l),
+    conversationLanguages: v.languages || [],
     dialogs: v.dialogs.map((d) => ({
       ...d,
       id: idOf.get(d.name) || null,
@@ -382,3 +402,102 @@ export function loadMessagingComponents(session, { refresh = false } = {}) {
   return promise;
 }
 
+
+// ---------- the missing translations report (issue #10) ----------
+// Every bot, bot template, bot block and messaging component of the org, with the translations of the report's
+// languages, in one retrieve. The bot builder's address needs Ids the files lack: a bot's and its version's (SOQL),
+// a template's and a block's (listMetadata), a dialog's (ConversationDefinitionDialog), and a block's version: no
+// object holds it (BotBlockVersion is not in SOQL or the Tooling API, scratch org Dec 2026), so it is the ParentId
+// of the dialog rows that are the block's dialogs.
+
+/** listMetadata of one type: [{ fullName, id, namespacePrefix }]. An org without the type gives an error. */
+async function listMembers(session, type) {
+  const xml = await soapCall(session, 'metadata', '', `<s:listMetadata><s:queries><s:type>${type}</s:type></s:queries></s:listMetadata>`);
+  return xmlBlocks(xml, 'result')
+    .map((b) => ({ fullName: xmlValue(b, 'fullName'), id: xmlValue(b, 'id'), namespacePrefix: xmlValue(b, 'namespacePrefix') || null }))
+    .filter((r) => r.fullName && r.id);
+}
+
+/**
+ * The block version whose dialogs are the block's (dialog rows with a ParentId of a block version, 0xR…): its Id,
+ * or null when no version or more than one has every dialog of the block. Pure.
+ */
+export function blockVersionId(dialogNames, dialogRows) {
+  const byParent = new Map();
+  for (const r of dialogRows || []) {
+    if (!/^0xR/.test(r.ParentId || '')) continue;
+    if (!byParent.has(r.ParentId)) byParent.set(r.ParentId, new Set());
+    byParent.get(r.ParentId).add(r.DeveloperName);
+  }
+  if (!dialogNames.length) return null;
+  const fits = [...byParent].filter(([, names]) => dialogNames.every((n) => names.has(n)));
+  return fits.length === 1 ? fits[0][0] : null;
+}
+
+/**
+ * The report's chat texts from a retrieve and the Id reads: { bots: [buildBot or buildBotPart results, kind set],
+ * components: buildComponents }. `bots`: [{ fullName, id }] (listMetadata Bot); `versions`: BotVersion rows {
+ * Id, VersionNumber, Status, BotDefinitionId }; `templates`, `blocks`: listMetadata; `dialogRows`: every
+ * ConversationDefinitionDialog { Id, DeveloperName, ParentId }. A bot shows its active version, else its newest. Pure.
+ */
+export function buildReportChat({ files, bots = [], versions = [], templates = [], blocks = [], dialogRows = [] }) {
+  const out = [];
+  const rowsOf = (parentId) => (dialogRows || []).filter((r) => parentId && String(r.ParentId).slice(0, 15) === String(parentId).slice(0, 15));
+  for (const b of bots) {
+    const shown = pickBotVersion((versions || []).filter((v) => String(v.BotDefinitionId).slice(0, 15) === b.id.slice(0, 15)), null);
+    if (!shown) continue;
+    const bot = buildBot({ id: b.id, name: b.fullName, versionId: shown.Id, versionNumber: shown.VersionNumber }, files, rowsOf(shown.Id));
+    if (bot) out.push({ ...bot, kind: null });
+  }
+  for (const t of templates) {
+    const part = buildBotPart({ kind: 'template', id: t.id, name: t.fullName, versionId: null }, files, rowsOf(t.id));
+    if (part) out.push(part);
+  }
+  for (const k of blocks) {
+    const xml = [...files].find(([p]) => p === BOT_PARTS.block.file(k.fullName))?.[1];
+    if (xml == null) continue;
+    // The block's version (its newest, as a block has one, "Published"), then its dialog rows by that version's Id.
+    const v = parseBotPart('block', xml).versions.slice(-1)[0];
+    const versionId = blockVersionId((v?.dialogs || []).map((d) => d.name), dialogRows);
+    const part = buildBotPart({ kind: 'block', id: k.id, name: k.fullName, versionId }, files, rowsOf(versionId));
+    if (part) out.push(part);
+  }
+  return { bots: out, components: buildComponents(files) };
+}
+
+/**
+ * The org's own bots, bot templates, bot blocks and messaging components, with their translations into `codes`.
+ * Read fresh (the report's "Run again" shows what changed). An org without bots or messaging gives empty lists.
+ * Returns { bots, components } (buildReportChat), and botsUnread: why the bots' versions were not read, or null.
+ */
+export async function loadReportChat(session, codes, { pollMs } = {}) {
+  const none = () => [];
+  const own = (list) => list.filter((m) => !m.namespacePrefix);
+  // An org without the feature does not know the type: no members. Any other failure is passed on, so the report
+  // says what it did not check.
+  const unknownType = (e) => {
+    if (/not supported|INVALID_TYPE|Unknown type/i.test(`${e?.code || ''} ${e?.message || ''}`)) return [];
+    throw e;
+  };
+  const [bots, templates, blocks, comps] = await Promise.all(['Bot', 'BotTemplate', 'BotBlock', 'ConversationMessageDefinition'].map((t) => listMembers(session, t).then(own, unknownType)));
+  if (!bots.length && !templates.length && !blocks.length && !comps.length) return { bots: [], components: [] };
+  const names = (list) => list.map((m) => m.fullName);
+  let botsUnread = null;
+  const [files, versions, dialogRows] = await Promise.all([
+    retrieveFiles(session, { Bot: names(bots), BotTemplate: names(templates), BotBlock: names(blocks), ConversationMessageDefinition: names(comps), Translations: codes }, { pollMs }),
+    // A user who cannot read bot versions still gets the templates, blocks and messaging components.
+    bots.length
+      ? queryAll(session, 'SELECT Id, VersionNumber, Status, BotDefinitionId FROM BotVersion ORDER BY VersionNumber').catch((e) => {
+          if (e?.status === 401 || session.signal?.aborted) throw e;
+          botsUnread = e?.message || String(e);
+          return [];
+        })
+      : [],
+    bots.length || templates.length || blocks.length ? queryAll(session, 'SELECT Id, DeveloperName, ParentId FROM ConversationDefinitionDialog').catch(none) : [],
+  ]);
+  const chat = buildReportChat({ files, bots, versions, templates, blocks, dialogRows });
+  // A component's Id names it in Translation Workbench's list (content.js picks by Id, then by name).
+  const idOf = new Map(comps.map((c) => [c.fullName, c.id]));
+  for (const c of chat.components) c.id = idOf.get(c.name) || null;
+  return { ...chat, botsUnread };
+}

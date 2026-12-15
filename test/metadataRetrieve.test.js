@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
 import { retrieveFiles, unzipText } from '../src/metadataRetrieve.js';
 import { loadMissingTranslations } from '../src/reportApi.js';
+import { loadReportChat } from '../src/chatApi.js';
+import { readFileSync } from 'node:fs';
 import { ITEM_TYPE } from '../src/report.js';
 import { loadDescribe, loadOrgData } from '../src/sfApi.js';
 
@@ -265,4 +267,86 @@ test('progress: how many lists are read, then what is being read', async () => {
   await report({ files: null, options: { onProgress: (s) => steps.push(s) } });
   assert.ok(steps.includes('Reading custom labels, objects, tabs and apps… 0 of 17') && steps.includes('Reading custom labels, objects, tabs and apps… 17 of 17'));
   assert.ok(steps.some((s) => /tab and flow translations 3 of 3/.test(s)), steps.join(' | '));
+});
+
+// ---------- chatbot and messaging text (issue #10) ----------
+
+test('loadReportChat: four listMetadata calls, then one retrieve of the members named and the languages', async () => {
+  const fx = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
+  const members = {
+    Bot: [['SFTL_Helper', '0Xxcf000000CLn3CAG', '']],
+    BotTemplate: [['SFTL_Order_Template', '1qocf0000001KO5AAM', ''], ['pkg__Their_Template', '1qocf0000001KZZAAM', 'pkg']],
+    BotBlock: [],
+    ConversationMessageDefinition: [['SFTL_Widget_Picker', '1mdcf000000PrcDAAS', '']],
+  };
+  const bodies = [];
+  const queries = [];
+  globalThis.fetch = async (u, init = {}) => {
+    if (init.method !== 'POST') {
+      const url = decodeURIComponent(String(u));
+      queries.push(url);
+      const records = /FROM BotVersion/.test(url)
+        ? [{ Id: '0X9cf0000006CzNCAU', VersionNumber: 1, Status: 'Active', BotDefinitionId: '0Xxcf000000CLn3CAG' }]
+        : /FROM ConversationDefinitionDialog/.test(url)
+          ? [{ Id: '0Xdcf0000008BSvCAM', DeveloperName: 'Welcome', ParentId: '0X9cf0000006CzNCAU' }]
+          : [];
+      return { ok: true, json: async () => ({ records, done: true }) };
+    }
+    bodies.push(init.body);
+    const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)?.[1];
+    if (type) return soap((members[type] || []).map(([f, id, ns]) => `<result><fullName>${f}</fullName><id>${id}</id>${ns ? `<namespacePrefix>${ns}</namespacePrefix>` : ''}</result>`).join(''));
+    if (/<s:retrieve>/.test(init.body)) return soap(`<result><id>${ID}</id></result>`);
+    const files = {
+      'bots/SFTL_Helper.bot': fx('SFTL_Helper.bot'),
+      'botTemplates/SFTL_Order_Template.botTemplate': fx('SFTL_Order_Template.botTemplate'),
+      'conversationMessageDefinitions/SFTL_Widget_Picker.conversationMessageDefinition': fx('SFTL_Widget_Picker.conversationMessageDefinition'),
+      'translations/fr.translation': fx('fr.translation'),
+    };
+    return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>`);
+  };
+  const chat = await loadReportChat({ host: 'chat1.my.salesforce.com', sid: 's' }, ['fr', 'es'], { pollMs: 1 });
+  const retrieve = bodies.find((b) => /<s:retrieve>/.test(b));
+  // The package template is left out; a type with no members is not named.
+  assert.match(retrieve, /<s:members>SFTL_Helper<\/s:members><s:name>Bot<\/s:name>/);
+  assert.match(retrieve, /<s:members>SFTL_Order_Template<\/s:members><s:name>BotTemplate<\/s:name>/);
+  assert.match(retrieve, /<s:members>fr<\/s:members><s:members>es<\/s:members><s:name>Translations<\/s:name>/);
+  assert.doesNotMatch(retrieve, /pkg__|BotBlock/);
+  assert.deepEqual(chat.bots.map((b) => [b.name, b.versionId, b.dialogs[0].id]), [
+    ['SFTL_Helper', '0X9cf0000006CzNCAU', '0Xdcf0000008BSvCAM'],
+    ['SFTL_Order_Template', null, null],
+  ]);
+  assert.deepEqual(chat.components.map((c) => [c.name, c.id]), [['SFTL_Widget_Picker', '1mdcf000000PrcDAAS']]);
+  assert.equal(queries.length, 2);
+});
+
+test('loadReportChat: an org without bots or messaging (the types unknown) reads no files and gives empty lists', async () => {
+  const bodies = [];
+  globalThis.fetch = async (u, init = {}) => {
+    bodies.push(init.body);
+    return { ok: false, status: 500, text: async () => '<faultcode>sf:INVALID_TYPE</faultcode><faultstring>Unknown type</faultstring>' };
+  };
+  assert.deepEqual(await loadReportChat({ host: 'chat2.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 }), { bots: [], components: [] });
+  assert.equal(bodies.length, 4);
+});
+
+test('loadReportChat (review): a list that fails for another reason is passed on; a BotVersion read that fails keeps the components', async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => '<faultcode>sf:UNKNOWN_EXCEPTION</faultcode><faultstring>Timed out</faultstring>' });
+  await assert.rejects(loadReportChat({ host: 'chat3.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 }), /Timed out/);
+  const fx = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
+  globalThis.fetch = async (u, init = {}) => {
+    if (init.method !== 'POST') {
+      if (/FROM BotVersion/.test(decodeURIComponent(String(u)))) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'No access to BotVersion', errorCode: 'INSUFFICIENT_ACCESS' }]) };
+      return { ok: true, json: async () => ({ records: [], done: true }) };
+    }
+    const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)?.[1];
+    if (type === 'Bot') return soap('<result><fullName>SFTL_Helper</fullName><id>0Xxcf000000CLn3CAG</id></result>');
+    if (type === 'ConversationMessageDefinition') return soap('<result><fullName>SFTL_Widget_Picker</fullName><id>1mdcf000000PrcDAAS</id></result>');
+    if (type) return soap('');
+    if (/<s:retrieve>/.test(init.body)) return soap(`<result><id>${ID}</id></result>`);
+    const files = { 'bots/SFTL_Helper.bot': fx('SFTL_Helper.bot'), 'conversationMessageDefinitions/SFTL_Widget_Picker.conversationMessageDefinition': fx('SFTL_Widget_Picker.conversationMessageDefinition'), 'translations/fr.translation': fx('fr.translation') };
+    return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>`);
+  };
+  const chat = await loadReportChat({ host: 'chat4.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 });
+  assert.deepEqual([chat.bots.length, chat.components.length], [0, 1]);
+  assert.match(chat.botsUnread, /No access to BotVersion/);
 });
