@@ -268,7 +268,7 @@ To test a language, switch to it first (**Switch my language**), then check the 
 ### Edit a Translation Workbench translation in the panel
 
 1. On a Translation Workbench card (custom field label or help text, related list title, picklist value, record type,
-   action, validation message, lookup filter message, field set label, page layout section, custom tab, app, flow text), click **Edit translations**. The editor reads the
+   action, validation message, lookup filter message, field set label, custom button or link label, page layout section, custom tab, app, flow text), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
    Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
