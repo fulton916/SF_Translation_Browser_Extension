@@ -2207,7 +2207,8 @@
    */
   async function sendChange(sel) {
     const read = () => document.getElementById('com.salesforce.visualforce.ViewState')?.value ?? null;
-    const ok = await globalThis.sftlWait.answered(() => sel.dispatchEvent(new Event('change', { bubbles: true })), read);
+    // 8 s: answers came in 0.2 to 0.6 s for every list tried (dev org, Dec 2026); a list that gets none costs no more.
+    const ok = await globalThis.sftlWait.answered(() => sel.dispatchEvent(new Event('change', { bubbles: true })), read, { timeout: 8000 });
     if (!ok) logEvent('warn', 'auto-fill', 'No page answer after a list change', { list: (sel.id || '').split(':').pop(), value: sel.value });
     await quiet();
   }
