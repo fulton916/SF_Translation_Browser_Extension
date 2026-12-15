@@ -37,6 +37,12 @@ test('no page link next to Go to translation, except on a custom label', () => {
   assert.equal(pageLinkText({ url: null }), null);
 });
 
+test('no page link on an Owned by Salesforce card (Follow, Clone, Created By)', () => {
+  assert.equal(pageLinkText({ url: SETUP.objectDetails('Opportunity'), source: SOURCE.SALESFORCE }), null);
+  assert.equal(pageLinkText({ url: SETUP.objectFields('Opportunity'), source: SOURCE.SALESFORCE }), null);
+  assert.equal(pageLinkText({ url: SETUP.objectFields('Opportunity'), source: SOURCE.NOT_TRANSLATABLE }), 'Open Object Manager');
+});
+
 test('Go to translation opens the screen of the link it replaces', () => {
   assert.equal(buildGotoUrl({ page: 'workbench' }, 'fr').path, SETUP.workbench);
   assert.equal(buildGotoUrl({ page: 'override' }, 'fr').path, SETUP.override);
