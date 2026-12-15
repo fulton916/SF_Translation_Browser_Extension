@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../src/waitUntil.js';
 
-const { untilFound } = globalThis.sftlWait;
+const { untilFound, answered } = globalThis.sftlWait;
 
 // A fake clock: pause() advances time instead of sleeping.
 function fake() {
@@ -68,4 +68,42 @@ test('untilFound on the final run counts a hit only when ready', async () => {
   const f = fake();
   const r = await untilFound(async () => ['hit'], { timeout: 500, clock: f.clock, pause: f.pause, ready: () => false });
   assert.deepEqual(r, []);
+});
+
+// Issue #56: the next list change goes out only after the page applied the previous answer (its ViewState changed).
+test('answered sends once and waits until the page state changes', async () => {
+  const f = fake();
+  let state = 'vs1';
+  let sent = 0;
+  let polls = 0;
+  const ok = await answered(() => sent++, () => { if (++polls === 4) state = 'vs2'; return state; }, { clock: f.clock, pause: f.pause });
+  assert.equal(ok, true);
+  assert.equal(sent, 1);
+  assert.equal(state, 'vs2');
+  assert.ok(f.clock() > 0, 'it waited');
+});
+
+test('answered reads the state before it sends', async () => {
+  const f = fake();
+  let state = 'vs1';
+  // The send applies its answer at once (a fast page): no wait at all.
+  const ok = await answered(() => { state = 'vs2'; }, () => state, { clock: f.clock, pause: f.pause });
+  assert.equal(ok, true);
+  assert.equal(f.clock(), 0);
+});
+
+test('answered gives false after the timeout when no answer comes', async () => {
+  const f = fake();
+  const ok = await answered(() => {}, () => 'same', { timeout: 2000, clock: f.clock, pause: f.pause });
+  assert.equal(ok, false);
+  assert.ok(f.clock() >= 2000);
+});
+
+test('answered does not wait when the page has no state to watch', async () => {
+  const f = fake();
+  let sent = 0;
+  const ok = await answered(() => sent++, () => null, { clock: f.clock, pause: f.pause });
+  assert.equal(ok, true);
+  assert.equal(sent, 1);
+  assert.equal(f.clock(), 0);
 });
