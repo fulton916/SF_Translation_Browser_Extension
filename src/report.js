@@ -55,6 +55,7 @@ export const ITEM_TYPE = {
   DATA_CONNECTOR: 'Data connector text', // a Data Cloud data connector's, attribute's, option's or error's text (issue #24)
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
   REPORT_TYPE: 'Report type text', // a custom report type's name, description, section names and renamed columns (issue #7)
+  PROMPT: 'In-App Guidance text', // an In-App Guidance prompt's or walkthrough step's title, header, body and buttons (issue #9)
   BOT: 'Bot text', // a bot's, bot template's or bot block's dialog names and messages (issue #10)
   MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
 };
@@ -224,7 +225,27 @@ export function parseTranslations(body) {
     const b = qaBlocks.find((x) => text(x, 'name') === name && isLabel(x));
     return { name, label: b ? slot(b, 'label') : { master: null, translation: null } };
   });
-  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs'), quickActions, reportTypes: parseReportTypeTranslations(body) };
+  return { customTabs: named('customTabs'), customApplications: named('customApplications'), customPageWebLinks: named('customPageWebLinks'), pipelineInspMetricConfigs: named('pipelineInspMetricConfigs'), quickActions, reportTypes: parseReportTypeTranslations(body), prompts: parsePromptTranslations(body) };
+}
+
+// The texts of an In-App Guidance prompt version in a Translations record (issue #9), as PROMPT_TEXTS lists them.
+const PROMPT_TAGS = ['title', 'header', 'body', 'actionButtonLabel', 'dismissButtonLabel'];
+
+/**
+ * The In-App Guidance prompts of a Translations record (issue #9): [{ name, versions: [{ name, step, texts: { tag →
+ * translation or null } }] }]. A walkthrough has one promptVersions entry per step (<stepNumber>); a single prompt's
+ * has none (step null). Untranslated texts are left out of the entry, not kept as a comment (dev org, Dec 2026, German:
+ * <prompts><name>SFTL_Gadget_Tour</name><promptVersions><name>SFTL Gadget Tour</name><stepNumber>2</stepNumber>
+ * </promptVersions>…). The file lists prompts only when the retrieve names them (Prompt) too.
+ */
+export function parsePromptTranslations(body) {
+  return blocks(body, 'prompts').map((b) => ({
+    name: text(dropBlocks(b, ['promptVersions']), 'name'),
+    versions: blocks(b, 'promptVersions').map((v) => {
+      const step = text(v, 'stepNumber');
+      return { name: text(v, 'name'), step: step ? Number(step) : null, texts: Object.fromEntries(PROMPT_TAGS.map((t) => [t, slot(v, t)?.translation || null])) };
+    }),
+  }));
 }
 
 /**
@@ -682,6 +703,68 @@ export function reportTypeItems({ language, translation, names = [], masters = n
       for (const col of sec.columns || []) {
         const trCol = trSec.columns.find((c) => c.name === col);
         if (trCol) add('column', `${api}: Column ${col} (${sec.name})`, col, trCol.label, goto('CrtColumn', 'Custom Report Type Column', { row: col }, api), { section: sec.name, column: col });
+      }
+    }
+  }
+  return rows;
+}
+
+// Each text of a prompt version: its Translations tag, its PromptVersion field (sfApi loadPrompts), its Aspect on
+// Translation Workbench → Prompt Version (locator.js PROMPT_PARTS) and the row name's word for it.
+export const PROMPT_TEXTS = [
+  { tag: 'title', field: 'Title', aspect: 'Title', what: 'Title' },
+  { tag: 'header', field: 'Header', aspect: 'Header', what: 'Header' },
+  { tag: 'body', field: 'Body', aspect: 'Body', what: 'Body' },
+  { tag: 'actionButtonLabel', field: 'ActionButtonLabel', aspect: 'Action Button Label', what: 'Action button' },
+  { tag: 'dismissButtonLabel', field: 'DismissButtonLabel', aspect: 'Dismiss Button Label', what: 'Dismiss button' },
+];
+
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/**
+ * In-App Guidance prompt and walkthrough texts (issue #9): per prompt version (the newest of each step), its title,
+ * header, body, action button and dismiss button, one row per text with a master text and language. `prompts`: sfApi
+ * loadPrompts (master texts, newest versions); `translation`: parseTranslations of the language (null: not read, no
+ * rows). A prompt or step the file does not list has no rows: only the file says which text a translation is
+ * (PromptVersionLocalization names no field). Row names: "<API name>: Title", a walkthrough's "<API name>: Step 2
+ * Title". Each row carries `prompt` { name, version, step, tag } for Save. Package prompts are left out.
+ */
+export function promptItems({ language, translation, prompts }) {
+  if (!translation) return [];
+  const byName = new Map((translation.prompts || []).filter((p) => p.name).map((p) => [p.name, p]));
+  const rows = [];
+  for (const p of prompts || []) {
+    const tr = byName.get(p?.DeveloperName);
+    if (!tr || p.NamespacePrefix || !isOwnItem(p.DeveloperName)) continue;
+    const label = p.MasterLabel || p.DeveloperName;
+    for (const v of [...(p.versions || [])].sort((a, b) => (a.StepNumber ?? 0) - (b.StepNumber ?? 0))) {
+      const step = v.StepNumber ?? null;
+      // One entry per step: Salesforce refuses a prompt with two versions of one step (deploy, dev org, Dec 2026:
+      // "StepNumber fields in a walkthrough must range from 1 to the number of steps").
+      const trv = tr.versions.find((x) => x.step === step);
+      if (!trv) continue;
+      for (const t of PROMPT_TEXTS) {
+        const master = v[t.field];
+        if (!master) continue;
+        // Only the body is rich text: a title or button label such as "x < y" stays as it is.
+        const rich = t.tag === 'body';
+        const shown = rich ? htmlToText(master) : master;
+        const translationText = trv.texts[t.tag] || null;
+        const goto = { ...wb({ component: 'Prompt Version', aspect: t.aspect, row: cut(shown, 80), rows: [shown, master] }), ...(v.Id ? { rowId: v.Id } : {}) };
+        // Rows are named by their text, which can repeat ("Got it"): Go to translation finds the row by its Id.
+        if (rich) Object.assign(goto, { rowMatch: 'richText', rowLabel: cut(shown, 80) });
+        rows.push({
+          language,
+          type: ITEM_TYPE.PROMPT,
+          object: null,
+          objectLabel: step != null ? `Walkthrough: ${label}` : `In-App Guidance: ${label}`,
+          name: `${p.DeveloperName}: ${step != null ? `Step ${step} ` : ''}${t.what}`,
+          master: shown,
+          translated: !!translationText,
+          translation: translationText && rich ? htmlToText(translationText) : translationText,
+          prompt: { name: p.DeveloperName, version: trv.name || label, step, tag: t.tag },
+          goto,
+        });
       }
     }
   }

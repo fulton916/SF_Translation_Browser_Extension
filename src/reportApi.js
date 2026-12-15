@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadPipelineMetrics, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -34,6 +34,7 @@ import {
   globalActionItems,
   reportTypeItems,
   parseReportType,
+  promptItems,
   GLOBAL_ACTION_OBJECT,
   homeLinkItems,
   HOME_PAGE_OBJECT,
@@ -226,7 +227,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles, recordAlerts, workflowTaskObjects, dataConnectors, pipelineMetrics, reportTypes] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles, recordAlerts, workflowTaskObjects, dataConnectors, pipelineMetrics, reportTypes, prompts] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -290,6 +291,9 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     loadPipelineMetrics(session, { refresh: true }).catch(soft('Pipeline Inspection metric names')),
     // Custom report types of the org's own (issue #7): their texts are in the Translations files.
     loadOwnReportTypes(session).catch(soft('Report type texts')),
+    // In-App Guidance prompts and walkthroughs (issue #9): master texts here, translations in the Translations files.
+    // An org without In-App Guidance has none: an empty list, no warning.
+    loadPrompts(session, { refresh: true }).catch(soft('In-App Guidance texts')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
@@ -304,7 +308,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
-    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null),
+    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null, prompts),
     valueSetStage(stages, valueSets),
     chatStage(stages),
     standardValueSetStage(stages, standardSetFiles),
@@ -318,7 +322,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
   if (reportTypes?.salesforce.length) notes.push(`Report types Salesforce made and no one changed, left out: ${reportTypes.salesforce.length} (${reportTypes.salesforce.join(', ')}).`);
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, fileRows.prompts, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -398,14 +402,14 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
 
 /**
  * The rows of web tabs, apps, Classic home page custom links (issue #23), renamed Pipeline Inspection metrics (issue #8),
- * global quick actions (issue #5), custom report types (issue #7) and flow text: { tabs, apps, homeLinks, metrics,
- * globalActions, reportTypes, flows }.
+ * global quick actions (issue #5), custom report types (issue #7), In-App Guidance prompts (issue #9) and flow text:
+ * { tabs, apps, homeLinks, metrics, globalActions, reportTypes, prompts, flows }.
  * All are in the Translations file of each language, read only when the org has a web tab, an app, a home page link or
  * an active flow of its own; the org default's file only for web tabs, apps and home page links (their master text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null) {
+async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
   const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t));
   const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a));
   // Home page custom links (loadButtons: WebLink rows of the page CustomPageItem), package ones left out.
@@ -421,18 +425,20 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   // Custom report types (issue #7): a retrieve puts them in the Translations files only when it names them too, and
   // sends each ReportType file, which holds the master texts.
   const ownReportTypes = (reportTypeNames || []).filter((n) => API_NAME.test(n || '') && isOwnItem(n));
-  const none = { tabs: [], apps: [], homeLinks: [], metrics: [], globalActions: [], reportTypes: [], flows: [] };
+  // In-App Guidance prompts (issue #9): as report types, in the Translations files only when the retrieve names them.
+  const ownPrompts = (prompts || []).filter((p) => API_NAME.test(p?.DeveloperName || '') && !p.NamespacePrefix && isOwnItem(p.DeveloperName));
+  const none = { tabs: [], apps: [], homeLinks: [], metrics: [], globalActions: [], reportTypes: [], prompts: [], flows: [] };
   const withMaster = webTabs.length || ownApps.length || homeLinks.length;
-  const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length || metrics.length || globalActions.size || ownReportTypes.length ? codes : [];
-  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', homeLinks.length && 'home page custom links', metrics.length && 'Pipeline Inspection metric names', globalActions.size && 'global quick actions', ownReportTypes.length && 'report type texts', activeFlows.length && 'flow text'].filter(Boolean);
+  const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length || metrics.length || globalActions.size || ownReportTypes.length || ownPrompts.length ? codes : [];
+  const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', homeLinks.length && 'home page custom links', metrics.length && 'Pipeline Inspection metric names', globalActions.size && 'global quick actions', ownReportTypes.length && 'report type texts', ownPrompts.length && 'In-App Guidance texts', activeFlows.length && 'flow text'].filter(Boolean);
   const trWhat = what.join(', ').replace(/, ([^,]*)$/, ' and $1').replace(/^./, (c) => c.toUpperCase());
   if (!trNames.length) return none;
-  const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', metrics.length && 'metric', globalActions.size && 'global action', ownReportTypes.length && 'report type', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', metrics.length && 'metric', globalActions.size && 'global action', ownReportTypes.length && 'report type', ownPrompts.length && 'prompt', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   part('files', `${label} translations`);
   const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
   const files = await retrieveFiles(
     session,
-    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, CustomPageWebLink: homeLinks, PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: [...globalActions.keys()], ReportType: ownReportTypes, Flow: flowNames, Translations: trNames },
+    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, CustomPageWebLink: homeLinks, PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: [...globalActions.keys()], ReportType: ownReportTypes, Prompt: ownPrompts.map((p) => p.DeveloperName), Flow: flowNames, Translations: trNames },
     { pollMs }
   ).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -460,6 +466,7 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   // language's file, without the description.
   const reportTypeMasters = new Map(ownReportTypes.map((n) => [n, parseReportType(files.get(`reportTypes/${n}.reportType`))]).filter(([, m]) => m));
   const reportTypeRows = ownReportTypes.length ? codes.flatMap((c) => reportTypeItems({ language: c, translation: parseTranslations(xml[c]), names: ownReportTypes, masters: reportTypeMasters })) : [];
+  const promptRows = ownPrompts.length ? codes.flatMap((c) => promptItems({ language: c, translation: parseTranslations(xml[c]), prompts: ownPrompts })) : [];
   const master = withMaster ? parseTranslations(xml[orgDefault]) : null;
   for (const c of withMaster ? codes : []) {
     const translation = parseTranslations(xml[c]);
@@ -485,10 +492,14 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   const typesIn = (t) => new Set((t?.reportTypes || []).map((r) => r.name));
   const typeFiles = codes.filter((c) => xml[c] != null).map((c) => typesIn(parseTranslations(xml[c])));
   const typesAbsent = typeFiles.length ? ownReportTypes.filter((n) => typeFiles.some((names) => !names.has(n))) : [];
+  const promptsIn = (t) => new Set((t?.prompts || []).map((p) => p.name));
+  const promptFiles = codes.filter((c) => xml[c] != null).map((c) => promptsIn(parseTranslations(xml[c])));
+  const promptsAbsent = promptFiles.length ? ownPrompts.map((p) => p.DeveloperName).filter((n) => promptFiles.some((names) => !names.has(n))) : [];
+  if (promptsAbsent.length) warnings.push(`In-App Guidance prompts ${promptsAbsent.join(', ')} not checked: Salesforce left ${promptsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   if (typesAbsent.length) warnings.push(`Report types ${typesAbsent.join(', ')} not checked: Salesforce left ${typesAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
   part('files', '');
-  return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, globalActions: globalActionRows, reportTypes: reportTypeRows, flows };
+  return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, globalActions: globalActionRows, reportTypes: reportTypeRows, prompts: promptRows, flows };
 }
 
 /**

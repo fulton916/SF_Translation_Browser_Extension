@@ -42,6 +42,14 @@ export function workbenchSaveTarget(item) {
       if (r.part === 'column') return r.column === item.master ? ok({ kind: 'reportType', name: r.name, part: 'column', section: r.section, column: r.column }) : null;
       return null;
     }
+    case ITEM_TYPE.PROMPT: {
+      // report.js promptItems: `prompt` { name, version, step, tag }; the row is named after the prompt's API name.
+      const p = item.prompt;
+      if (!p || object || g.componentLabel !== 'Prompt Version' || !String(item.name).startsWith(`${p.name}: `)) return null;
+      if (typeof p.version !== 'string' || !p.version.trim() || (p.step != null && !Number.isInteger(p.step))) return null;
+      const t = ok({ kind: 'prompt', name: p.name, tag: p.tag });
+      return t && /^[a-zA-Z]+$/.test(p.tag) ? { ...t, version: p.version, step: p.step ?? null } : null;
+    }
     case ITEM_TYPE.FIELD_LABEL:
       return after && CUSTOM_FIELD.test(after) ? ok({ kind: 'fieldLabel', object, field: after }) : null;
     case ITEM_TYPE.HELP_TEXT:
