@@ -205,12 +205,12 @@ row per text and language. A bot shows its active version (else its newest). Row
 block talks in (bot builder → Overview → Languages or Conversation Languages): a language the bot does not have is not a missing
 translation. Its Object column is "Bot <name>: dialog <dialog>" (or "Bot template …", "Bot block …"). **Go to translation** opens the
 dialog's Dialog Translations tab in the bot builder and finds the row; pick the language in the builder's language list. A question's
-retry messages and choices are not listed. Bot text has no **Save**: it is translated in the bot builder, not Translation Workbench.
+retry messages and choices are not listed. Bot text has no **Save** here: use **Edit translations** on its card in the panel.
 
 **Messaging component text** (type "Messaging component text") is the name and each text (title, options) of the org's own messaging
 components (Setup → Messaging Components), one row per text and language: Translation Workbench → Messaging Component, then the
 component and "Messaging Component Name" or "Constant Values". A translation the same as the master text reads as missing: Salesforce
-returns an untranslated text with the master text. No **Save** yet; **Go to translation** opens the Workbench list. An org without
+returns an untranslated text with the master text. No **Save** here (**Edit translations** on its card in the panel saves it); **Go to translation** opens the Workbench list. An org without
 bots or messaging components adds no rows.
 
 The report lists missing translations by default. **Show** switches to translated items (with their translated text) or both.
@@ -298,7 +298,7 @@ To test a language, switch to it first (**Switch my language**), then check the 
 ### Edit a Translation Workbench translation in the panel
 
 1. On a Translation Workbench card (custom field label or help text, related list title, picklist value, record type,
-   action, validation message, lookup filter message, field set label, Apex sharing reason label, workflow task subject, custom button or link label, custom report type name, In-App Guidance prompt or walkthrough step text (title, header, body, action or dismiss button; not a package prompt), page layout section, custom tab, app, flow text), click **Edit translations**. The editor reads the
+   action, validation message, lookup filter message, field set label, Apex sharing reason label, workflow task subject, custom button or link label, custom report type name, In-App Guidance prompt or walkthrough step text (title, header, body, action or dismiss button; not a package prompt), page layout section, custom tab, app, flow text, bot dialog name or message, messaging component text), click **Edit translations**. The editor reads the
    item from the org and shows one box per active translation language. The org default language and inactive
    languages are not offered. A page layout section shows one set of boxes per page layout that has it.
    Picklist values cover custom fields, global value sets and standard picklists such as Lead Source or
@@ -309,6 +309,16 @@ To test a language, switch to it first (**Switch my language**), then check the 
    text or error message, a choice, a stage, a custom error message, the version label) saves the same way as the
    report's **Save** on that row. Salesforce keeps flow translations for a flow's newest version only, so a card of
    an older version (when a newer version is not active yet) keeps **Go to translation** only.
+   **Bot texts** (a dialog name or a message of a bot, bot template or bot block, on its card in the bot builder or
+   in a conversation) save in the org's Translations file, as the builder's Dialog Translations tab shows them. The
+   editor offers only the languages the bot talks in (bot builder → Overview → Languages or Conversation Languages);
+   a bot with one language has nothing to translate and no Edit. Salesforce keeps a message's translation only when
+   its dialog's name is translated in that language, so translate the dialog name first: the panel says so when it
+   is missing. A bot text has no **Remove** (no Translate page holds it): clear it on the Dialog Translations tab.
+   A question's retry messages and choices are not cards, and a package's bot keeps **Go to translation** only.
+   **Messaging component texts** (the component's name, title and options) save the same way; Salesforce wants the
+   component's name with each text, so a save sends its current translation along. Translate the component's name
+   first: the panel says so when it is missing.
 2. Type the translation and click **Save**. The count under the box shows the characters typed and the limit
    for that kind of text (see the table below). Save is off while the box is empty, unchanged or over the limit,
    and the message under the box names the limit. Only that one translation is saved: the other translations of the object
@@ -350,6 +360,7 @@ first.
 | Help text | 510 |
 | Validation error message | 765 |
 | Other flow texts (screen and component labels, help texts, error messages, buttons, choices) | 1000 |
+| Bot dialog name or message, messaging component name or text (the Translations file keeps 3000 and refuses more) | 3000 |
 | Prompt body | 4000 |
 
 ### Switch your Salesforce language

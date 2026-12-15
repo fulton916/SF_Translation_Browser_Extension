@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // Chatbot and messaging text (issue #140): an Einstein bot's dialogs and messages, and the org's messaging
-// components, with their translations. Read-only. Bot text is translated in the bot builder itself (language list
+// components, with their translations. The panel's Edit saves them through sfApi.js workbenchEntry (issue #16). Bot text is translated in the bot builder itself (language list
 // → Dialog Translations tab); Translation Workbench has no bot component (scratch org with Chatbot + LiveMessage,
 // Dec 2026). Messaging components are translated in Translation Workbench → Messaging Component.
 // Neither is readable with SOQL (bot messages are not on BotVersion; ConversationMessageDefinition is "not
@@ -55,6 +55,63 @@ export function dialogMessages(dialogXml) {
 }
 
 /**
+ * Where a message sits in its dialog, as its Translations entry must name it (issue #16): the steps around it, the
+ * outermost first, each { stepIdentifier, type }, and for a question's prompt its variable operation { type,
+ * variableOperationIdentifier } (`operation`). A step inside a Group step is inside that step's <botSteps>. Null when
+ * the dialog has no <botMessages> with that identifier, or a step on the way has no identifier. Pure.
+ */
+export function messagePath(dialogXml, messageId) {
+  const s = String(dialogXml || '');
+  const re = /<(\/?)((?:[\w-]+:)?[\w-]+)(?:\s[^>]*?)?(\/?)>/g;
+  const open = [];
+  for (let m; (m = re.exec(s)); ) {
+    const [whole, close, rawName, self] = m;
+    if (self) continue;
+    const name = rawName.replace(/^[\w-]+:/, '');
+    if (!close) {
+      open.push({ name, start: m.index + whole.length });
+      continue;
+    }
+    const o = open.pop();
+    if (!o || o.name !== 'botMessages' || xmlValue(s.slice(o.start, m.index), 'messageIdentifier') !== messageId) continue;
+    // The elements around this message: its steps and its question, read from each one's own text.
+    const blockOf = (e) => {
+      const end = closeOf(s, e);
+      return end < 0 ? '' : s.slice(e.start, end);
+    };
+    const steps = [];
+    let operation = null;
+    for (const e of open) {
+      if (e.name === 'botSteps') {
+        const b = blockOf(e);
+        const step = { stepIdentifier: ownValue(b, 'stepIdentifier'), type: ownValue(b, 'type') };
+        if (!step.stepIdentifier || !step.type) return null;
+        steps.push(step);
+      } else if (e.name === 'botVariableOperation') {
+        const b = blockOf(e);
+        operation = { type: ownValue(b, 'type'), variableOperationIdentifier: ownValue(b, 'variableOperationIdentifier') };
+        if (!operation.type || !operation.variableOperationIdentifier) return null;
+      } else if (e.name !== 'botDialogs') return null; // a message elsewhere (a retry, a condition) is not saved here
+    }
+    return steps.length ? { steps, operation } : null;
+  }
+  return null;
+}
+
+/** The index where the element opened at `e.start` closes (its own </name>, nested ones skipped), or -1. */
+function closeOf(s, e) {
+  const re = new RegExp(`<(/?)(?:[\\w-]+:)?${e.name}(?:\\s[^>]*?)?(/?)>`, 'g');
+  re.lastIndex = e.start;
+  let depth = 1;
+  for (let m; (m = re.exec(s)); ) {
+    if (m[2]) continue;
+    depth += m[1] ? -1 : 1;
+    if (!depth) return m.index;
+  }
+  return -1;
+}
+
+/**
  * The rows of a dialog on the builder's Dialog Translations tab after its Dialog row, in the tab's order (issue #2):
  * each message; for a question its prompt ("Question Bot Asks"), then its retry messages ("Retry #1"), then its
  * static choices ("Choice #1"). Ids: a message's messageIdentifier, a choice's "choice:" + its identifier. Seen live
@@ -76,7 +133,14 @@ export function dialogGridRows(dialogXml) {
 }
 
 /** The dialogs directly in a block of XML (a bot version, a template, a block version): [{ name, label, messages, rows }]. */
-const dialogsOf = (xml) => childBlocks(xml, 'botDialogs').map((d) => ({ name: ownValue(d, 'developerName'), label: ownValue(d, 'label'), messages: dialogMessages(d), rows: dialogGridRows(d) }));
+const dialogsOf = (xml) =>
+  childBlocks(xml, 'botDialogs').map((d) => ({
+    name: ownValue(d, 'developerName'),
+    label: ownValue(d, 'label'),
+    // path: where the panel's Edit saves the message's translation (issue #16).
+    messages: dialogMessages(d).map((m) => ({ ...m, path: messagePath(d, m.id) })),
+    rows: dialogGridRows(d),
+  }));
 
 /**
  * A Bot file (retrieve or readMetadata) → { label, versions: [{ name: 'v1', languages: ['en_US', 'fr'], dialogs:
@@ -230,6 +294,15 @@ export function buildBotPart({ kind, id, name, versionId }, files, dialogRows = 
 }
 
 const partListCache = new Map();
+
+/**
+ * Forgets what was read of the org's bots, bot templates, bot blocks and messaging components: after a save from
+ * the panel (issue #16) the next lookup reads their translations again.
+ */
+export function forgetChatCaches(host) {
+  for (const cache of [partCache, botCache]) for (const k of [...cache.keys()]) if (k.startsWith(`${host}|`)) cache.delete(k);
+  componentCache.delete(host);
+}
 
 /** listMetadata of a template or block type: [{ fullName, id }]. Cached 5 minutes. */
 function listBotParts(session, type, refresh) {

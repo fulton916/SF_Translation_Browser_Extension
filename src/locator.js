@@ -3239,6 +3239,18 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
     // rowCount: the rows the tab has for the dialog as saved; translations: this row's text in each language, to find
     // the row by it when the tab shows another number of rows.
     goto: botTextGoto(bot, d, part, message, index),
+    // What the panel's Edit saves (issue #16, workbenchEdit.js workbenchTarget): the text's place in the Translations
+    // file, and the languages the bot talks in (its primary one first).
+    chat: {
+      kind: bot.kind || 'bot',
+      name: bot.name,
+      version: bot.version || null,
+      dialog: d.name,
+      part: part === 'name' ? 'label' : 'message',
+      messageId: part === 'name' ? null : message.id || null,
+      path: part === 'name' ? null : message.path || null,
+      languages: bot.conversationLanguages || [],
+    },
     copy: shown,
     copyLabel: 'text',
     notes,
@@ -3355,6 +3367,9 @@ function messagingComponentResult(org, { c, part, constant, language }, confiden
   return {
     key: `msgcomp:${c.name}.${part === 'name' ? 'name' : constant.name}`,
     ...wb,
+    // What the panel's Edit saves (issue #16, workbenchEdit.js workbenchTarget): the component's name or one constant,
+    // with its primary text (Salesforce returns an untranslated constant with it).
+    messaging: { name: c.name, part: part === 'name' ? 'label' : 'constant', constant: part === 'name' ? null : constant.name, master: shown },
     confidence,
     title: `Messaging component ${c.label}`,
     subtitle: part === 'name' ? 'The name of this messaging component' : whatOf('this messaging component'),

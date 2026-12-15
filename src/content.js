@@ -1004,6 +1004,9 @@
   // ---------- Translation Workbench editor (issue #29): save through the Metadata API ----------
 
   const RENAME_EDIT_KINDS = new Set(['renamedObject', 'renamedField']);
+  // Kinds whose rows offer no Remove: Rename Tabs names (only the page's Reset clears one) and bot texts (issue #16:
+  // no Translate page holds them; the card's Go to translation opens the bot builder's row).
+  const NO_REMOVE_KINDS = new Set([...RENAME_EDIT_KINDS, 'botText']);
 
   /** Go to translation for a Rename Tabs name Salesforce takes only with more picked (issue #32): the page opens with `typed` filled in. */
   function renameFillButton(r, lang, typed) {
@@ -1073,7 +1076,7 @@
           max: item.max,
           tooLong: item.tooLong,
           // Rename Tabs names (issue #32): only the page's Reset clears one, and it clears the object's every name.
-          removable: item.values[lang.code] != null && !RENAME_EDIT_KINDS.has(item.target.kind),
+          removable: item.values[lang.code] != null && !NO_REMOVE_KINDS.has(item.target.kind),
           grammar: item.grammar?.[lang.code] || null,
           onRemove: (status, b) => guidedRemove(box, r, item, i, lang, status, b),
           send: (op, text) =>

@@ -12,13 +12,17 @@ import { forgetSectionTranslations, forgetFlowTranslations } from './orgIndex.js
 import { workbenchLimit } from './workbenchLimits.js';
 import { ITEM_TYPE, activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField, grammarLine } from './report.js';
 import { workbenchSaveTarget } from './reportSave.js';
+import { forgetChatCaches } from './chatApi.js';
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
+const BOT_WHAT = { bot: 'bot', template: 'bot template', block: 'bot block' };
 const CUSTOM_FIELD = /__c$/;
 // Kinds whose translations the org-wide search keeps per language (orgIndex.js): a save drops that copy.
 export const ORG_WIDE_KINDS = new Set(['layoutSection', 'fieldSet', 'sharingReason', 'workflowTask']);
 // WebLink.PageOrSobjectType values the panel does not save button labels for (issue #13): CustomPageItem is the
 // home page (no CustomObjectTranslation), and Activity, Task and Event buttons may be kept on Activity's file.
+// Bot and messaging component texts (issue #16): read by chatApi.js, cached there.
+const CHAT_KINDS = new Set(['botText', 'messagingComponent']);
 const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Event']);
 
 /**
@@ -33,11 +37,14 @@ const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Eve
  * reportType:Name__c (a custom report type's name, issue #14),
  * prompt:<PromptVersion Id>.<part> (an In-App Guidance prompt or walkthrough step text, issue #15: saved from the
  * card's `prompt` { name, version, step, tag }, as the report saves it),
- * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it).
+ * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it),
+ * msgcomp:<component>.name / msgcomp:<component>.<constant> (a messaging component's name or constant, issue #16: saved
+ * from the card's `messaging`). A bot's, bot template's or bot block's text card (Bot Builder, issue #16): botTarget.
  */
 export function workbenchTarget(r) {
   const g = r?.goto;
   if (g?.page === 'rename' && r.source === SOURCE.RENAME_TABS) return renameTarget(r);
+  if (g?.page === 'botTranslations' && r.source === SOURCE.BOT_BUILDER) return botTarget(r);
   if (!g || g.page !== 'workbench' || r.source !== SOURCE.WORKBENCH || typeof r.key !== 'string') return null;
   const [kind, rest = ''] = [r.key.slice(0, r.key.indexOf(':')), r.key.slice(r.key.indexOf(':') + 1)];
   const dot = rest.indexOf('.');
@@ -130,6 +137,15 @@ export function workbenchTarget(r) {
       const t = ok({ kind: 'prompt', name: p.name, tag: p.tag });
       return t && PROMPT_TAGS.has(p.tag) ? { ...t, version: p.version, step: p.step ?? null } : null;
     }
+    case 'msgcomp': {
+      // A messaging component's name or constant (issue #16): locator.js messagingComponentResult's `messaging`. A
+      // package's component keeps Go to translation.
+      const m = r.messaging;
+      if (!m || g.componentLabel !== 'Messaging Component' || !API.test(m.name || '') || m.name.includes('__') || typeof m.master !== 'string') return null;
+      const t = { kind: 'messagingComponent', name: m.name, master: m.master };
+      if (m.part === 'label') return { ...t, part: 'label' };
+      return m.part === 'constant' && /^Constants(\.[A-Za-z0-9_]+)+$/.test(m.constant || '') ? { ...t, part: 'constant', constant: m.constant } : null;
+    }
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
@@ -144,6 +160,33 @@ export function workbenchTarget(r) {
     default:
       return null;
   }
+}
+
+const BOT_STEP_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
+
+/**
+ * A bot's, bot template's or bot block's text card (issue #16): its dialog name or a message, saved in the
+ * Translations file (locator.js botTextResult's `chat`). A package's bot, a message whose place in the dialog is
+ * unknown, and a bot that talks in one language only keep Go to translation. `languages`: every language the bot
+ * talks in, its primary one too (the file's order does not say which is primary; the editor leaves out the org default
+ * language anyway); [] when the bot names none.
+ */
+function botTarget(r) {
+  const c = r.chat;
+  const api = (v) => typeof v === 'string' && API.test(v) && !v.includes('__');
+  if (!c || !['bot', 'template', 'block'].includes(c.kind) || !api(c.name) || !api(c.dialog)) return null;
+  if (c.kind !== 'template' && !api(c.version)) return null;
+  const langs = Array.isArray(c.languages) ? c.languages.filter((l) => typeof l === 'string') : [];
+  if (langs.length === 1) return null;
+  const base = { kind: 'botText', botKind: c.kind, name: c.name, version: c.kind === 'template' ? null : c.version, dialog: c.dialog, languages: langs };
+  if (c.part === 'label') return { ...base, part: 'label' };
+  const p = c.path;
+  if (c.part !== 'message' || typeof c.messageId !== 'string' || !BOT_STEP_ID.test(c.messageId) || !p || !Array.isArray(p.steps) || !p.steps.length) return null;
+  const okStep = (s) => BOT_STEP_ID.test(s?.stepIdentifier || '') && API.test(s?.type || '');
+  if (!p.steps.every(okStep)) return null;
+  const op = p.operation ? { type: p.operation.type, variableOperationIdentifier: p.operation.variableOperationIdentifier } : null;
+  if (op && !(API.test(op.type || '') && BOT_STEP_ID.test(op.variableOperationIdentifier || ''))) return null;
+  return { ...base, part: 'message', messageId: c.messageId, steps: p.steps.map((s) => ({ stepIdentifier: s.stepIdentifier, type: s.type })), operation: op };
 }
 
 /**
@@ -236,7 +279,12 @@ export async function loadWorkbenchEditor(session, target) {
     if (e?.code === 'INVALID_TYPE') throw new SfError(400, 'Translation Workbench is off in this org, so there are no translation languages.');
     throw e;
   });
-  const languages = activeLanguages(rows, org?.LanguageLocaleKey);
+  let languages = activeLanguages(rows, org?.LanguageLocaleKey);
+  // A bot's text is translated only into the languages the bot talks in (issue #16).
+  if (target.kind === 'botText' && target.languages?.length) {
+    languages = languages.filter((l) => target.languages.includes(l.code));
+    if (!languages.length) throw new SfError(404, `This ${BOT_WHAT[target.botKind] || 'bot'} talks in ${target.languages.join(', ')}, and Translation Workbench has none of them active. Setup → Translation Language Settings activates a language.`);
+  }
   if (!languages.length) return { languages, items: [] };
   let targets = [target];
   if (target.kind === 'standardValueSetValue' && !target.valueSet) {
@@ -295,6 +343,8 @@ export async function saveWorkbenchEdit(session, target, language, value) {
   if (ORG_WIDE_KINDS.has(target.kind)) forgetSectionTranslations(session.host, language);
   // The next lookup in that language finds the flow text by its new translation.
   if (target.kind === 'flowText') forgetFlowTranslations(session.host, language);
+  // The next lookup reads the bot or messaging component again, with the new text (issue #16).
+  if (CHAT_KINDS.has(target.kind)) forgetChatCaches(session.host);
   const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
   return { ...res, editor };
 }
@@ -324,5 +374,6 @@ export async function rereadAfterRemove(session, target, language) {
   forgetOrgCaches(session.host);
   if (ORG_WIDE_KINDS.has(target?.kind) && LANGUAGE.test(language || '')) forgetSectionTranslations(session.host, language);
   if (target?.kind === 'flowText' && LANGUAGE.test(language || '')) forgetFlowTranslations(session.host, language);
+  if (CHAT_KINDS.has(target?.kind)) forgetChatCaches(session.host);
   return loadWorkbenchEditor(session, target);
 }

@@ -1350,6 +1350,8 @@ export function workbenchEntry(target, language, value = '') {
       );
     case 'reportType': return reportTypeEntry(t, need, val, name, tr);
     case 'prompt': return promptEntry(t, need, val, name, tr);
+    case 'botText': return botTextEntry(t, val, tr);
+    case 'messagingComponent': return messagingComponentEntry(t, val, tr);
     case 'globalQuickAction': return need('name'), global('quickActions');
     case 'customTab': return need('name'), global('customTabs');
     case 'customApplication': return need('name'), global('customApplications');
@@ -1389,6 +1391,134 @@ function promptEntry(t, need, val, name, tr) {
     return v == null ? undefined : xmlValue(v, t.tag);
   };
   return tr(tag('prompts', name(t.name) + tag('promptVersions', version)), read);
+}
+
+// Bot texts (issue #16): a dialog's name or one of its messages, in a bot's version (`bots` → botVersions), a bot
+// template (`botTemplates`) or a bot block's version (`botBlocks` → botBlockVersions) of the Translations record.
+// Live in a scratch org (Dec 2026): upsertMetadata merges what is sent, so a dialog name sent alone keeps the
+// dialog's messages and the other dialogs. A message is kept only in a dialog whose name is translated in that
+// language: sent in a dialog without one (with or without an empty <label>), Salesforce answers success and keeps
+// nothing. So saveWorkbenchTranslation reads the dialog's name first (t.label, botDialogLabel) and sends it again.
+// A message sits in its steps as in the bot (each step's stepIdentifier and type, a question's variable operation):
+// Salesforce matches it by messageIdentifier. Schema order (alphabetical): a step's botMessages, botSteps,
+// botVariableOperation, stepIdentifier, type; a dialog's botSteps, developerName, label.
+const BOT_CONTAINERS = {
+  bot: { tag: 'bots', version: 'botVersions' },
+  template: { tag: 'botTemplates', version: null },
+  block: { tag: 'botBlocks', version: 'botBlockVersions' },
+};
+const BOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
+export const BOT_DIALOG_NAME_FIRST = "Salesforce keeps a bot message's translation only when its dialog's name is translated in that language. Translate the dialog name first, then the message.";
+
+/** The dialog block of a bot text target in a Translations record, or undefined when the record has none. */
+function botDialogBlock(record, t) {
+  const c = BOT_CONTAINERS[t.botKind];
+  const named = (blocks, tag, value, drop) => blocks.find((b) => xmlValue(dropBlocks(b, drop), tag) === value);
+  let scope = named(xmlBlocks(record || '', c.tag), 'fullName', t.name, [c.version || 'botDialogs']);
+  if (scope != null && c.version) scope = named(xmlBlocks(scope, c.version), 'fullName', t.version, ['botDialogs']);
+  return scope == null ? undefined : named(xmlBlocks(scope, 'botDialogs'), 'developerName', t.dialog, ['botSteps']);
+}
+
+/** The translated name of a bot text target's dialog in a Translations record, or null. */
+export function botDialogLabel(record, t) {
+  const d = botDialogBlock(record, t);
+  const v = d == null ? null : xmlValue(dropBlocks(d, ['botSteps']), 'label');
+  return v && v.trim() ? v : null;
+}
+
+/**
+ * The Translations entry of one bot text. `t`: { kind: 'botText', botKind: bot | template | block, name, version (a
+ * bot's "v1", a block's "Published"; a template has none), dialog (developerName), part: label | message, and for a
+ * message messageId, steps [{ stepIdentifier, type }] (outermost first), operation ({ type,
+ * variableOperationIdentifier } of a question's prompt, or null) and label (the dialog's translated name) }.
+ */
+function botTextEntry(t, val, tr) {
+  const c = BOT_CONTAINERS[t.botKind];
+  if (!c) throw new Error('This bot text cannot be saved.');
+  const api = (v, what) => {
+    if (typeof v !== 'string' || !API_NAME.test(v)) throw new Error(`Unexpected ${what} for a bot translation.`);
+    return escapeXml(v);
+  };
+  const id = (v, what) => {
+    if (typeof v !== 'string' || !BOT_ID.test(v)) throw new Error(`Unexpected ${what} for a bot translation.`);
+    return escapeXml(v);
+  };
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  const name = api(t.name, 'name');
+  const version = c.version ? api(t.version, 'version') : null;
+  const dialog = api(t.dialog, 'dialog');
+  let inner;
+  if (t.part === 'label') inner = tag('developerName', dialog) + val('label');
+  else if (t.part === 'message') {
+    if (!Array.isArray(t.steps) || !t.steps.length || t.steps.length > 20) throw new Error('Unexpected steps for a bot translation.');
+    if (t.label != null && typeof t.label !== 'string') throw new Error('Unexpected label for a bot translation.');
+    const op = t.operation;
+    let body = tag('botMessages', val('message') + tag('messageIdentifier', id(t.messageId, 'message')));
+    if (op) body = tag('botVariableOperation', body + tag('type', api(op.type, 'question type')) + tag('variableOperationIdentifier', id(op.variableOperationIdentifier, 'question')));
+    // The innermost step holds the message; each step around it holds the step inside it (<botSteps>).
+    for (const s of [...t.steps].reverse()) {
+      const own = tag('stepIdentifier', id(s?.stepIdentifier, 'step')) + tag('type', api(s?.type, 'step type'));
+      body = tag('botSteps', body + own);
+    }
+    inner = body + tag('developerName', dialog) + (t.label ? tag('label', escapeXml(t.label)) : '');
+  } else throw new Error('This bot text cannot be saved.');
+  let xml = tag('botDialogs', inner);
+  if (c.version) xml = tag(c.version, xml + tag('fullName', version));
+  xml = tag(c.tag, xml + tag('fullName', name));
+  const read = (x) => {
+    const d = botDialogBlock(x, t);
+    if (d == null) return undefined;
+    if (t.part === 'label') return xmlValue(dropBlocks(d, ['botSteps']), 'label');
+    const m = xmlBlocks(d, 'botMessages').find((b) => xmlValue(b, 'messageIdentifier') === t.messageId);
+    return m == null ? undefined : xmlValue(m, 'message');
+  };
+  return tr(xml, read);
+}
+
+// Messaging component texts (issue #16): the component's entry in the Translations record (`conversationMessage
+// Definitions`): its name (<label>) and each constant (<constantValueTranslations>, by its Translations name). Live
+// in a scratch org (Dec 2026): an entry without <label> is refused ("Required field is missing: label"); with it,
+// upsertMetadata merges (one constant sent keeps the others). So a constant's save reads the name's translation
+// first and sends it again (t.label); with none, it asks for the name first (MESSAGING_NAME_FIRST) rather than write the
+// component's own name as a translation no one typed. Salesforce returns an
+// untranslated constant with its primary text: a value equal to the primary text (t.master) is no translation.
+// Schema order: constantValueTranslations, label, name.
+
+export const MESSAGING_NAME_FIRST = "Salesforce saves a messaging component's text only together with the component's name in that language. Translate the component name first, then this text.";
+
+/** The translated name of a messaging component in a Translations record, or null. */
+export function messagingComponentLabel(record, name) {
+  const b = xmlBlocks(record || '', 'conversationMessageDefinitions').find((x) => xmlValue(dropBlocks(x, ['constantValueTranslations']), 'name') === name);
+  const v = b == null ? null : xmlValue(dropBlocks(b, ['constantValueTranslations']), 'label');
+  return v && v.trim() ? v : null;
+}
+
+/** `t`: { kind: 'messagingComponent', name, part: label | constant, constant (its Translations name), master (its primary text), label (the name's translation) }. */
+function messagingComponentEntry(t, val, tr) {
+  if (typeof t.name !== 'string' || !API_NAME.test(t.name)) throw new Error('Unexpected name for a messaging component translation.');
+  if (typeof t.master !== 'string') throw new Error('Unexpected text for a messaging component translation.');
+  const tag = (n, inner) => `<s:${n}>${inner}</s:${n}>`;
+  let inner;
+  if (t.part === 'label') inner = val('label');
+  else if (t.part === 'constant') {
+    if (typeof t.constant !== 'string' || !/^Constants(\.[A-Za-z0-9_]+)+$/.test(t.constant)) throw new Error('Unexpected constant for a messaging component translation.');
+    // The name's translation, read just before the save (no entry is sent without one).
+    const label = typeof t.label === 'string' && t.label ? t.label : null;
+    inner = tag('constantValueTranslations', tag('name', escapeXml(t.constant)) + val('value')) + (label ? tag('label', escapeXml(label)) : '');
+  } else throw new Error('This messaging component text cannot be saved.');
+  const read = (x) => {
+    const b = xmlBlocks(x, 'conversationMessageDefinitions').find((e) => xmlValue(dropBlocks(e, ['constantValueTranslations']), 'name') === t.name);
+    if (b == null) return undefined;
+    let v;
+    if (t.part === 'label') v = xmlValue(dropBlocks(b, ['constantValueTranslations']), 'label');
+    else {
+      const c = xmlBlocks(b, 'constantValueTranslations').find((e) => xmlValue(e, 'name') === t.constant);
+      if (c == null) return undefined;
+      v = xmlValue(c, 'value');
+    }
+    return v != null && v === t.master ? null : v;
+  };
+  return tr(tag('conversationMessageDefinitions', inner + tag('name', escapeXml(t.name))), read);
 }
 
 // Custom report type texts (issue #7): the report type's entry in the Translations record of a language
@@ -1511,7 +1641,12 @@ export const RENAME_KINDS = new Set(['renamedObject', 'renamedField']);
 // task subjects (their Comment translation, issue #20). A grouped save (reportImport.js) leaves them to that save.
 export const READ_FIRST_KINDS = new Set([...RENAME_KINDS, 'workflowTask']);
 /** Does the save of `target` read its record first? READ_FIRST_KINDS, and a report type's description (its label goes with it, issue #7). */
-export const readsFirst = (target) => READ_FIRST_KINDS.has(target?.kind) || (target?.kind === 'reportType' && target.part === 'description');
+export const readsFirst = (target) =>
+  READ_FIRST_KINDS.has(target?.kind) ||
+  (target?.kind === 'reportType' && target.part === 'description') ||
+  // A bot message goes with its dialog's name, a messaging component's constant with the component's name (issue #16).
+  (target?.kind === 'botText' && target.part === 'message') ||
+  (target?.kind === 'messagingComponent' && target.part === 'constant');
 
 export const REPORT_TYPE_NAME_FIRST = "Salesforce keeps a report type's description only when its name is translated in that language. Translate the name first, then the description.";
 
@@ -1669,6 +1804,14 @@ export async function saveWorkbenchTranslation(session, target, language, value)
     else if (target.kind === 'reportType') {
       const label = reportTypeLabel(record, target.name);
       if (!label) throw new SfError(400, REPORT_TYPE_NAME_FIRST);
+      target = { ...target, label };
+    } else if (target.kind === 'botText') {
+      const label = botDialogLabel(record, target);
+      if (!label) throw new SfError(400, BOT_DIALOG_NAME_FIRST);
+      target = { ...target, label };
+    } else if (target.kind === 'messagingComponent') {
+      const label = messagingComponentLabel(record, target.name);
+      if (!label) throw new SfError(400, MESSAGING_NAME_FIRST);
       target = { ...target, label };
     } else {
       const grammar = renameGrammar(record, target);
