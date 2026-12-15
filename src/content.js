@@ -1888,8 +1888,7 @@
       if (matches.length > 1) warnings.push(`${matches.length} packages use "${p.package}". Picked "${opt.text.trim()}"; if the row is missing, pick the other one.`);
       if (pk.value !== opt.value) {
         pk.value = opt.value;
-        pk.dispatchEvent(new Event('change', { bubbles: true }));
-        await quiet();
+        await sendChange(pk);
       }
     }
 
@@ -1930,7 +1929,9 @@
     }
     let objectListed = false;
     if (p.object) {
-      await waitFor(() => q('assocEntSelect') && q('assocEntSelect').options.length > 1, 8000).catch(() => null);
+      // Wait for the object itself: Apex Sharing Reason can list one object only, and waiting for a second option
+      // took 8 s (issue #56).
+      await waitFor(() => findOption(q('assocEntSelect'), [p.object], [p.objectLabel]), 8000).catch(() => null);
       objectListed = await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]);
       if (!objectListed) {
         warnings.push(`Object "${p.objectLabel || p.object}" is not listed for ${p.componentLabel}.`);
@@ -1951,8 +1952,7 @@
         else {
           if (!opts.some((o) => o.value === qa.value)) {
             qa.value = opts[0].value;
-            qa.dispatchEvent(new Event('change', { bubbles: true }));
-            await quiet();
+            await sendChange(qa);
           }
           if (opts.length > 1) warnings.push(`${opts.length} actions are named "${p.rows[0]}". Picked the first in Quick Action Selection; the other is in the same list.`);
         }
@@ -1983,7 +1983,7 @@
         await choose(q, 'messageDefCompSelect', [p.messageDefPart]);
       }
       if (p.object && !objectSet()) {
-        await waitFor(() => q('assocEntSelect') && q('assocEntSelect').options.length > 1, 5000).catch(() => null);
+        await waitFor(() => findOption(q('assocEntSelect'), [p.object], [p.objectLabel]), 5000).catch(() => null);
         await choose(q, 'assocEntSelect', [p.object], [p.objectLabel]);
       }
       if (p.aspect) await choose(q, 'aspectSelect', [p.aspect]);
@@ -2114,8 +2114,7 @@
       use(hit.sel);
       if (hit.sel.value !== hit.o.value) {
         hit.sel.value = hit.o.value;
-        hit.sel.dispatchEvent(new Event('change', { bubbles: true }));
-        await quiet();
+        await sendChange(hit.sel);
       }
       set.push(s.what);
     }
@@ -2178,19 +2177,40 @@
     const sel = q(suffix);
     if (!sel) return false;
     if (values.includes(sel.value)) return true;
-    if (!setSelect(sel, values, labels)) return false;
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    await quiet();
+    const opt = findOption(sel, values, labels);
+    if (!opt) return false;
+    // Already shown (picked by label: the Object list's values are key prefixes like "a00", not API names). A
+    // change sent anyway reloaded the grid for nothing (issue #56).
+    if (opt === sel.selectedOptions[0]) return true;
+    sel.value = opt.value;
+    await sendChange(sel);
     return true;
   }
 
-  function setSelect(sel, values, labels = []) {
-    if (!sel) return false;
+  function findOption(sel, values, labels = []) {
+    if (!sel) return null;
     const wantLabels = labels.filter(Boolean).map(norm);
-    const opt = [...sel.options].find((o) => values.includes(o.value)) || [...sel.options].find((o) => wantLabels.includes(norm(o.text)));
+    return [...sel.options].find((o) => values.includes(o.value)) || [...sel.options].find((o) => wantLabels.includes(norm(o.text))) || null;
+  }
+
+  function setSelect(sel, values, labels = []) {
+    const opt = findOption(sel, values, labels);
     if (!opt) return false;
     sel.value = opt.value;
     return true;
+  }
+
+  /**
+   * Tells the Translate page that a list changed, then waits until the page has applied its answer before the next
+   * change (sftlWait.answered: each answer replaces the page's ViewState value). Two changes sent together were
+   * handled out of order: the page stayed on Action under another Setup Component (dev org, French, issue #56).
+   */
+  async function sendChange(sel) {
+    const read = () => document.getElementById('com.salesforce.visualforce.ViewState')?.value ?? null;
+    // 8 s: answers came in 0.2 to 0.6 s for every list tried (dev org, Dec 2026); a list that gets none costs no more.
+    const ok = await globalThis.sftlWait.answered(() => sel.dispatchEvent(new Event('change', { bubbles: true })), read, { timeout: 8000 });
+    if (!ok) logEvent('warn', 'auto-fill', 'No page answer after a list change', { list: (sel.id || '').split(':').pop(), value: sel.value });
+    await quiet();
   }
 
   /** Picklist Value tree: expand the field's node, then find the value under it. Verified live (Nov 2026). */

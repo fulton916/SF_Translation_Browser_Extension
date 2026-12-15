@@ -28,5 +28,25 @@ globalThis.sftlWait = (() => {
     }
   }
 
-  return { untilFound };
+  /**
+   * Sends one change and waits until the page has applied its answer: read() (the page's ViewState value) differs
+   * from what it was before send(). The Translate page sends each list change as its own request and does not queue
+   * them: a component change sent while the language change was still out was handled in the old language, and the
+   * language answer, back last, put the Action filters back (dev org, French, issue #56). With no value to watch
+   * (read() gives null) it does not wait. Resolves true when the answer came, false on timeout.
+   */
+  async function answered(send, read, { timeout = 15000, pause, clock = Date.now, every = 100 } = {}) {
+    const wait = pause || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    const before = read();
+    send();
+    if (before == null) return true;
+    const stop = clock() + timeout;
+    for (;;) {
+      if (read() !== before) return true;
+      if (clock() >= stop) return false;
+      await wait(every);
+    }
+  }
+
+  return { untilFound, answered };
 })();
