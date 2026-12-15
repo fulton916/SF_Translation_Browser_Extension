@@ -147,6 +147,8 @@ const NOT_SCOPED = {
   [ITEM_TYPE.FIELD_SET]: 'The custom pages and components that show a field set decide who sees its label',
   // An Apex sharing reason shows in a record's sharing details (Reason column), issue #19.
   [ITEM_TYPE.SHARING_REASON]: "Who may open a record's sharing details decides who sees its sharing reasons",
+  // A workflow task's subject is copied into each task it creates (issue #20): who may see those tasks decides.
+  [ITEM_TYPE.WORKFLOW_TASK]: 'Who may see the tasks a workflow task creates decides who sees its subject',
   // Who runs a flow: the Run Flows permission, the flow's own access setting, and the pages and buttons that start it.
   [ITEM_TYPE.FLOW]: 'Flow access, the Run Flows permission and the pages that start a flow decide who sees its text',
   // The record pages that hold an Industries Timeline component, and their assignments, decide who sees its name (issue #31).

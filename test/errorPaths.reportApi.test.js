@@ -82,7 +82,7 @@ test('one failed query: a warning that names what was not checked, and the other
 
 test('one failed metadata read: a warning, and the items of the other reads are still reported', async () => {
   const cases = [
-    ['CustomObjectTranslation', 'Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, field sets, object tabs, and renamed standard objects and fields', ITEM_TYPE.FIELD_LABEL],
+    ['CustomObjectTranslation', 'Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, field sets, workflow task subjects, object tabs, and renamed standard objects and fields', ITEM_TYPE.FIELD_LABEL],
     ['Translations', 'Web tabs', ITEM_TYPE.TAB],
     ['GlobalValueSetTranslation', 'Global value set values', ITEM_TYPE.PICKLIST_VALUE],
   ];

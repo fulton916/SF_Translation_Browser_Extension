@@ -104,6 +104,7 @@ const orgIndex = {
   flows: [],
   buttons: [],
   fieldSets: [],
+  workflowTasks: [],
   // Shape of loadSharingReasons (dev org, issue #19).
   sharingReasons: [
     { object: 'SFTL_Widget__c', name: 'SFTL_Partner_Access', label: 'SFTL Partner Access' },
@@ -162,7 +163,7 @@ test('lookup viewing French: the translation shown finds the reason, with a note
 
 test('lookup: sharing reasons searched are named so; not read, Apex Sharing Reason is a place to check', () => {
   const searched = run('zzqx nothing here', org, RECORD_PAGE);
-  assert.match(searched.notFoundHelp[0], /field sets and Apex sharing reasons of the whole org\.$/);
+  assert.match(searched.notFoundHelp[0], /field sets, Apex sharing reasons and workflow task subjects of the whole org\.$/);
   assert.doesNotMatch(searched.notFoundHelp[1], /Apex Sharing Reason/);
   const unread = run('zzqx nothing here', { ...org, orgIndex: { ...orgIndex, sharingReasons: null } }, RECORD_PAGE);
   assert.doesNotMatch(unread.notFoundHelp[0], /Apex sharing reasons/);

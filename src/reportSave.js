@@ -72,6 +72,8 @@ export function workbenchSaveTarget(item) {
       return after ? ok({ kind: 'fieldSet', object, name: after }) : null;
     case ITEM_TYPE.SHARING_REASON:
       return after ? ok({ kind: 'sharingReason', object, name: after }) : null;
+    case ITEM_TYPE.WORKFLOW_TASK:
+      return after ? ok({ kind: 'workflowTask', object, name: after }) : null;
     case ITEM_TYPE.LAYOUT_SECTION:
       return after && item.layout && after === `${item.layout}: ${item.master}` ? ok({ kind: 'layoutSection', object, layout: item.layout, section: item.master }) : null;
     case ITEM_TYPE.TAB:

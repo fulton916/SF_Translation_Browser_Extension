@@ -40,6 +40,7 @@ export const ITEM_TYPE = {
   BUTTON_LINK: 'Button or link',
   FIELD_SET: 'Field set label', // a field set's label (issue #18): custom pages and components show it
   SHARING_REASON: 'Apex sharing reason', // a custom object's sharing reason (issue #19): a record's sharing details show it
+  WORKFLOW_TASK: 'Workflow task subject', // a workflow task's subject (issue #20): the tasks it creates get it, in their assignee's language
   TAB: 'Tab',
   APP: 'App', // a Lightning or Classic app's name (Translations "customApplications", issue #4)
   RENAMED: 'Rename Tabs and Labels', // a renamed standard object or field (issue #83)
@@ -191,6 +192,9 @@ export function parseObjectTranslation(body) {
     // Apex sharing reasons (issue #19), named without "__c" (dev org: <name>SFTL_Partner_Access</name>); untranslated,
     // the label holds the master label as a comment, as for field sets.
     sharingReasons: blocks(body, 'sharingReasons').map((b) => ({ name: text(b, 'name'), label: slot(b, 'label') })),
+    // Workflow tasks (issue #20, dev org: <workflowTasks><description/><name>SFTL_Review_Widget</name><subject/>);
+    // untranslated, the subject holds the master subject as a comment.
+    workflowTasks: blocks(body, 'workflowTasks').map((b) => ({ name: text(b, 'name'), subject: slot(b, 'subject') })),
   };
 }
 
@@ -245,7 +249,7 @@ export const isOwnItem = (apiName) => !namespaceOf(apiName);
 
 /**
  * Field labels and help texts, related list labels, picklist values, record types, validation messages, layout
- * sections, quick actions, buttons and links, field sets, Apex sharing reasons of one object, and its tab (custom objects with a tab). `translation`/`master`: parseObjectTranslation of "<object>-<language>" and of
+ * sections, quick actions, buttons and links, field sets, Apex sharing reasons, workflow task subjects of one object, and its tab (custom objects with a tab). `translation`/`master`: parseObjectTranslation of "<object>-<language>" and of
  * "<object>-<org default>" (the master texts, as comments). `objectLabel`: the object's label for display.
  * `actions`: Map of "Object.Name" → label, the quick actions with a label of their own; others show a Salesforce
  * standard label (Case.LogACall), which Translation Workbench does not list. `buttonLabels`: Map of "Object.Name" →
@@ -375,6 +379,13 @@ export function objectItems({ object, objectLabel = null, language, translation,
     if (!sr.name || !sr.label || !isOwnItem(sr.name)) continue;
     const srMaster = master?.sharingReasons?.find((x) => x.name === sr.name)?.label?.master || sr.label.master || sr.name;
     out.push(item(ITEM_TYPE.SHARING_REASON, `${object}.${sr.name}`, srMaster, sr.label, wb({ component: 'Apex Sharing Reason', object, objectLabel: label, row: srMaster, rows: [srMaster] })));
+  }
+  // Workflow task subjects (issue #20): Translate → Workflow Task → the object → Aspect Subject lists one row per
+  // task, its master subject (dev org, Dec 2026). The task's Comment (the other aspect) is not listed here.
+  for (const wt of translation.workflowTasks || []) {
+    if (!wt.name || !wt.subject || !isOwnItem(wt.name)) continue;
+    const wtMaster = master?.workflowTasks?.find((x) => x.name === wt.name)?.subject?.master || wt.subject.master || wt.name;
+    out.push(item(ITEM_TYPE.WORKFLOW_TASK, `${object}.${wt.name}`, wtMaster, wt.subject, wb({ component: 'Workflow Task', object, objectLabel: label, aspect: 'Subject', row: wtMaster, rows: [wtMaster] })));
   }
   // A custom object's Name field label (issue #11): Rename Tabs and Labels → Custom Tabs → Edit shows it as
   // "Record Name" on the object's own page, as the lookup card does (locator.js fieldLabelResult). Objects without

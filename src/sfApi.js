@@ -1070,6 +1070,17 @@ export function parseSharingReasonTranslations(xml) {
     .filter((s) => s.name && s.label);
 }
 
+/**
+ * Workflow task subjects in a CustomObjectTranslation (issue #20): [{ name, subject }], the translated ones only.
+ * Untranslated, the subject holds the master subject as a comment (dev org: `<workflowTasks><description><!-- … -->
+ * </description><name>SFTL_Review_Widget</name><subject><!-- SFTL Review the widget --></subject></workflowTasks>`).
+ */
+export function parseWorkflowTaskTranslations(xml) {
+  return xmlBlocks(xml, 'workflowTasks')
+    .map((b) => ({ name: xmlValue(b, 'name'), subject: (xmlValue(b, 'subject') || '').trim() || null }))
+    .filter((w) => w.name && w.subject);
+}
+
 /** Validation rule messages in a CustomObjectTranslation: [{ name, errorMessage }]. */
 export function parseValidationTranslations(xml) {
   return xmlBlocks(xml, 'validationRules')
@@ -1244,7 +1255,7 @@ export const WORKBENCH_MESSAGES = {
 /**
  * Where one translation lives. `kind` and its names:
  * fieldLabel / fieldHelp / relationshipLabel { object, field }, picklistValue { object, field, value (master label) },
- * recordType / quickAction / validationRule / webLink / fieldSet / sharingReason { object, name }, layoutSection { object, layout, section },
+ * recordType / quickAction / validationRule / webLink / fieldSet / sharingReason / workflowTask (its subject) { object, name }, layoutSection { object, layout, section },
  * lookupFilter { object, field, tag: errorMessage | informationalMessage },
  * globalQuickAction / customTab / customApplication { name } (these live in the Translations record),
  * globalValueSetValue / standardValueSetValue { valueSet (API name), value (master label) }.
@@ -1299,6 +1310,15 @@ export function workbenchEntry(target, language, value = '') {
     case 'fieldSet': return need('object', 'name'), item('fieldSets', 'label');
     // Issue #19: named without "__c" in the file (dev org: SFTL_Partner_Access for SFTL_Partner_Access__c).
     case 'sharingReason': return need('object', 'name'), item('sharingReasons', 'label');
+    case 'workflowTask': {
+      // Issue #20: the subject, after <name> (schema order: description, name, subject). Salesforce replaces the
+      // task's whole entry: a subject sent alone clears its Comment translation (dev org, Dec 2026). So
+      // saveWorkbenchTranslation reads the Comment first (t.description) and sends it again.
+      need('object', 'name');
+      if (t.description != null && typeof t.description !== 'string') throw new Error('Unexpected description for a Workbench translation.');
+      const keep = t.description ? `<s:description>${escapeXml(t.description)}</s:description>` : '';
+      return cot(`<s:workflowTasks>${keep}${name(t.name)}${val('subject')}</s:workflowTasks>`, (x) => own(named(xmlBlocks(x, 'workflowTasks'), t.name), 'subject'));
+    }
     case 'validationRule': return need('object', 'name'), item('validationRules', 'errorMessage');
     case 'lookupFilter': {
       // Issue #17: <fields><lookupFilter><errorMessage/><informationalMessage/></lookupFilter><name/></fields>.
@@ -1407,6 +1427,16 @@ function flowTextEntry(t, val, tr) {
 // Reset link on Rename Tabs and Labels does.
 
 export const RENAME_KINDS = new Set(['renamedObject', 'renamedField']);
+// Kinds whose save reads the record first (saveWorkbenchTranslation): Rename Tabs names (their grammar) and workflow
+// task subjects (their Comment translation, issue #20). A grouped save (reportImport.js) leaves them to that save.
+export const READ_FIRST_KINDS = new Set([...RENAME_KINDS, 'workflowTask']);
+
+/** The Comment translation of a workflow task in a CustomObjectTranslation record (issue #20); null when it has none. */
+export function workflowTaskComment(record, name) {
+  const b = xmlBlocks(record || '', 'workflowTasks').find((x) => xmlValue(x, 'name') === name);
+  const v = b == null ? null : xmlValue(b, 'description');
+  return v && v.trim() ? v : null;
+}
 const RENAME_KEY = /^[a-z][a-z0-9_]*$/;
 
 /** The name forms of a Rename Tabs target in a record: the object's own (top level), or its field entry's. */
@@ -1541,15 +1571,20 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   const limit = workbenchLimit(target);
   if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');
   if (text.length > limit.max) throw new Error(limit.message);
-  if (RENAME_KINDS.has(target?.kind)) {
-    // The language's gender and article go with the name (renameGrammar), read fresh.
+  if (READ_FIRST_KINDS.has(target?.kind)) {
+    // A Rename Tabs name: the language's gender and article go with the name (renameGrammar), read fresh. A workflow
+    // task subject: its Comment translation goes with it, or Salesforce clears it (issue #20).
     const probe = workbenchEntry(target, language);
     const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${probe.type}</s:type><s:fullNames>${escapeXml(probe.fullName)}</s:fullNames></s:readMetadata>`).catch((err) => {
       throw asWorkbenchError(err);
     });
-    const grammar = renameGrammar(xmlBlocks(xml, 'records')[0] || '', target);
-    if (target.kind === 'renamedObject' && !grammar.other) throw new SfError(400, WORKBENCH_MESSAGES.renameFirst, RENAME_FIRST);
-    target = { ...target, grammar };
+    const record = xmlBlocks(xml, 'records')[0] || '';
+    if (target.kind === 'workflowTask') target = { ...target, description: workflowTaskComment(record, target.name) };
+    else {
+      const grammar = renameGrammar(record, target);
+      if (target.kind === 'renamedObject' && !grammar.other) throw new SfError(400, WORKBENCH_MESSAGES.renameFirst, RENAME_FIRST);
+      target = { ...target, grammar };
+    }
   }
   const e = workbenchEntry(target, language, text);
   try {
