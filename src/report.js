@@ -739,16 +739,20 @@ export function promptItems({ language, translation, prompts }) {
     const label = p.MasterLabel || p.DeveloperName;
     for (const v of [...(p.versions || [])].sort((a, b) => (a.StepNumber ?? 0) - (b.StepNumber ?? 0))) {
       const step = v.StepNumber ?? null;
+      // One entry per step: Salesforce refuses a prompt with two versions of one step (deploy, dev org, Dec 2026:
+      // "StepNumber fields in a walkthrough must range from 1 to the number of steps").
       const trv = tr.versions.find((x) => x.step === step);
       if (!trv) continue;
       for (const t of PROMPT_TEXTS) {
         const master = v[t.field];
         if (!master) continue;
-        const shown = htmlToText(master);
+        // Only the body is rich text: a title or button label such as "x < y" stays as it is.
+        const rich = t.tag === 'body';
+        const shown = rich ? htmlToText(master) : master;
         const translationText = trv.texts[t.tag] || null;
         const goto = { ...wb({ component: 'Prompt Version', aspect: t.aspect, row: cut(shown, 80), rows: [shown, master] }), ...(v.Id ? { rowId: v.Id } : {}) };
         // Rows are named by their text, which can repeat ("Got it"): Go to translation finds the row by its Id.
-        if (t.tag === 'body') Object.assign(goto, { rowMatch: 'richText', rowLabel: cut(shown, 80) });
+        if (rich) Object.assign(goto, { rowMatch: 'richText', rowLabel: cut(shown, 80) });
         rows.push({
           language,
           type: ITEM_TYPE.PROMPT,
@@ -757,7 +761,7 @@ export function promptItems({ language, translation, prompts }) {
           name: `${p.DeveloperName}: ${step != null ? `Step ${step} ` : ''}${t.what}`,
           master: shown,
           translated: !!translationText,
-          translation: translationText ? htmlToText(translationText) : null,
+          translation: translationText && rich ? htmlToText(translationText) : translationText,
           prompt: { name: p.DeveloperName, version: trv.name || label, step, tag: t.tag },
           goto,
         });

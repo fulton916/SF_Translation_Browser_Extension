@@ -96,6 +96,16 @@ test('report: a prompt or step the file does not list has no rows; no file, no r
   assert.deepEqual(rowsOf('de', DE_NEW, []), []);
 });
 
+test('report: only the body is rich text; a title or button with "<" stays as it is', () => {
+  const lt = [{ ...PROMPTS[0], versions: [{ ...PROMPTS[0].versions[0], Title: 'Score < 10 & up', DismissButtonLabel: 'OK <3' }] }];
+  const fr = '<prompts><name>SFTL_Floating_Tip</name><promptVersions><dismissButtonLabel>OK &lt;3</dismissButtonLabel><name>SFTL Floating Tip</name><title>Score &lt; 10</title></promptVersions></prompts>';
+  const rows = rowsOf('fr', fr, lt);
+  assert.deepEqual(rows.filter((r) => r.prompt.tag !== 'body' && r.prompt.tag !== 'actionButtonLabel').map((r) => [r.master, r.translation, r.goto.rows[0]]), [
+    ['Score < 10 & up', 'Score < 10', 'Score < 10 & up'],
+    ['OK <3', 'OK <3', 'OK <3'],
+  ]);
+});
+
 test('Go to translation: Prompt Version, the aspect, the row by its Id; the body matched as rich text', () => {
   const rows = rowsOf('de', DE_NEW);
   const g = (r) => [r.goto.page, r.goto.component, r.goto.componentLabel, r.goto.aspect, r.goto.rowId, r.goto.rowMatch || null];
