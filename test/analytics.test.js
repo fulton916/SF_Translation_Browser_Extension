@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { locate, buildGotoUrl, SOURCE } from '../src/locator.js';
 import { reportShape, dashboardShape, reportTypesShape } from '../src/analyticsApi.js';
+import { workbenchTarget } from '../src/workbenchEdit.js';
 
 const REPORT_ID = '00OD0000000AAAAAA1';
 const DASH_ID = '01ZD0000000AAAAAA1';
@@ -204,6 +205,31 @@ test('report type picker row: a label shared by several report types lists each,
   assert.ok(cards.every((r) => r.notes.some((n) => /3 report types are named "Opportunities": .*\(standard\)/.test(n))));
   // A standard type keeps its Salesforce card, never a Workbench one.
   assert.equal(cards.find((r) => r.key === 'sfdctext:reportType:Opportunity').source, SOURCE.SALESFORCE);
+});
+
+test('custom report type cards get the panel edit box: the name, saved without "__c" (issue #14)', () => {
+  const want = { kind: 'reportType', name: 'Accounts_with_Activities', part: 'label' };
+  const crtType = { type: 'Accounts_with_Activities__c', label: 'Comptes avec activités', custom: true, master: 'Accounts with Activities' };
+  // The New Report picker row, the report's type line, and a card whose master label was not read.
+  assert.deepEqual(workbenchTarget(run('Comptes avec activités', { part: 'reportTypeRow' }, { reportTypes: [crtType] }, 'fr').results[0]), want);
+  const line = run('Rapport : Comptes avec activités', { part: 'reportType', reportId: REPORT_ID }, { report: { ...report, reportType: crtType }, reportType: crtType }, 'fr').results[0];
+  assert.deepEqual(workbenchTarget(line), want);
+  assert.deepEqual(workbenchTarget(run('Comptes avec activités', { part: 'reportTypeRow' }, { reportTypes: [{ ...crtType, master: null }] }, 'fr').results[0]), want);
+  // Several report types share the label: each card saves its own type.
+  const types = [{ type: 'Opps_A__c', label: 'Opportunities', custom: true, master: null }, { type: 'Opps_B__c', label: 'Opportunities', custom: true, master: null }, { type: 'Opportunity', label: 'Opportunities', custom: false }];
+  const cards = run('Opportunities', { part: 'reportTypeRow' }, { reportTypes: types }).results;
+  assert.deepEqual(workbenchTarget(cards.find((r) => r.key === 'reportType:Opps_A__c')), { kind: 'reportType', name: 'Opps_A', part: 'label' });
+  assert.deepEqual(workbenchTarget(cards.find((r) => r.key === 'reportType:Opps_B__c')), { kind: 'reportType', name: 'Opps_B', part: 'label' });
+  // A standard report type is Salesforce text: no edit box.
+  assert.equal(workbenchTarget(cards.find((r) => r.key === 'sfdctext:reportType:Opportunity')), null);
+  // A package's report type, a key that is not a custom type, or a card of another Workbench component: no edit box.
+  const card = (key, componentLabel = 'Custom Report Type', crtEntity = 'CustomReportType') => ({ key, source: SOURCE.WORKBENCH, goto: { page: 'workbench', componentLabel, crtEntity } });
+  assert.deepEqual(workbenchTarget(card('reportType:Widgets__c')), { kind: 'reportType', name: 'Widgets', part: 'label' });
+  assert.equal(workbenchTarget(card('reportType:acme__Widgets__c')), null, 'package prefix');
+  assert.equal(workbenchTarget(card('reportType:Opportunity')), null, 'not a custom report type');
+  assert.equal(workbenchTarget(card('reportType:Bad Name__c')), null, 'not an API name');
+  assert.equal(workbenchTarget(card('reportType:Widgets__c', 'Report')), null, 'another Workbench component');
+  assert.equal(workbenchTarget(card('reportType:Widgets__c', 'Custom Report Type', 'CustomReportTypeColumn')), null, 'a column, not the report type');
 });
 
 test('dashboard title and description: Translation Workbench → Dashboard, row found by the dashboard Id', () => {

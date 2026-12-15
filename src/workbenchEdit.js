@@ -30,6 +30,7 @@ const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Eve
  * sr:Obj.Name (an Apex sharing reason label, Name without "__c", issue #19),
  * wft:Obj.Name (a workflow task's subject, issue #20),
  * btn:Obj.Name (a custom button or link label, issue #13),
+ * reportType:Name__c (a custom report type's name, issue #14),
  * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it).
  */
 export function workbenchTarget(r) {
@@ -112,6 +113,12 @@ export function workbenchTarget(r) {
       // A package's button keeps Go to translation, and so do the WebLink pages that are not an object with its own
       // translation file (WebLink.PageOrSobjectType: home page links, activity buttons).
       return g.componentLabel === 'Button and Link Label' && g.object === object && !after.includes('__') && !LINK_PAGES_NOT_SAVED.has(object) ? ok({ kind: 'webLink', object, name: after }) : null;
+    case 'reportType': {
+      // A custom report type's name (issue #14): reportType:<type>, the analytics API's type ("Name__c"). Translations
+      // names the report type without "__c" (report.js reportTypeItems). A package's report type keeps Go to translation.
+      const name = rest.replace(/__c$/, '');
+      return g.componentLabel === 'Custom Report Type' && g.crtEntity === 'CustomReportType' && /__c$/.test(rest) && !name.includes('__') ? ok({ kind: 'reportType', name, part: 'label' }) : null;
+    }
     case 'tab':
       return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
     case 'app':
