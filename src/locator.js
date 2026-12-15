@@ -1950,6 +1950,28 @@ function standardNameResult(org, pc, name) {
   };
 }
 
+/**
+ * The record page Salesforce provides when an object has no Lightning record page of its own (#63). Checked live in
+ * the dev org (Dec 2026, Opportunity, Case, Contact): the page tag is
+ * "forcegenerated-flexipage_opportunity_rec_l_opportunity__view_js___lmt___946684800000" (no FlexiPage has that name)
+ * and its tabs are activityTabTab, detailTabTab, collaborateTabTab, relatedListTabTab / relatedListsTabTab.
+ */
+const DEFAULT_RECORD_PAGE = /^forcegenerated-flexipage_[a-z0-9_]+_rec_l_[a-z0-9_]+__view_js___lmt___946684800000$/;
+const DEFAULT_PAGE_TAB = /^(activity|detail|collaborate|relatedLists?)TabTab$/;
+
+function onDefaultRecordPage(hints) {
+  return DEFAULT_RECORD_PAGE.test(hints.flexipage || '') || DEFAULT_PAGE_TAB.test((hints.componentIds || [])[0] || '');
+}
+
+/** A tab on Salesforce's own record page: in French Activité, Détails, Associé (checked live). */
+function defaultPageTabResult() {
+  return salesforceTextResult('sfdcname:defaultPageTab', 'confirmed', {
+    subtitle: 'Tab of the record page Salesforce provides (this object has no Lightning record page of its own)',
+    steps: ['To show different text: build a record page in Lightning App Builder, set the tab label to {!$Label.c.Your_Label}, then translate that custom label.'],
+    url: SETUP.customLabels,
+  });
+}
+
 /** A custom label with the same words as a Salesforce standard name: a coincidence, never the source. */
 function demoteSameTextLabels(results, why) {
   for (const r of results) {
@@ -2111,6 +2133,18 @@ const STANDARD_AREAS = {
   fileUpload: { what: 'the file upload area (Upload Files, Or drop files)' },
   utilityBar: { what: 'the To Do List utility' },
 };
+
+/**
+ * A utility item that shows the name Salesforce gives it (To Do List, History): Salesforce does not translate it
+ * (#63, checked live in the dev org with the user's language set to French: both buttons and the open To Do List
+ * panel's title stayed in English).
+ */
+function utilityNameResult(extra) {
+  return {
+    ...salesforceTextResult('sfdctext:utilityBar', 'confirmed', extra),
+    steps: ['Salesforce gives this utility item its name and does not translate it: a French user also sees it in English. Admins cannot translate it.'],
+  };
+}
 
 function utilityLabelResult() {
   return {
@@ -3766,7 +3800,7 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
     }
     if (found && !areas.has('utilityToDo')) {
       demoteLabelsToPartial(results, 'this utility item has no label of its own in App Manager: it shows the name Salesforce gives it.');
-      add(salesforceTextResult('sfdctext:utilityBar', 'confirmed', {
+      add(utilityNameResult({
         subtitle: `Name Salesforce gives the ${found.item.component || found.item.id} utility item (${found.bar.app} app)`,
         notes: [`App Manager → ${found.bar.app} → Edit → Utility Items: its Label is empty, so the item shows Salesforce's name. A label typed there replaces it in every language.`],
       }));
@@ -3775,7 +3809,7 @@ function addStandardTextResults(org, needle, areas, describes, results, add, rec
     // To Do List: its Label field is locked in App Manager (checked live). Found by its component, in any language.
     if (areas.has('utilityToDo')) {
       demoteLabelsToPartial(results, `custom labels are not used in ${STANDARD_AREAS.utilityBar.what}.`);
-      add(salesforceTextResult('sfdctext:utilityBar', 'confirmed', {
+      add(utilityNameResult({
         subtitle: 'Label of the To Do List utility',
         notes: ['Its Label field is locked in App Manager → the app → Edit → Utility Items.'],
       }));
@@ -4071,9 +4105,14 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   // 7. Page metadata (buttons, sections, flows, custom components)
   // Clicked a Lightning App Builder component whose label was read from the page metadata.
   const labelHits = results.filter((r) => r.source === SOURCE.CUSTOM_LABEL);
-  const pageHandled = pageComponent ? applyPageComponent(org, results, add, pageComponent) : false;
+  let pageHandled = pageComponent ? applyPageComponent(org, results, add, pageComponent) : false;
   if (pageHandled) {
     // The page metadata explained the text.
+  } else if (areas.has('lightningPageTab') && onDefaultRecordPage(hints)) {
+    // A tab of the record page Salesforce provides (no FlexiPage to read): Salesforce's own tab name (#63).
+    add(defaultPageTabResult());
+    demoteSameTextLabels(results, 'this tab is on the record page Salesforce provides, which shows Salesforce tab names, not custom labels.');
+    pageHandled = true;
   } else if (areas.has('fieldSection') && labelHits.length) {
     // Page metadata not readable: no extra card (it confused testers). Say why the label is likely.
     for (const r of labelHits) r.notes = ['Likely the source: Dynamic Forms section headers usually use a custom label.', ...(r.notes || [])];
