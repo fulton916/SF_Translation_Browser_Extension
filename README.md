@@ -317,8 +317,8 @@ To test a language, switch to it first (**Switch my language**), then check the 
    is missing. A bot text has no **Remove** (no Translate page holds it): clear it on the Dialog Translations tab.
    A question's retry messages and choices are not cards, and a package's bot keeps **Go to translation** only.
    **Messaging component texts** (the component's name, title and options) save the same way; Salesforce wants the
-   component's name with each text, so a save sends its current translation along (or its own name when there is
-   none).
+   component's name with each text, so a save sends its current translation along. Translate the component's name
+   first: the panel says so when it is missing.
 2. Type the translation and click **Save**. The count under the box shows the characters typed and the limit
    for that kind of text (see the table below). Save is off while the box is empty, unchanged or over the limit,
    and the message under the box names the limit. Only that one translation is saved: the other translations of the object

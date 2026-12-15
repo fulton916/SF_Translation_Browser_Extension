@@ -1479,9 +1479,12 @@ function botTextEntry(t, val, tr) {
 // Definitions`): its name (<label>) and each constant (<constantValueTranslations>, by its Translations name). Live
 // in a scratch org (Dec 2026): an entry without <label> is refused ("Required field is missing: label"); with it,
 // upsertMetadata merges (one constant sent keeps the others). So a constant's save reads the name's translation
-// first and sends it again (t.label), or the component's own name when it has none. Salesforce returns an
+// first and sends it again (t.label); with none, it asks for the name first (MESSAGING_NAME_FIRST) rather than write the
+// component's own name as a translation no one typed. Salesforce returns an
 // untranslated constant with its primary text: a value equal to the primary text (t.master) is no translation.
 // Schema order: constantValueTranslations, label, name.
+
+export const MESSAGING_NAME_FIRST = "Salesforce saves a messaging component's text only together with the component's name in that language. Translate the component name first, then this text.";
 
 /** The translated name of a messaging component in a Translations record, or null. */
 export function messagingComponentLabel(record, name) {
@@ -1490,7 +1493,7 @@ export function messagingComponentLabel(record, name) {
   return v && v.trim() ? v : null;
 }
 
-/** `t`: { kind: 'messagingComponent', name, part: label | constant, constant (its Translations name), master (its primary text), masterLabel, label }. */
+/** `t`: { kind: 'messagingComponent', name, part: label | constant, constant (its Translations name), master (its primary text), label (the name's translation) }. */
 function messagingComponentEntry(t, val, tr) {
   if (typeof t.name !== 'string' || !API_NAME.test(t.name)) throw new Error('Unexpected name for a messaging component translation.');
   if (typeof t.master !== 'string') throw new Error('Unexpected text for a messaging component translation.');
@@ -1499,9 +1502,9 @@ function messagingComponentEntry(t, val, tr) {
   if (t.part === 'label') inner = val('label');
   else if (t.part === 'constant') {
     if (typeof t.constant !== 'string' || !/^Constants(\.[A-Za-z0-9_]+)+$/.test(t.constant)) throw new Error('Unexpected constant for a messaging component translation.');
-    const label = typeof t.label === 'string' && t.label ? t.label : t.masterLabel;
-    if (typeof label !== 'string' || !label) throw new Error('Unexpected label for a messaging component translation.');
-    inner = tag('constantValueTranslations', tag('name', escapeXml(t.constant)) + val('value')) + tag('label', escapeXml(label));
+    // The name's translation, read just before the save (no entry is sent without one).
+    const label = typeof t.label === 'string' && t.label ? t.label : null;
+    inner = tag('constantValueTranslations', tag('name', escapeXml(t.constant)) + val('value')) + (label ? tag('label', escapeXml(label)) : '');
   } else throw new Error('This messaging component text cannot be saved.');
   const read = (x) => {
     const b = xmlBlocks(x, 'conversationMessageDefinitions').find((e) => xmlValue(dropBlocks(e, ['constantValueTranslations']), 'name') === t.name);
@@ -1807,7 +1810,9 @@ export async function saveWorkbenchTranslation(session, target, language, value)
       if (!label) throw new SfError(400, BOT_DIALOG_NAME_FIRST);
       target = { ...target, label };
     } else if (target.kind === 'messagingComponent') {
-      target = { ...target, label: messagingComponentLabel(record, target.name) };
+      const label = messagingComponentLabel(record, target.name);
+      if (!label) throw new SfError(400, MESSAGING_NAME_FIRST);
+      target = { ...target, label };
     } else {
       const grammar = renameGrammar(record, target);
       if (target.kind === 'renamedObject' && !grammar.other) throw new SfError(400, WORKBENCH_MESSAGES.renameFirst, RENAME_FIRST);

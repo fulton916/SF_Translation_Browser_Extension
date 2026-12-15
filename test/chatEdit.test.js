@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { locate } from '../src/locator.js';
 import { buildBot, buildBotPart, buildComponents, messagePath } from '../src/chatApi.js';
 import { workbenchTarget, loadWorkbenchEditor } from '../src/workbenchEdit.js';
-import { workbenchEntry, readsFirst, saveWorkbenchTranslation, botDialogLabel, messagingComponentLabel, BOT_DIALOG_NAME_FIRST } from '../src/sfApi.js';
+import { workbenchEntry, readsFirst, saveWorkbenchTranslation, botDialogLabel, messagingComponentLabel, BOT_DIALOG_NAME_FIRST, MESSAGING_NAME_FIRST } from '../src/sfApi.js';
 import { workbenchLimit } from '../src/workbenchLimits.js';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
@@ -80,7 +80,7 @@ test('messagePath: a message, a question prompt and a message in a Group step, b
 
 test('bot cards: Edit saves the dialog name or the message in the bot version, only in the languages the bot talks in', () => {
   const name = card('Track my widget', 'dialog', { bot }, '0Xd000000000003AAA');
-  assert.deepEqual(workbenchTarget(name), { kind: 'botText', botKind: 'bot', name: 'SFTL_Helper', version: 'v1', dialog: 'Track_Widget', languages: ['fr'], part: 'label' });
+  assert.deepEqual(workbenchTarget(name), { kind: 'botText', botKind: 'bot', name: 'SFTL_Helper', version: 'v1', dialog: 'Track_Widget', languages: ['en_US', 'fr'], part: 'label' });
   const msg = card('Sorry, I did not get that. Please pick an option.', 'message', { bot }, '0Xd000000000005AAA');
   assert.deepEqual(workbenchTarget(msg), {
     kind: 'botText',
@@ -88,7 +88,7 @@ test('bot cards: Edit saves the dialog name or the message in the bot version, o
     name: 'SFTL_Helper',
     version: 'v1',
     dialog: 'Confused',
-    languages: ['fr'],
+    languages: ['en_US', 'fr'],
     part: 'message',
     messageId: 'm4a1b2c3',
     steps: [{ stepIdentifier: 's18a1b2c3', type: 'Message' }],
@@ -109,7 +109,7 @@ test('bot template and bot block cards: a template has no version, a block saves
   assert.equal(tt.version, null);
   assert.equal(tt.messageId, 't1a1b2c3');
   const b = card('Return policy', 'dialog', { bot: block }, '0Xdcf0000008BZPCA2');
-  assert.deepEqual(workbenchTarget(b), { kind: 'botText', botKind: 'block', name: 'SFTL_Returns_Block', version: 'Published', dialog: 'Return_Policy', languages: ['fr'], part: 'label' });
+  assert.deepEqual(workbenchTarget(b), { kind: 'botText', botKind: 'block', name: 'SFTL_Returns_Block', version: 'Published', dialog: 'Return_Policy', languages: ['en_US', 'fr'], part: 'label' });
 });
 
 test('bot entries: the dialog name alone; a message in its steps, with the dialog name sent again', () => {
@@ -154,19 +154,18 @@ test('bot read-back: the dialog name and message of the bot, template or block n
 
 test('messaging component cards: the name or a constant, with its primary text', () => {
   const title = compCard('Which widget do you need help with?');
-  assert.deepEqual(workbenchTarget(title), { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', master: 'Which widget do you need help with?', masterLabel: 'SFTL Widget Picker', part: 'constant', constant: 'Constants.Title' });
+  assert.deepEqual(workbenchTarget(title), { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', master: 'Which widget do you need help with?', part: 'constant', constant: 'Constants.Title' });
   const name = compCard('SFTL Widget Picker');
-  assert.deepEqual(workbenchTarget(name), { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', master: 'SFTL Widget Picker', masterLabel: 'SFTL Widget Picker', part: 'label' });
+  assert.deepEqual(workbenchTarget(name), { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', master: 'SFTL Widget Picker', part: 'label' });
   assert.equal(workbenchTarget({ ...title, messaging: { ...title.messaging, name: 'acme__Picker' } }), null);
 });
 
 test('messaging entries: a constant goes with the name, which Salesforce requires; the primary text is no translation', () => {
-  const t = { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', part: 'constant', constant: 'Constants.Options.ListItem.2.Title', master: 'Red Widget', masterLabel: 'SFTL Widget Picker' };
+  const t = { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', part: 'constant', constant: 'Constants.Options.ListItem.2.Title', master: 'Red Widget' };
   assert.equal(
     workbenchEntry({ ...t, label: 'Sélecteur' }, 'fr', 'Widget rouge').xml,
     '<s:conversationMessageDefinitions><s:constantValueTranslations><s:name>Constants.Options.ListItem.2.Title</s:name><s:value>Widget rouge</s:value></s:constantValueTranslations><s:label>Sélecteur</s:label><s:name>SFTL_Widget_Picker</s:name></s:conversationMessageDefinitions>'
   );
-  assert.match(workbenchEntry(t, 'fr', 'x').xml, /<s:label>SFTL Widget Picker<\/s:label>/, 'no translated name: the primary one');
   assert.equal(workbenchEntry({ ...t, part: 'label', master: 'SFTL Widget Picker' }, 'fr', 'Sélecteur').xml, '<s:conversationMessageDefinitions><s:label>Sélecteur</s:label><s:name>SFTL_Widget_Picker</s:name></s:conversationMessageDefinitions>');
   const read = (x) => workbenchEntry(x, 'fr').read(FR_XML);
   assert.equal(read(t), null, 'Red Widget comes back with its primary text');
@@ -217,15 +216,15 @@ test('bot message save: sends the dialog name read just before, then reads the m
   assert.match(calls[1].body, /<s:developerName>Confused<\/s:developerName><s:label>Perdu<\/s:label>/);
 });
 
-test('messaging constant save: sends the translated name (read first), or the primary name when there is none', async () => {
-  const t = { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', part: 'constant', constant: 'Constants.Options.ListItem.2.Title', master: 'Red Widget', masterLabel: 'SFTL Widget Picker' };
+test('messaging constant save: sends the translated name (read first); with none, asks for the name first and sends nothing', async () => {
+  const t = { kind: 'messagingComponent', name: 'SFTL_Widget_Picker', part: 'constant', constant: 'Constants.Options.ListItem.2.Title', master: 'Red Widget' };
   const after = '<conversationMessageDefinitions><constantValueTranslations><name>Constants.Options.ListItem.2.Title</name><value>Widget rouge</value></constantValueTranslations><label>Sélecteur</label><name>SFTL_Widget_Picker</name></conversationMessageDefinitions>';
   let calls = mockFetch([readReply(after.replace('Widget rouge', 'Red Widget')), upsertOk, readReply(after)]);
   assert.equal((await saveWorkbenchTranslation(session, t, 'fr', 'Widget rouge')).saved, 'Widget rouge');
   assert.match(calls[1].body, /<s:label>Sélecteur<\/s:label>/);
   calls = mockFetch([readReply(''), upsertOk, readReply(after)]);
-  await saveWorkbenchTranslation(session, t, 'fr', 'Widget rouge');
-  assert.match(calls[1].body, /<s:label>SFTL Widget Picker<\/s:label>/);
+  await assert.rejects(saveWorkbenchTranslation(session, t, 'fr', 'Widget rouge'), (e) => e.message === MESSAGING_NAME_FIRST);
+  assert.equal(calls.length, 1, 'only the read');
 });
 
 test("editor: a bot's text lists only the languages the bot talks in", async () => {

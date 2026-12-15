@@ -141,8 +141,8 @@ export function workbenchTarget(r) {
       // A messaging component's name or constant (issue #16): locator.js messagingComponentResult's `messaging`. A
       // package's component keeps Go to translation.
       const m = r.messaging;
-      if (!m || g.componentLabel !== 'Messaging Component' || !API.test(m.name || '') || m.name.includes('__') || typeof m.master !== 'string' || typeof m.masterLabel !== 'string') return null;
-      const t = { kind: 'messagingComponent', name: m.name, master: m.master, masterLabel: m.masterLabel };
+      if (!m || g.componentLabel !== 'Messaging Component' || !API.test(m.name || '') || m.name.includes('__') || typeof m.master !== 'string') return null;
+      const t = { kind: 'messagingComponent', name: m.name, master: m.master };
       if (m.part === 'label') return { ...t, part: 'label' };
       return m.part === 'constant' && /^Constants(\.[A-Za-z0-9_]+)+$/.test(m.constant || '') ? { ...t, part: 'constant', constant: m.constant } : null;
     }
@@ -167,8 +167,9 @@ const BOT_STEP_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
 /**
  * A bot's, bot template's or bot block's text card (issue #16): its dialog name or a message, saved in the
  * Translations file (locator.js botTextResult's `chat`). A package's bot, a message whose place in the dialog is
- * unknown, and a bot that talks in one language only keep Go to translation. `languages`: the languages the bot
- * talks in besides its primary one (the editor lists those only); [] when the bot names none.
+ * unknown, and a bot that talks in one language only keep Go to translation. `languages`: every language the bot
+ * talks in, its primary one too (the file's order does not say which is primary; the editor leaves out the org default
+ * language anyway); [] when the bot names none.
  */
 function botTarget(r) {
   const c = r.chat;
@@ -177,7 +178,7 @@ function botTarget(r) {
   if (c.kind !== 'template' && !api(c.version)) return null;
   const langs = Array.isArray(c.languages) ? c.languages.filter((l) => typeof l === 'string') : [];
   if (langs.length === 1) return null;
-  const base = { kind: 'botText', botKind: c.kind, name: c.name, version: c.kind === 'template' ? null : c.version, dialog: c.dialog, languages: langs.slice(1) };
+  const base = { kind: 'botText', botKind: c.kind, name: c.name, version: c.kind === 'template' ? null : c.version, dialog: c.dialog, languages: langs };
   if (c.part === 'label') return { ...base, part: 'label' };
   const p = c.path;
   if (c.part !== 'message' || typeof c.messageId !== 'string' || !BOT_STEP_ID.test(c.messageId) || !p || !Array.isArray(p.steps) || !p.steps.length) return null;

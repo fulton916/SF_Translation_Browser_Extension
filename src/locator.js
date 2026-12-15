@@ -3369,7 +3369,7 @@ function messagingComponentResult(org, { c, part, constant, language }, confiden
     ...wb,
     // What the panel's Edit saves (issue #16, workbenchEdit.js workbenchTarget): the component's name or one constant,
     // with its primary text (Salesforce returns an untranslated constant with it).
-    messaging: { name: c.name, part: part === 'name' ? 'label' : 'constant', constant: part === 'name' ? null : constant.name, master: shown, masterLabel: c.label },
+    messaging: { name: c.name, part: part === 'name' ? 'label' : 'constant', constant: part === 'name' ? null : constant.name, master: shown },
     confidence,
     title: `Messaging component ${c.label}`,
     subtitle: part === 'name' ? 'The name of this messaging component' : whatOf('this messaging component'),
