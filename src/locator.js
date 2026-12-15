@@ -522,6 +522,10 @@ export const WB_COMPONENT = {
   // Decision Explainer message templates (issue #25): one row per template, the row text is the message.
   'Explainability Message Template': 'ExplainabilityMsgTemplate',
   'Identity Verification Process Custom Field Label': 'IdentityVerificationProcFld',
+  // Record alert categories and templates (issue #28, Health Cloud org): Aspect picks the text (a template's subject
+  // is "Body").
+  'Record Alert Category': 'RecordAlertCategory',
+  'Record Alert Template': 'RecordAlertTemplate',
   // Reports and dashboards (#138, dev org).
   Report: 'Report',
   'Report Bucket Field': 'ReportBucketField',
@@ -2516,6 +2520,143 @@ function addSpecTypeResults(org, needle, pageUrls, add) {
   }
 }
 
+// ---------- Record alert categories and templates (issue #28) ----------
+
+// The texts of a category and a template (recordAlerts.js RECORD_ALERT_FIELDS, kept here so locator.js reads no org).
+const RECORD_ALERT_TEXTS = {
+  category: [
+    { field: 'label', master: 'MasterLabel', aspect: 'Field Label', what: 'label' },
+    { field: 'description', master: 'Description', aspect: 'Description', what: 'description' },
+  ],
+  template: [
+    { field: 'label', master: 'MasterLabel', aspect: 'Field Label', what: 'label' },
+    { field: 'subject', master: 'Subject', aspect: 'Body', what: 'subject' },
+    { field: 'description', master: 'Description', aspect: 'Description', what: 'description' },
+  ],
+};
+
+/**
+ * The record alert page the text is on: 'category' (Setup → Record Alert Category, or its classic frame: key prefix
+ * 0qX), 'template' (Setup → Record Alert Template, a template's record page, key prefix 2qZ) or 'alert' (a record
+ * alert's own page, key prefix 0qZ), else null. Health Cloud org, Dec 2026.
+ */
+export function recordAlertPage(urls = []) {
+  for (const u of urls.filter(Boolean)) {
+    try {
+      const { host, pathname } = new URL(u);
+      if (/^\/lightning\/setup\/RecordAlertCategory\//.test(pathname)) return 'category';
+      if (/^\/lightning\/(setup\/RecordAlertTemplate|r\/RecordAlertTemplate)\//.test(pathname)) return 'template';
+      if (/^\/lightning\/r\/RecordAlert\//.test(pathname)) return 'alert';
+      if (/\.(salesforce-setup|my\.salesforce)\.com$/.test(host)) {
+        if (/^\/0qX(\w{12}(\w{3})?)?(\/|$)/.test(pathname)) return 'category';
+        if (/^\/2qZ(\w{12}(\w{3})?)?(\/|$)/.test(pathname)) return 'template';
+      }
+    } catch {
+      // not an address
+    }
+  }
+  return null;
+}
+
+/**
+ * One text of a record alert category or template: its Workbench row (Record Alert Category or Record Alert Template,
+ * the aspect of that text). `hit`: { kind, item, text (RECORD_ALERT_TEXTS entry, or null when a translation matched
+ * and its aspect was not read), language (the translation shown, or null for the text as typed) }.
+ */
+function recordAlertResult(org, { kind, item, text: t, language }, confidence, page, categoryOf) {
+  const component = kind === 'category' ? 'Record Alert Category' : 'Record Alert Template';
+  const master = t ? item[t.master] : null;
+  const row = master || item.MasterLabel;
+  const wb = workbench(org, { component, aspect: t?.aspect, row: truncate(row, 80), rows: [row, item.DeveloperName], pkg: item.NamespacePrefix || null });
+  const notes = [];
+  const thing = kind === 'category' ? 'record alert category' : 'record alert template';
+  if (!t) notes.push(`The text is this ${thing}'s ${languageName(language)} translation of its ${kind === 'category' ? 'label or description' : 'label, subject or description'}: pick the aspect that shows it (${RECORD_ALERT_TEXTS[kind].map((x) => x.aspect).join(', ')}).`);
+  else {
+    const where = language ? `this row's ${languageName(language)} translation` : `this ${thing}'s ${t.what}`;
+    notes.push(page && confidence === 'confirmed' ? `The text is ${where}.` : `Same words as ${language ? `${where} (the ${thing}'s ${t.what})` : where}.`);
+    if (t.aspect === 'Body') notes.push('Translation Workbench calls the subject "Body".');
+    // Which languages translate this text is known only when every language with a Localization row was read.
+    const known = Object.entries(item.fields || {});
+    const allRead = (item.local || []).every((l) => item.fields?.[l.Language]);
+    if (!(item.local || []).length) notes.push('No translations yet.');
+    else if (allRead) {
+      const langs = known.filter(([, f]) => f?.[t.field]).map(([l]) => l);
+      notes.push(langs.length ? `Translated into: ${langs.map(languageName).join(', ')}.` : 'No translations yet.');
+    }
+    // Health Cloud org, Dec 2026, a French user: a record alert's page and a template's page showed the category name
+    // and the template's texts as typed, not their French translations.
+    const mine = org.userLanguage && item.fields?.[org.userLanguage]?.[t.field];
+    if (page && !language && mine && normalize(mine) !== normalize(master)) notes.push(`This page shows the ${t.what} as typed, not its ${languageName(org.userLanguage)} translation "${mine}".`);
+  }
+  if (kind === 'template' && categoryOf) notes.push(`Category: ${categoryOf}.`);
+  return {
+    key: `ralert:${kind}:${item.Id}:${t?.field || 'any'}`,
+    ...wb,
+    confidence,
+    title: `Record alert ${kind}: ${item.MasterLabel}`,
+    subtitle: `Record Alerts (Setup → Record Alert ${kind === 'category' ? 'Category' : 'Template'}, API name ${item.DeveloperName})`,
+    copy: master || item.MasterLabel,
+    copyLabel: 'text',
+    notes,
+  };
+}
+
+/**
+ * The record alert category and template texts that are the text: as typed, or a translation. On their own pages the
+ * text as typed is confirmed (a category's name on a record alert's page, a template's texts on its page); elsewhere it
+ * is the same words (a record alert's subject is the alert's own text, which can repeat a template's). A translation
+ * is a coincidence on those pages, which show texts as typed in every language (checked live in French), and in
+ * another language than the user's.
+ */
+export function recordAlertHits(setup, needle) {
+  const hits = [];
+  if (!setup || !needle) return hits;
+  for (const kind of ['category', 'template']) {
+    for (const item of setup[kind === 'category' ? 'categories' : 'templates'] || []) {
+      const texts = RECORD_ALERT_TEXTS[kind];
+      const typed = texts.filter((t) => item[t.master] && normalize(item[t.master]) === needle);
+      if (typed.length) {
+        for (const t of typed) hits.push({ kind, item, text: t, language: null });
+        continue;
+      }
+      const shown = [];
+      for (const [lang, f] of Object.entries(item.fields || {})) for (const t of texts) if (f?.[t.field] && normalize(f[t.field]) === needle) shown.push({ kind, item, text: t, language: lang });
+      // A translation whose aspect was not read: its Localization row says only the language.
+      const read = new Set(Object.keys(item.fields || {}));
+      for (const l of item.local || []) if (!read.has(l.Language) && normalize(l.Value) === needle && !shown.some((s) => s.language === l.Language)) shown.push({ kind, item, text: null, language: l.Language });
+      hits.push(...shown);
+    }
+  }
+  return hits;
+}
+
+/**
+ * The languages whose Translations file a card needs and that are not read yet (background.js): a translation's
+ * language, to know which text it is, and the user's language, to say what a page that shows texts as typed leaves
+ * out. Only an own item's (package items are not retrieved), and only a language it has a Localization row in.
+ */
+export function recordAlertLanguagesToRead(hits, userLanguage) {
+  const langs = new Set();
+  for (const h of hits || []) {
+    if (h.item.NamespacePrefix) continue;
+    const read = new Set(Object.keys(h.item.fields || {}));
+    for (const l of [h.language, userLanguage]) if (l && !read.has(l) && (h.item.local || []).some((x) => x.Language === l)) langs.add(l);
+  }
+  return [...langs].sort();
+}
+
+function addRecordAlertResults(org, needle, pageUrls, add) {
+  const page = recordAlertPage(pageUrls);
+  const categoryName = new Map((org.recordAlerts.categories || []).map((c) => [c.Id, c.MasterLabel]));
+  for (const h of recordAlertHits(org.recordAlerts, needle)) {
+    // A category's name shows on a record alert's page and a template's page too (its Record Alert Category field).
+    const own = page === h.kind || (h.kind === 'category' && h.text?.field === 'label' && (page === 'alert' || page === 'template'));
+    let confidence = own ? 'confirmed' : 'exact';
+    if (h.language && (page || (org.userLanguage && h.language !== org.userLanguage))) confidence = 'partial';
+    add(recordAlertResult(org, h, confidence, page, h.kind === 'template' ? categoryName.get(h.item.RecordAlertCategoryId) : null));
+  }
+}
+
 // ---------- Decision Explainer message templates (issue #25) ----------
 
 // A token in a message: {Age}. Each must be an Expression Set Message Token (Setup → Expression Set Message Token):
@@ -3557,6 +3698,10 @@ function addRecordValueResults(org, d, f, results, add) {
   if (results.some((r) => r.key.startsWith(`picklist:${key}.`) && r.confidence !== 'partial')) return;
   // A record type name is metadata (TW → Record Type), not typed data.
   if (f.name === 'RecordTypeId' && results.some((r) => r.key.startsWith(`rt:${d.name}.`) && r.confidence !== 'partial')) return;
+  // A record alert category's name, and a template's texts on its page, are metadata (TW → Record Alert Category or
+  // Template, issue #28), not typed data.
+  const alertSetup = f.name === 'RecordAlertCategoryId' || ['RecordAlertTemplate', 'RecordAlertCategory'].includes(d.name);
+  if (alertSetup && results.some((r) => r.key.startsWith('ralert:') && r.confidence === 'confirmed')) return;
   // Several values of a multi-select do not match one value: not typed data.
   if (f.type === 'multipicklist') return;
   // A single-select value that is not a value of the picklist (e.g. Lead Source "Example Referral").
@@ -3633,6 +3778,10 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     // 4b. Product specification type names (issue #27): read on their Setup pages, or org-wide when nothing else
     // on the page confirmed the text (background.js).
     if (org.specTypes) addSpecTypeResults(org, needle, pageUrls, add);
+
+    // 4c. Record alert category and template texts (issue #28): read on their pages, or org-wide when nothing else on
+    // the page confirmed the text (background.js).
+    if (org.recordAlerts) addRecordAlertResults(org, needle, pageUrls, add);
 
     // 5. Validation rule messages (org-wide)
     for (const vr of org.validationRules || []) {
@@ -3991,7 +4140,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     const ownMetadata = (r) =>
       ['exact', 'confirmed'].includes(r.confidence) &&
       ([...own].some((o) => new RegExp(`^(field|help|picklist|rt|qa):${o}\\.`).test(r.key)) || (r.key.startsWith('vr:') && own.has(r.goto?.object)));
-    const specTypeName = results.some((r) => r.key.startsWith('spectype:') && r.confidence === 'confirmed');
+    const specTypeName = results.some((r) => /^(spectype|ralert):/.test(r.key) && r.confidence === 'confirmed');
     // A record's Sharing Detail page is a Setup page (…salesforce-setup.com/p/share/…), but its Reason column shows an
     // Apex sharing reason's label, which an admin typed (issue #19).
     // Only there: elsewhere in Setup the same words are Salesforce's (a reason could be named "Read Only").

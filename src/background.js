@@ -4,7 +4,8 @@
 import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
-import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, forecastTile, botIdsOf } from './locator.js';
+import { locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, forecastTile, botIdsOf } from './locator.js';
+import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadFlowTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
@@ -534,6 +535,8 @@ function logLookup(text, url, hints, result) {
 // batch: one text of "Check this page", which skips record data, so Data Translation is not read.
 // Orgs whose Decision Explainer templates could not be read (issue #25): host → when.
 const explanationUnread = new Map();
+// Orgs whose record alert Translations file could not be retrieved (issue #28): host → when.
+const alertFieldsUnread = new Map();
 
 async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
@@ -781,6 +784,14 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   let explanationTemplates = (urls || []).some((u) => /\/lightning\/setup\/ExplainabilityMsgTemplate\/|\/8U8(\/|\?|$)/.test(u || '')) ? await readExplanationTemplates() : null;
+  // A record alert's page, a template's page or Setup → Record Alert Category (issue #28): the categories and templates
+  // and their translations.
+  let recordAlerts = recordAlertPage(urls)
+    ? await loadRecordAlerts(session, { refresh }).catch((e) => {
+        warnings.push(`Record alert categories and templates not read: ${e.message || e}`);
+        return null;
+      })
+    : null;
   // Identity verification screen (issue #26): the org's verification fields and the translations of their labels.
   let verificationFields = null;
   if (areas.has('identityVerification')) {
@@ -857,7 +868,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       return null;
     });
   }
-  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, recordAlerts, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).
@@ -881,6 +892,32 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     explanationTemplates = await loadExplanationTemplates(session, { refresh }).catch(() => (explanationUnread.set(session.host, Date.now()), null));
     if (explanationTemplates?.length) {
       input.org = { ...input.org, explanationTemplates };
+      located = locate(input);
+    }
+  }
+  // Nothing confirmed: a record alert category's or template's text is searched too (issue #28): a record alert card
+  // shows an alert's subject, which can be a template's. An org without Record Alerts answers with empty lists, kept
+  // 5 minutes. Not warned here: on an unrelated page a failed read only means no card.
+  if (orgWide && !recordAlerts && needle) {
+    recordAlerts = await loadRecordAlerts(session, { refresh }).catch(() => null);
+    if (recordAlerts && (recordAlerts.categories.length || recordAlerts.templates.length)) {
+      input.org = { ...input.org, recordAlerts };
+      located = locate(input);
+    }
+  }
+  // A matched category or template: its translations' aspects (label, subject…) are named only in the Translations
+  // file, read for the languages it has a translation in (one retrieve, kept 5 minutes).
+  // A failed retrieve (no Metadata API access) is kept 5 minutes, so lookups do not wait on it each time.
+  const alertLanguages = recordAlerts ? recordAlertLanguagesToRead(recordAlertHits(recordAlerts, needle), org.userLanguage) : [];
+  if (alertLanguages.length && (refresh || !(Date.now() - (alertFieldsUnread.get(session.host) || 0) < 300000))) {
+    const byLanguage = await loadRecordAlertFields(session, recordAlerts, alertLanguages, { refresh }).catch((e) => {
+      alertFieldsUnread.set(session.host, Date.now());
+      warnings.push(`Record alert translations not read: ${e.message || e}`);
+      return null;
+    });
+    if (byLanguage) {
+      recordAlerts = withRecordAlertFields(recordAlerts, byLanguage);
+      input.org = { ...input.org, recordAlerts };
       located = locate(input);
     }
   }

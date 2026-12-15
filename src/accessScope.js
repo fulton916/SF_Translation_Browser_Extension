@@ -153,6 +153,9 @@ const NOT_SCOPED = {
   [ITEM_TYPE.TIMELINE]: 'The record pages that hold a Timeline decide who sees its name',
   // Product Catalog Management access decides who sees a product specification type's name (issue #27).
   [ITEM_TYPE.SPEC_TYPE]: 'Product Catalog Management access decides who sees a product specification type',
+  // Record Alerts access and the record pages that show alerts decide who sees a category or template (issue #28).
+  [ITEM_TYPE.ALERT_CATEGORY]: 'Record Alerts access and the pages that show alerts decide who sees a record alert category',
+  [ITEM_TYPE.ALERT_TEMPLATE]: 'Record Alerts access and the pages that show alerts decide who sees a record alert template',
   // The flows that hold an identity verification component, and who runs them, decide who sees its labels (issue #26).
   [ITEM_TYPE.VERIFICATION]: 'The flows that run an identity verification decide who sees its field labels',
   // The expression sets that use a template, and the apps that show their explanations, decide who sees a message (issue #25).

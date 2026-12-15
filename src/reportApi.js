@@ -6,6 +6,7 @@
 
 import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
+import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { layoutName, loadButtons, loadFieldSets } from './orgIndex.js';
 import { loadLanguageAccess } from './accessScope.js';
 import {
@@ -18,6 +19,7 @@ import {
   labelItems,
   timelineItems,
   specTypeItems,
+  recordAlertItems,
   explanationItems,
   verificationItems,
   botItems,
@@ -180,7 +182,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     sayLists();
     return Promise.all(reads.map((r) => r.then((v) => (listsRead++, sayLists(), v))));
   };
-  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles] = await lists([
+  const [org, localizations, fieldObjects, rtObjects, valueSets, quickActions, buttons, layouts, flowDefs, objectFiles, customTabs, apps, timelines, verificationFields, specTypes, explanationTemplates, fieldSets, standardSetFiles, recordAlerts] = await lists([
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
@@ -230,24 +232,27 @@ export async function loadMissingTranslations(session, { only = null, onProgress
       if (e?.status === 401 || session.signal?.aborted) throw e;
       return null;
     }),
+    // Record alert categories and templates (issue #28). An org without Record Alerts has none: empty lists, no warning.
+    loadRecordAlerts(session, { refresh: true }).catch(soft('Record alert categories and templates')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 
   // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
   // says how far each of them is.
-  const parts = { objects: '', files: '', sets: '', chat: '', standard: '' };
+  const parts = { objects: '', files: '', sets: '', chat: '', standard: '', alerts: '' };
   const part = (key, text) => {
     parts[key] = text;
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
   const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
-  const [objectRows, fileRows, setRows, chatRows, standardRows] = await Promise.all([
+  const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets }),
     flowAndTabStage(stages, flowDefs, customTabs, apps),
     valueSetStage(stages, valueSets),
     chatStage(stages),
     standardValueSetStage(stages, standardSetFiles),
+    recordAlertStage(stages, recordAlerts),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
@@ -255,7 +260,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const verificationRows = verificationFields ? codes.flatMap((c) => verificationItems(verificationFields, c)) : [];
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, explanationRows, chatRows);
   return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
 }
 
@@ -401,6 +406,23 @@ async function chatStage({ session, codes, soft, warnings, part, pollMs }) {
   if (!chat) return [];
   if (chat.botsUnread) warnings.push(`Bot text not checked: ${chat.botsUnread}`);
   return codes.flatMap((c) => [...chat.bots.flatMap((b) => botItems(b, c)), ...chat.components.flatMap((m) => componentItems(m, c))]);
+}
+
+/**
+ * The rows of record alert categories and templates (issue #28). Each text's translation is read from the
+ * Translations file, cut to the org's own categories and templates by one retrieve: the Localization rows do not say
+ * which text (label, subject, description) a translation is.
+ */
+async function recordAlertStage({ session, codes, soft, warnings, part, pollMs }, setup) {
+  const names = ownRecordAlertNames(setup);
+  if (!names.RecordAlertCategory.length && !names.RecordAlertTemplate.length) return [];
+  part('alerts', 'record alert translations');
+  const byLanguage = await loadRecordAlertFields(session, setup, codes, { refresh: true, pollMs }).catch(soft('Record alert categories and templates'));
+  part('alerts', '');
+  if (!byLanguage) return [];
+  const left = codes.filter((c) => !byLanguage[c]);
+  if (left.length) warnings.push(`Record alert categories and templates not checked in ${left.join(', ')}: Salesforce left ${left.length > 1 ? 'those languages' : 'that language'} out of the files it sent.`);
+  return codes.flatMap((c) => recordAlertItems(setup, byLanguage[c], c));
 }
 
 /** The rows of the org's own global value sets. */
