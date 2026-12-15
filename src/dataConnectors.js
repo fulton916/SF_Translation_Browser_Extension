@@ -147,17 +147,19 @@ export function forgetDataConnectors(host) {
 }
 
 /**
- * The org's data connectors with their attributes, options and errors, and their LocalizedValue rows. An org on an
- * API version or edition without them answers INVALID_TYPE or "not supported": { items: [] }. Kept 5 minutes.
+ * The org's data connectors with their attributes, options and errors, and their LocalizedValue rows (`localized`
+ * false: none, for the report, which reads every translation from the connector files). An org on an API version or
+ * edition without them answers INVALID_TYPE or "not supported": { items: [] }. Kept 5 minutes.
  */
-export function loadDataConnectors(session, { refresh = false } = {}) {
+export function loadDataConnectors(session, { refresh = false, localized = true } = {}) {
+  // A type the org does not have is no connectors. A missing field is an error (the caller warns), not every part gone.
   const none = (e) => {
     if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE|INVALID_FIELD/i.test(e?.message || '')) return [];
+    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
     throw e;
   };
   const q = (soql) => queryAll(session, soql, { tooling: true }).catch(none);
-  return cached(setupCache, session.host, refresh, async () => {
+  return cached(setupCache, localized ? session.host : `${session.host}|nolocal`, refresh, async () => {
     const connectors = await q('SELECT Id, DeveloperName, MasterLabel, Description, SupportMessage, NamespacePrefix FROM DataConnector');
     if (!connectors.length) return groupDataConnectors({});
     const [attributes, options, errors] = await Promise.all([
@@ -167,12 +169,12 @@ export function loadDataConnectors(session, { refresh = false } = {}) {
     ]);
     // Parts read but their translations refused: an error (the caller warns), not every text untranslated.
     const ids = [...connectors, ...attributes, ...options, ...errors].map((r) => r.Id).filter((id) => /^[A-Za-z0-9]{15,18}$/.test(id || ''));
-    const localized = [];
-    for (let i = 0; i < ids.length; i += 200) {
+    const rows = [];
+    for (let i = 0; localized && i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200).map((id) => `'${id}'`).join(',');
-      localized.push(...(await queryAll(session, `SELECT ParentId, Language, Value FROM LocalizedValue WHERE ParentId IN (${chunk})`, { tooling: true })));
+      rows.push(...(await queryAll(session, `SELECT ParentId, Language, Value FROM LocalizedValue WHERE ParentId IN (${chunk})`, { tooling: true })));
     }
-    return groupDataConnectors({ connectors, attributes, options, errors, localized });
+    return groupDataConnectors({ connectors, attributes, options, errors, localized: rows });
   });
 }
 

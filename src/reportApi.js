@@ -243,7 +243,9 @@ export async function loadMissingTranslations(session, { only = null, onProgress
       .then((r) => r.map((t) => t.EntityDefinition?.QualifiedApiName))
       .catch(soft(`Workflow task subjects ${NO_FIELDS}`)),
     // Data Cloud data connectors (issue #24). An org without them has none: an empty list, no warning.
-    loadDataConnectors(session, { refresh: true }).catch(soft('Data connector texts')),
+    // The LocalizedValue rows are not read: each connector's file gives every translation (and a refused read of them
+    // would lose every row).
+    loadDataConnectors(session, { refresh: true, localized: false }).catch(soft('Data connector texts')),
   ]);
   warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
 

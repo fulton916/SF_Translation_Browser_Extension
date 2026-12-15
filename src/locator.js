@@ -4313,7 +4313,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     const ownMetadata = (r) =>
       ['exact', 'confirmed'].includes(r.confidence) &&
       ([...own].some((o) => new RegExp(`^(field|help|picklist|rt|qa):${o}\\.`).test(r.key)) || (r.key.startsWith('vr:') && own.has(r.goto?.object)));
-    const specTypeName = results.some((r) => /^(spectype|ralert):/.test(r.key) && r.confidence === 'confirmed');
+    const specTypeName = results.some((r) => /^(spectype|ralert|dconn):/.test(r.key) && r.confidence === 'confirmed');
     // A record's Sharing Detail page is a Setup page (…salesforce-setup.com/p/share/…), but its Reason column shows an
     // Apex sharing reason's label, which an admin typed (issue #19).
     // Only there: elsewhere in Setup the same words are Salesforce's (a reason could be named "Read Only").

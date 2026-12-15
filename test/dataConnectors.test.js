@@ -235,6 +235,10 @@ test('#24: on Data Cloud\'s connector setup page the text as typed is confirmed,
   assert.equal(title.confidence, 'partial');
   assert.equal(title.goto.aspect, 'master');
   assert.ok(title.notes.includes('The text holds this data connector\'s name, "SFTL Widget Feed". Salesforce writes the words around it.'));
+  // A confirmed connector text there is not also "Salesforce text" (the page's own Setup words are).
+  const tileRun = locate({ text: 'SFTL Widget Feed', org: { ...baseOrg, dataConnectors: read }, hints: { tags: ['span'] }, pageUrls: SETUP_PAGE });
+  assert.ok(!tileRun.results.some((r) => r.key === 'setup:builtin'), tileRun.results.map((r) => r.key).join(', '));
+  assert.ok(titleRun.results.some((r) => r.key === 'setup:builtin'), 'the form title still names Salesforce\'s words');
   // Only there, and not for a short or partial-word name.
   assert.equal(cards(run('New SFTL Widget Feed Source')).length, 0);
   assert.equal(on('New SFTL Widget Feeds').length, 0);
@@ -327,6 +331,16 @@ test('#24: loadDataConnectors reads the four lists and their LocalizedValue rows
   // Parts read, translations refused: an error, not every text untranslated.
   globalThis.fetch = async (u) => (decodeURIComponent(u).includes('LocalizedValue') ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' } : { ok: true, json: async () => ({ done: true, records: CONNECTORS }) });
   await assert.rejects(loadDataConnectors({ host: 'dc-nolocal.my.salesforce.com', sid: 's' }));
+  // The report does not read them: a refused LocalizedValue read loses nothing.
+  const noLocal = await loadDataConnectors({ host: 'dc-nolocal.my.salesforce.com', sid: 's' }, { localized: false });
+  assert.equal(noLocal.items.length, 2);
+  assert.ok(noLocal.items.every((i) => !i.local.length));
+  // A missing field is an error, not every attribute gone.
+  globalThis.fetch = async (u) =>
+    /FROM DataConnectorAttribute$/.test(decodeURIComponent(u))
+      ? { ok: false, status: 400, text: async () => '[{"message":"No such column \'ValidationMessageError\' on entity \'DataConnectorAttribute\'.","errorCode":"INVALID_FIELD"}]' }
+      : { ok: true, json: async () => ({ done: true, records: /FROM DataConnector$/.test(decodeURIComponent(u)) ? CONNECTORS : [] }) };
+  await assert.rejects(loadDataConnectors({ host: 'dc-nofield.my.salesforce.com', sid: 's' }), /INVALID_FIELD|No such column/);
 });
 
 /** A zip of stored (uncompressed) files. */
