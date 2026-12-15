@@ -102,7 +102,7 @@ The **tag** (top right) says how the card was found, strongest first:
 Lower matches are behind the link **Show N similar texts in your org**. Click it to add those cards.
 
 Buttons: **Go to translation** (only on cards with a translation screen), **Open custom label** (custom label cards: the label's own page),
-a button named after the page it opens, for example **Open Custom Labels** or **Open Object Manager** (only on cards with no translation screen),
+a button named after the page it opens, for example **Open Custom Labels** or **Open Object Manager** (only on cards with no translation screen, and never on **Owned by Salesforce** cards),
 **Copy ...** (the API name or label reference), and **Edit translations** (custom label cards, and Translation Workbench
 cards for [the items the panel can save](#edit-a-translation-workbench-translation-in-the-panel)). At the top:
 **Check this page** ([every text on the page](#check-this-page)). At the bottom: **Refresh org data** (reload the org's

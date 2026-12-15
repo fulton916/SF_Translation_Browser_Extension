@@ -74,9 +74,10 @@ const PAGE_NAMES = [
 /**
  * Text of a card's page link, or null for no link. "Go to translation" already opens the same screen, so a card
  * with one has no second link, except a custom label: its own page shows the master text and every translation.
+ * An "Owned by Salesforce" card has none: admins cannot change that text, so a page to open only confuses.
  */
 export function pageLinkText(r) {
-  if (!r.url || (r.goto && r.goto.page !== 'label')) return null;
+  if (!r.url || r.source === SOURCE.SALESFORCE || (r.goto && r.goto.page !== 'label')) return null;
   return PAGE_NAMES.find(([re]) => re.test(r.url))?.[1] || null;
 }
 
