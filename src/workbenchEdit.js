@@ -336,7 +336,19 @@ export async function loadWorkbenchEditor(session, target) {
   return { languages, items };
 }
 
-/** Saves one language's translation, then reads the editor back. Returns { editor, language, saved, readBack }. */
+/**
+ * What the panel says after a save instead of its usual "after a reload" note, or null. A standard picklist value
+ * (issue #54) saved through the Metadata API is stored, but users see it only after a translation is changed and
+ * saved on the Translation Workbench page: then the values of that picklist saved before show at once (dev org,
+ * Dec 2026: French Lead Source, twice; saving unchanged text there does not count). The report says the same (#6).
+ * Pure, unit tested.
+ */
+export function workbenchSavedNote(target) {
+  if (target?.kind !== 'standardValueSetValue') return null;
+  return `Users see standard picklist values saved here after the next translation changed and saved on the Translation Workbench page. To show it now, translate your next value of this picklist on that page: click Go to translation on this card, double-click that value's translation there, type it, and click Save. The values of this picklist saved here show then too.`;
+}
+
+/** Saves one language's translation, then reads the editor back. Returns { editor, language, saved, readBack, note }. */
 export async function saveWorkbenchEdit(session, target, language, value) {
   await checkFlowVersion(session, target);
   const res = await saveWorkbenchTranslation(session, target, language, value);
@@ -346,7 +358,7 @@ export async function saveWorkbenchEdit(session, target, language, value) {
   // The next lookup reads the bot or messaging component again, with the new text (issue #16).
   if (CHAT_KINDS.has(target.kind)) forgetChatCaches(session.host);
   const editor = await loadWorkbenchEditor(session, target.layout ? { ...target, layout: undefined } : target).catch(() => null);
-  return { ...res, editor };
+  return { ...res, editor, note: workbenchSavedNote(target) };
 }
 
 // ---------- guided Remove (issue #102) ----------
