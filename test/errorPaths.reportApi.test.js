@@ -39,6 +39,8 @@ async function run({ failQuery = null, failSoap = null, reply = null } = {}) {
   globalThis.fetch = async (u, init = {}) => {
     const url = decodeURIComponent(String(u));
     if (init.method === 'POST') {
+      // describeMetadata (#67): an org without bots or messaging, so the report lists none of their types.
+      if (/<s:describeMetadata>/.test(init.body)) return { ok: true, text: async () => '<result><metadataObjects><xmlName>CustomLabels</xmlName></metadataObjects></result>' };
       const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)[1];
       read.push(type);
       if (failSoap?.test(type)) return reply || soapFail(500, 'no access');

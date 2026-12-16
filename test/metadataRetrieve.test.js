@@ -10,7 +10,7 @@ import { loadMissingTranslations } from '../src/reportApi.js';
 import { loadReportChat } from '../src/chatApi.js';
 import { readFileSync } from 'node:fs';
 import { ITEM_TYPE } from '../src/report.js';
-import { loadDescribe, loadOrgData } from '../src/sfApi.js';
+import { loadDescribe, loadOrgData, parseMetadataTypes } from '../src/sfApi.js';
 
 /** A zip file of { path: text }; `stored`: paths kept uncompressed. */
 function zip(files, { stored = [], comment = '' } = {}) {
@@ -56,6 +56,10 @@ test('a zip file: compressed and stored files, names and text in UTF-8', async (
 const OK = { ok: true };
 const soap = (body) => ({ ...OK, text: async () => `<soapenv:Envelope><soapenv:Body>${body}</soapenv:Body></soapenv:Envelope>` });
 const ID = '09S000000000001AAA';
+/** A describeMetadata answer that lists `types` (an org with them), with a child type as the real answer has. */
+const describeTypes = (types) =>
+  soap(`<result>${types.map((t) => `<metadataObjects>${t === 'Bot' ? '<childXmlNames>BotVersion</childXmlNames>' : ''}<xmlName>${t}</xmlName></metadataObjects>`).join('')}</result>`);
+const CHAT_TYPES = ['CustomObjectTranslation', 'Bot', 'BotTemplate', 'BotBlock', 'ConversationMessageDefinition', 'Translations'];
 
 test('retrieve: asks for the named types, waits until it is done, and returns the files', async () => {
   const bodies = [];
@@ -297,7 +301,7 @@ test('progress: how many lists are read, then what is being read', async () => {
 
 // ---------- chatbot and messaging text (issue #10) ----------
 
-test('loadReportChat: four listMetadata calls, then one retrieve of the members named and the languages', async () => {
+test('loadReportChat: describeMetadata, four listMetadata calls, then one retrieve of the members named and the languages', async () => {
   const fx = (name) => readFileSync(new URL(`./fixtures/chat/${name}`, import.meta.url), 'utf8');
   const members = {
     Bot: [['SFTL_Helper', '0Xxcf000000CLn3CAG', '']],
@@ -319,6 +323,7 @@ test('loadReportChat: four listMetadata calls, then one retrieve of the members 
       return { ok: true, json: async () => ({ records, done: true }) };
     }
     bodies.push(init.body);
+    if (/<s:describeMetadata>/.test(init.body)) return describeTypes(CHAT_TYPES);
     const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)?.[1];
     if (type) return soap((members[type] || []).map(([f, id, ns]) => `<result><fullName>${f}</fullName><id>${id}</id>${ns ? `<namespacePrefix>${ns}</namespacePrefix>` : ''}</result>`).join(''));
     if (/<s:retrieve>/.test(init.body)) return soap(`<result><id>${ID}</id></result>`);
@@ -345,14 +350,30 @@ test('loadReportChat: four listMetadata calls, then one retrieve of the members 
   assert.equal(queries.length, 2);
 });
 
-test('loadReportChat: an org without bots or messaging (the types unknown) reads no files and gives empty lists', async () => {
+test('loadReportChat (#67): an org without bots or messaging sends no listMetadata, so no HTTP 500 makes Chrome throttle the other reads', async () => {
   const bodies = [];
   globalThis.fetch = async (u, init = {}) => {
     bodies.push(init.body);
-    return { ok: false, status: 500, text: async () => '<faultcode>sf:INVALID_TYPE</faultcode><faultstring>Unknown type</faultstring>' };
+    if (/<s:describeMetadata>/.test(init.body)) return describeTypes(['CustomObjectTranslation', 'StandardValueSetTranslation', 'Translations']);
+    return { ok: false, status: 500, text: async () => '<faultcode>sf:INVALID_TYPE</faultcode><faultstring>INVALID_TYPE: Cannot use: Bot in this organization</faultstring>' };
   };
   assert.deepEqual(await loadReportChat({ host: 'chat2.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 }), { bots: [], components: [] });
-  assert.equal(bodies.length, 4);
+  assert.equal(bodies.length, 1);
+  assert.match(bodies[0], /<s:describeMetadata><s:asOfVersion>\d+\.0<\/s:asOfVersion>/);
+  assert.ok(!bodies.some((b) => /<s:listMetadata>/.test(b)));
+});
+
+test('loadReportChat: a type describeMetadata lists but listMetadata does not know (INVALID_TYPE) is still no members', async () => {
+  const bodies = [];
+  globalThis.fetch = async (u, init = {}) => {
+    bodies.push(init.body);
+    if (/<s:describeMetadata>/.test(init.body)) return describeTypes(['Bot']);
+    return { ok: false, status: 500, text: async () => '<faultcode>sf:INVALID_TYPE</faultcode><faultstring>Unknown type</faultstring>' };
+  };
+  assert.deepEqual(await loadReportChat({ host: 'chat2b.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 }), { bots: [], components: [] });
+  // describeMetadata, then listMetadata of Bot only.
+  assert.equal(bodies.length, 2);
+  assert.match(bodies[1], /<s:type>Bot<\/s:type>/);
 });
 
 test('loadReportChat (review): a list that fails for another reason is passed on; a BotVersion read that fails keeps the components', async () => {
@@ -364,6 +385,7 @@ test('loadReportChat (review): a list that fails for another reason is passed on
       if (/FROM BotVersion/.test(decodeURIComponent(String(u)))) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'No access to BotVersion', errorCode: 'INSUFFICIENT_ACCESS' }]) };
       return { ok: true, json: async () => ({ records: [], done: true }) };
     }
+    if (/<s:describeMetadata>/.test(init.body)) return describeTypes(CHAT_TYPES);
     const type = /<s:type>(\w+)<\/s:type>/.exec(init.body)?.[1];
     if (type === 'Bot') return soap('<result><fullName>SFTL_Helper</fullName><id>0Xxcf000000CLn3CAG</id></result>');
     if (type === 'ConversationMessageDefinition') return soap('<result><fullName>SFTL_Widget_Picker</fullName><id>1mdcf000000PrcDAAS</id></result>');
@@ -375,4 +397,12 @@ test('loadReportChat (review): a list that fails for another reason is passed on
   const chat = await loadReportChat({ host: 'chat4.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 });
   assert.deepEqual([chat.bots.length, chat.components.length], [0, 1]);
   assert.match(chat.botsUnread, /No access to BotVersion/);
+});
+
+test('parseMetadataTypes (#67): every xmlName and child type; an org without bots lists none of theirs', () => {
+  const xml =
+    '<result><metadataObjects><childXmlNames>BotVersion</childXmlNames><directoryName>bots</directoryName><xmlName>Bot</xmlName></metadataObjects>' +
+    '<metadataObjects><childXmlNames>CustomField</childXmlNames><childXmlNames>ValidationRule</childXmlNames><xmlName>CustomObject</xmlName></metadataObjects></result>';
+  assert.deepEqual([...parseMetadataTypes(xml)].sort(), ['Bot', 'BotVersion', 'CustomField', 'CustomObject', 'ValidationRule']);
+  assert.equal(parseMetadataTypes('<result></result>').size, 0);
 });
