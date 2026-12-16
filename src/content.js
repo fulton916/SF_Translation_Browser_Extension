@@ -1087,7 +1087,7 @@
                 ? 'Saved, but the read-back failed. Click Reload.'
                 : res.saved == null
                   ? 'Saved, but Salesforce shows no translation yet. Click Reload.'
-                  : `Saved. Salesforce now has: "${res.saved}". ${WORKBENCH_CACHE_NOTE}`;
+                  : `Saved. Salesforce now has: "${res.saved}". ${res.note || WORKBENCH_CACHE_NOTE}`;
               const show = () => showRowStatus(box, lang.code, message, i);
               // The editor read again after the save; when that read failed, read it once more.
               if (res.editor) {

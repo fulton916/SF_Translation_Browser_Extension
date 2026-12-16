@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { locate, SOURCE } from '../src/locator.js';
-import { workbenchTarget, layoutsWithSection, loadWorkbenchEditor, saveWorkbenchEdit } from '../src/workbenchEdit.js';
+import { workbenchTarget, layoutsWithSection, loadWorkbenchEditor, saveWorkbenchEdit, workbenchSavedNote } from '../src/workbenchEdit.js';
 
 const org = {
   userLanguage: 'en_US', defaultLanguage: 'en_US', labelTranslations: [], tabs: [], apps: [], customLabels: [],
@@ -222,6 +222,36 @@ test('a standard picklist value: the editor finds the standard value set, then r
   assert.deepEqual(ed.items[0].values, { fr: 'Site web' });
   assert.equal(ed.items[0].max, 255);
   assert.match(calls.at(-1).body, /<s:type>StandardValueSetTranslation<\/s:type><s:fullNames>LeadSource-fr<\/s:fullNames>/);
+});
+
+test('a standard picklist value save returns the note: users see it after a Workbench page save (issue #54)', async () => {
+  let stored = 'Site web';
+  globalThis.fetch = async (url, init) => {
+    const u = decodeURIComponent(String(url));
+    const body = init?.body || '';
+    if (/FROM Organization/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ LanguageLocaleKey: 'en_US' }] }) };
+    if (/FROM Translation/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ Language: 'fr', IsActive: true }] }) };
+    if (/FROM StandardValueSet/.test(u)) return { ok: true, status: 200, json: async () => ({ done: true, records: [{ MasterLabel: 'LeadSource' }] }) };
+    if (/upsertMetadata/.test(body)) {
+      stored = /<s:translation>([^<]*)</.exec(body)[1];
+      return { ok: true, status: 200, text: async () => '<upsertMetadataResponse><result><success>true</success></result></upsertMetadataResponse>' };
+    }
+    return { ok: true, status: 200, text: async () => soapReply(`<records xsi:type="StandardValueSetTranslation"><fullName>LeadSource-fr</fullName><valueTranslation><masterLabel>Web</masterLabel><translation>${stored}</translation></valueTranslation></records>`) };
+  };
+  const target = { kind: 'standardValueSetValue', object: 'Contact', field: 'LeadSource', value: 'Web', valueSet: 'LeadSource' };
+  const res = await saveWorkbenchEdit({ host: 'demo.my.salesforce.com', sid: 's' }, target, 'fr', 'Site internet');
+  assert.equal(res.saved, 'Site internet');
+  assert.equal(res.note, workbenchSavedNote(target));
+  assert.match(res.note, /^Users see standard picklist values saved here after the next translation changed and saved on the Translation Workbench page\. To show it now, translate your next value of this picklist on that page: click Go to translation on this card/);
+});
+
+test('only a standard picklist value gets the Workbench page note', () => {
+  assert.equal(workbenchSavedNote({ kind: 'picklistValue', object: 'Demo_Gadget__c', field: 'Demo_Color__c', value: 'Red' }), null);
+  assert.equal(workbenchSavedNote({ kind: 'globalValueSetValue', valueSet: 'Colors', value: 'Red' }), null);
+  assert.equal(workbenchSavedNote({ kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Color__c' }), null);
+  assert.equal(workbenchSavedNote(null), null);
+  // No hedging words in the panel (feedback: panel wording never doubtful).
+  assert.doesNotMatch(workbenchSavedNote({ kind: 'standardValueSetValue', valueSet: 'LeadSource', value: 'Web' }), /\b(may|might|probably|could|should)\b/i);
 });
 
 test('a standard picklist with no standard value set says so in plain words', async () => {
