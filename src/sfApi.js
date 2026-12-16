@@ -1006,6 +1006,34 @@ export async function soapCall(session, kind, header, body) {
   return text;
 }
 
+/** describeMetadata response → every type name it lists, child types (BotVersion, CustomField…) included. Pure. */
+export function parseMetadataTypes(xml) {
+  const names = new Set();
+  for (const b of xmlBlocks(xml, 'metadataObjects')) {
+    const own = xmlValue(b, 'xmlName');
+    if (own) names.add(own);
+    for (const c of xmlBlocks(b, 'childXmlNames')) if (c.trim()) names.add(decodeXml(c.trim()));
+  }
+  return names;
+}
+
+const metadataTypeCache = new Map();
+
+/**
+ * The Metadata API types this org has (describeMetadata), kept 5 minutes. An org without a feature leaves its types
+ * out (scratch org without bots: no Bot, BotTemplate, BotBlock, ConversationMessageDefinition, Dec 2026). Ask this
+ * before listMetadata of such a type: in that org listMetadata answers HTTP 500 INVALID_TYPE, and after a few 500s
+ * Chrome throttles the extension's Metadata API calls, so other reads running then fail with "Failed to fetch" (#67).
+ */
+export function metadataTypes(session) {
+  const hit = metadataTypeCache.get(session.host);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.promise;
+  const promise = soapCall(session, 'metadata', '', `<s:describeMetadata><s:asOfVersion>${API_VERSION.slice(1)}</s:asOfVersion></s:describeMetadata>`).then(parseMetadataTypes);
+  metadataTypeCache.set(session.host, { at: Date.now(), promise });
+  promise.catch(() => metadataTypeCache.delete(session.host));
+  return promise;
+}
+
 /**
  * describeSObject response → the labels the Workbench shows in its first column: object label, field
  * labels, picklist value labels and record type names. Pure, unit tested.
@@ -1724,6 +1752,7 @@ export function checkUpsertResult(xml) {
 export function forgetOrgCaches(host) {
   for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
   promptCache.delete(host); // keyed by host alone (loadPrompts)
+  metadataTypeCache.delete(host); // keyed by host alone (metadataTypes)
 }
 
 /** Salesforce's refusal of a Workbench read or save in plain words. */

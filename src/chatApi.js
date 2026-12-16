@@ -9,7 +9,7 @@
 // supported"), so both come from one Metadata API retrieve: a Translations file holds only the parts of the
 // package asked for, so the bot (or the components) and every language's translations of them come together.
 
-import { queryAll, soapCall, xmlBlocks, xmlValue } from './sfApi.js';
+import { metadataTypes, queryAll, soapCall, xmlBlocks, xmlValue } from './sfApi.js';
 import { childBlocks } from './orgIndex.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 
@@ -552,7 +552,11 @@ export async function loadReportChat(session, codes, { pollMs } = {}) {
     if (/not supported|INVALID_TYPE|Unknown type/i.test(`${e?.code || ''} ${e?.message || ''}`)) return [];
     throw e;
   };
-  const [bots, templates, blocks, comps] = await Promise.all(['Bot', 'BotTemplate', 'BotBlock', 'ConversationMessageDefinition'].map((t) => listMembers(session, t).then(own, unknownType)));
+  // Only the types the org has: listMetadata of another answers HTTP 500, and Chrome then throttles the report's
+  // other Metadata API reads (#67).
+  const types = await metadataTypes(session);
+  const list = (t) => (types.has(t) ? listMembers(session, t).then(own, unknownType) : []);
+  const [bots, templates, blocks, comps] = await Promise.all(['Bot', 'BotTemplate', 'BotBlock', 'ConversationMessageDefinition'].map(list));
   if (!bots.length && !templates.length && !blocks.length && !comps.length) return { bots: [], components: [] };
   const names = (list) => list.map((m) => m.fullName);
   let botsUnread = null;
