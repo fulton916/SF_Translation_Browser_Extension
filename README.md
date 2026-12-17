@@ -626,6 +626,13 @@ Tests run on every push and pull request (GitHub Actions). They cover:
   including dialog picklists, the utility bar, the Files upload area, the Alt+Shift+T pointer logic in
   `src/pointerTarget.js` and the auto-fill retry in `src/waitUntil.js`.
 - `test/devVersion.test.js`: the code fingerprint used by the auto-reload below.
+- `test/releaseZip.test.js`: the release zip below.
+
+### Make a release
+
+Run `npm run zip`. It writes `SF-Translation-Locator-<version>.zip` (the version from `manifest.json`), with one
+`SF-Translation-Locator` folder holding `manifest.json`, `src/`, `LICENSE` and `README.md`. Attach that zip to a
+GitHub release named `v<version>`, then back up and remove the older release.
 
 ### Salesforce API version
 
@@ -685,6 +692,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons, field sets, Apex sharing reasons, workflow tasks (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
 | `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (`version.mjs` is unit tested) |
+| `dev/zip.mjs` | `npm run zip`: the release zip (unit tested) |
 | `src/logStore.js`, `src/log.html`, `src/log.js` | Test log storage and viewer |
 
 ## License
