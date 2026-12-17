@@ -5,7 +5,8 @@
 // It holds one folder, SF-Translation-Locator/, with what Chrome loads (manifest.json and src/) plus
 // LICENSE and README.md. Not test/, dev/, dev.json, media/ (no page loads it), .claude/ or .github/.
 // No dependencies: Node's zlib deflates each file and this file writes the zip records.
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
@@ -14,11 +15,21 @@ export const FOLDER = 'SF-Translation-Locator';
 const TOP_FILES = ['manifest.json', 'LICENSE', 'README.md'];
 const TOP_DIRS = ['src'];
 
-/** Repo-relative paths (forward slashes, sorted) of every file that goes in the zip. */
+/**
+ * Repo-relative paths (forward slashes, sorted) of every file that goes in the zip: only files git tracks,
+ * so a stray log export, CSV or Thumbs.db under src/ never ships. Without git (a "Download ZIP" copy) it
+ * walks the folders and skips dotfiles.
+ */
 export function releaseFiles(root) {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', ...TOP_FILES, ...TOP_DIRS], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const files = out.split('\0').filter(Boolean);
+    if (files.length) return files.sort();
+  } catch { /* no git: walk the folders below */ }
   const files = [...TOP_FILES];
   const walk = (dir) => {
     for (const e of readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue;
       const rel = `${dir}/${e.name}`;
       if (e.isDirectory()) walk(rel);
       else if (e.isFile()) files.push(rel);
@@ -110,7 +121,10 @@ export function buildReleaseZip(root) {
   return { name: `${FOLDER}-${version}.zip`, buffer: zipEntries(entries), count: entries.length };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a command (not imported by the test). realpath on both sides: a cwd typed in other letter case or
+// reached through a junction must still count as this file.
+const isMain = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && isMain()) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const { name, buffer, count } = buildReleaseZip(root);
   writeFileSync(path.join(root, name), buffer);
