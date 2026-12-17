@@ -45,7 +45,7 @@ test('ids are checked before they go into a path', () => {
 
 test('Salesforce error codes become plain words', () => {
   const err = (code, message = 'x') => new SfError(400, message, code);
-  assert.equal(plainError(err('INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY', 'insufficient access rights on cross-reference id'), 'save'), 'Saving needs the Manage Translation permission.');
+  assert.equal(plainError(err('INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY', 'insufficient access rights on cross-reference id'), 'save'), 'Saving needs the Manage Translation permission, or your user set up as a translator for this language.');
   assert.equal(plainError(err('INVALID_TYPE', "sObject type 'ExternalString' is not supported"), 'read'), 'Reading labels needs View Setup and Configuration.');
   assert.equal(plainError(err('STRING_TOO_LONG'), 'save'), MESSAGES.tooLong);
   assert.equal(plainError(err('REQUIRED_FIELD_MISSING'), 'save'), MESSAGES.empty);
@@ -149,7 +149,7 @@ test('inactive languages and the label\'s own language are refused without a wri
 test('no Manage Translation: the save error is in plain words', async () => {
   const state = orgState();
   fakeOrg(state, { failWrite: { message: 'insufficient access rights on cross-reference id', errorCode: 'INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY' } });
-  await assert.rejects(saveLabelTranslation(session, { labelId: LABEL, language: 'fr', value: 'Bonjour' }), { message: 'Saving needs the Manage Translation permission.' });
+  await assert.rejects(saveLabelTranslation(session, { labelId: LABEL, language: 'fr', value: 'Bonjour' }), { message: MESSAGES.noSavePermission });
   assert.equal(state.translations.length, 0);
 });
 

@@ -337,6 +337,43 @@ test('without the save permission, nothing is saved and every row gets the row S
   assert.equal(labelCalls, 1);
 });
 
+test('a translator for French only: German label rows are refused, French label rows after them still save (issue #81)', async () => {
+  const twoLanguages = {
+    orgDefault: 'en_US',
+    languages: [{ code: 'de', name: 'German' }, { code: 'fr', name: 'French' }],
+    items: [...labelItems(labels, [], 'de'), ...labelItems(labels, [], 'fr')],
+  };
+  const label = (row, language, name, master, translation) => ({ row, language, type: ITEM_TYPE.CUSTOM_LABEL, object: '', name, master, translation });
+  const rows = matchImport([label(2, 'de', 'Greeting', 'Hello', 'Hallo'), label(3, 'de', 'Bye', 'Goodbye', 'Tschüss'), label(4, 'fr', 'Greeting', 'Hello', 'Bonjour'), label(5, 'fr', 'Bye', 'Goodbye', 'Salut')], twoLanguages);
+  const tried = [];
+  const api = fakeApi({
+    saveLabel: async ({ language, value }) => {
+      tried.push(language);
+      if (language === 'de') throw new SfError(400, LABEL_MESSAGES.noSavePermission, 'INSUFFICIENT_ACCESS_OR_READONLY');
+      return { saved: value, editor: { languages: [{ code: language, id: '0Hd000000000009AAA' }] } };
+    },
+  });
+  const out = await saveImport(rows, api);
+  assert.deepEqual([2, 3].map((n) => out.get(n)), [{ ok: false, reason: LABEL_MESSAGES.noSavePermission }, { ok: false, reason: LABEL_MESSAGES.noSavePermission }]);
+  assert.deepEqual([4, 5].map((n) => out.get(n).ok), [true, true]);
+  assert.deepEqual(tried, ['de', 'fr', 'fr'], 'the second German row is not sent');
+});
+
+test('no read access for custom labels stops every label row left, in every language', async () => {
+  const twoLanguages = { orgDefault: 'en_US', languages: [{ code: 'de', name: 'German' }, { code: 'fr', name: 'French' }], items: [...labelItems(labels, [], 'de'), ...labelItems(labels, [], 'fr')] };
+  const label = (row, language, translation) => ({ row, language, type: ITEM_TYPE.CUSTOM_LABEL, object: '', name: 'Greeting', master: 'Hello', translation });
+  let calls = 0;
+  const api = fakeApi({
+    saveLabel: async () => {
+      calls++;
+      throw new SfError(403, LABEL_MESSAGES.noReadPermission, 'INSUFFICIENT_ACCESS');
+    },
+  });
+  const out = await saveImport(matchImport([label(2, 'de', 'Hallo'), label(3, 'fr', 'Bonjour')], twoLanguages), api);
+  assert.deepEqual([...out.values()].map((r) => r.reason), [LABEL_MESSAGES.noReadPermission, LABEL_MESSAGES.noReadPermission]);
+  assert.equal(calls, 1);
+});
+
 test('Cancel stops before the next call; the rows not reached say so', async () => {
   const rows = imported([
     rec(2),

@@ -48,9 +48,12 @@ Log in to Salesforce. Your user needs:
 - **API Enabled**: for every lookup.
 - **View Setup and Configuration**: for custom labels, validation rules, paths and path guidance,
   Lightning App Builder text, and picklist value sets. Without it, those answers are missing from the panel.
-- **Manage Translation**: to save or remove a custom label translation in the panel (**Edit translations**).
-  Without it, the panel shows "Saving needs the Manage Translation permission." and nothing is written.
-  Salesforce requires View Setup and Configuration for Manage Translation, so a user who can save can also read.
+- **Manage Translation**: to save or remove a custom label translation in the panel (**Edit translations**) or the
+  report, in any language. A user without it who is set up as a translator for a language (Setup → Translation
+  Language Settings → Edit the language → Translators), with View Setup and Configuration, saves custom label
+  translations in that language only. For any other language the panel shows "Saving needs the Manage Translation
+  permission, or your user set up as a translator for this language." and nothing is written. Salesforce requires
+  View Setup and Configuration for Manage Translation, so a user who can save can also read.
 - **Modify Metadata Through Metadata API Functions** (or **Modify All Data**): for what the extension reads or
   saves through the Metadata API. Manage Translation alone is not enough: Salesforce refuses every Metadata API call
   without one of these two. Salesforce requires View Setup and Configuration and View Roles and Role Hierarchy with
@@ -219,7 +222,7 @@ The language list also has the org default language (for example English): it li
 **Translate from the report:** a missing row has a text box and **Save** for custom labels and for Translation Workbench items of
 the org's own: custom field labels and help texts, related list labels, picklist values of custom fields, global value sets and standard picklists, record types, validation messages, lookup filter messages, layout
 sections, quick actions, buttons and links, field set labels, Apex sharing reason labels, workflow task subjects, web tabs, app names, In-App Guidance prompt texts, and flow text. Save writes that one translation with the panel's own save
-(custom labels need the Manage Translation permission; Workbench items need "Modify Metadata Through Metadata API Functions" or
+(custom labels need the Manage Translation permission, or your user set up as a translator for that language; Workbench items need "Modify Metadata Through Metadata API Functions" or
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. A standard picklist value saved
 this way is stored, but users see it only after the next translation changed and saved on the Translation Workbench page; then
@@ -549,8 +552,13 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
 
 - **Edit translations** saves custom label translations and the Translation Workbench items listed above. Override
   page items, standard fields, package global value sets and record data use **Go to translation**.
-  A user set up only as a translator for a language (Translation Settings), without Manage Translation, is not tested
-  for custom labels. For Workbench items such a user needs Modify Metadata (see Requirements).
+  A translator-only user (set up as a translator for a language, with View Setup and Configuration, without Manage
+  Translation or Modify Metadata) can: save and remove custom label translations in their own languages, in the panel,
+  the report row Save and Import CSV. They can't: save custom labels in other languages (the row says which permission
+  is missing; an import still saves their own languages' rows), or open or save any Translation Workbench item (field
+  labels, flow text and the rest), since those use the Metadata API: the editor says Modify Metadata is needed, a flow
+  card has **Go to translation** only, and the report lists custom labels only and says which parts were not checked.
+  Tested on the Developer Edition org with a French translator (December 2026).
 - Fields, picklists, record types, and actions are searched for the object on the current page only. In a
   related list's rows, the child object's field labels are searched too.
 - Page layout sections, custom buttons and links, screen flows, field set labels, Apex sharing reasons and workflow task subjects are searched org-wide when the current

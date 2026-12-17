@@ -344,7 +344,8 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   const oneByOne = workbench.filter((r) => readsFirst(r.target.target));
   const labels = todo.filter((r) => r.target.kind === SAVE_KIND.LABEL);
   let workbenchStop = null; // the message every Workbench row left gets
-  let labelStop = null;
+  const labelStop = new Map(); // language → the message every custom label row left in it gets (a translator saves only their languages)
+  let labelReadStop = null; // no read access: every custom label row left gets it
   const byRow = new Map(todo.map((r) => [r.row, r]));
 
   // One Workbench row on its own, with the row Save's own save (also the way after a group refused as a whole).
@@ -427,8 +428,9 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
 
   for (const r of labels) {
     if (stopped()) break;
-    if (labelStop) {
-      fail(r, labelStop);
+    const stop = labelReadStop || labelStop.get(r.target.language);
+    if (stop) {
+      fail(r, stop);
       continue;
     }
     try {
@@ -441,7 +443,8 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       finish(r, { ok: true, saved: res.saved, existing: id ? { [r.target.language]: id } : null });
     } catch (e) {
       if (e?.status === 401) throw e;
-      if (isLabelNoAccess(e)) labelStop = e.message;
+      if (e?.message === LABEL_MESSAGES.noReadPermission) labelReadStop = e.message;
+      else if (isLabelNoAccess(e)) labelStop.set(r.target.language, e.message);
       fail(r, e.message || String(e));
     }
   }

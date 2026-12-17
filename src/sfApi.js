@@ -1278,7 +1278,7 @@ const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const FREE_TEXT = new Set(['layout', 'section', 'value', 'column']);
 
 export const WORKBENCH_MESSAGES = {
-  noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation alone is not enough.',
+  noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation or translator access alone is not enough.',
   noField: 'Salesforce did not find this field for you. Either your user cannot read it (field-level security), or it was renamed or deleted: click Refresh org data.',
   empty: 'Type a translation before saving.',
   notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',

@@ -6,7 +6,9 @@
 // - Create takes ExternalStringId, Language, Value. Update takes Value only. Delete is allowed.
 // - Value: at most 1000 characters, never empty. Language is fixed after create.
 // - Salesforce accepts inactive languages and the label's own language, so the editor blocks them here.
-// - Saving needs Manage Translation. View Setup and Configuration alone allows only reading.
+// - Saving needs Manage Translation, or the user set up as a translator for that language (Setup → Translation
+//   Language Settings; issue #81, dev org: a French translator with View Setup saves French, and German is refused
+//   with INSUFFICIENT_ACCESS_OR_READONLY). View Setup and Configuration alone allows only reading.
 
 import { API_VERSION, SfError, queryAll, sfWrite } from './sfApi.js';
 import { activeLanguages } from './report.js';
@@ -16,7 +18,7 @@ const OBJECT_PATH = `/services/data/${API_VERSION}/tooling/sobjects/ExternalStri
 const ID = /^[a-zA-Z0-9]{15,18}$/;
 
 export const MESSAGES = {
-  noSavePermission: 'Saving needs the Manage Translation permission.',
+  noSavePermission: 'Saving needs the Manage Translation permission, or your user set up as a translator for this language.',
   noReadPermission: 'Reading labels needs View Setup and Configuration.',
   empty: 'Type a translation before saving.',
   tooLong: `A translation holds at most ${MAX_VALUE} characters.`,
