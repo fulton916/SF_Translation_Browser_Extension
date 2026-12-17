@@ -1,12 +1,13 @@
 {
   "name": "sf-translation-locator",
-  "version": "0.3.95",
+  "version": "0.3.96",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
   "description": "Chrome extension: find where a Salesforce label is translated.",
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "dev": "node dev/reload-server.mjs"
+    "dev": "node dev/reload-server.mjs",
+    "zip": "node dev/zip.mjs"
   }
 }
