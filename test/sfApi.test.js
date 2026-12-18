@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { soqlLike, loadLabelTranslations, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject } from '../src/sfApi.js';
+import { soqlLike, loadLabelTranslations, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from '../src/sfApi.js';
 
 test('soqlLike escapes quotes, backslash, % and _', () => {
   assert.equal(soqlLike(String.raw`it's 50%_x\y`), String.raw`it\'s 50\%\_x\\y`);
@@ -240,4 +240,57 @@ test('tabObject: an object tab names its object; web and Lightning component tab
   assert.equal(tabObject('0Rbaj000006bo8r'), null); // Lightning component tab
   assert.equal(tabObject(null), null);
   assert.equal(tabObject(''), null);
+});
+
+// ---------- Path guidance translations (issue #82) ----------
+const stepRows = (n) => Array.from({ length: n }, (_, i) => ({ Id: `1CF${String(i).padStart(12, '0')}`, Info: `<p>Step ${i}</p>` }));
+
+test('loadPathStepTranslations: one LocalizedValue read per language and step list, cached, steps in chunks of 100', async () => {
+  const urls = [];
+  globalThis.fetch = async (u) => {
+    const url = decodeURIComponent(u);
+    urls.push(url);
+    const ids = [...url.matchAll(/'(1CF\d{12})'/g)].map((m) => m[1]);
+    return { ok: true, json: async () => ({ done: true, records: ids.filter((id) => id.endsWith('1') || id.endsWith('105')).map((id) => ({ attributes: {}, ParentId: id, Value: `<p>fr ${id}</p>` })) }) };
+  };
+  const session = { host: 'path-tr.my.salesforce.com', sid: 's' };
+  const steps = stepRows(150);
+  const tr = await loadPathStepTranslations(session, steps, 'fr');
+  assert.equal(urls.length, 2, '150 steps = 2 queries');
+  assert.ok(urls.every((u) => u.includes('/tooling/query') && /FROM LocalizedValue WHERE Language = 'fr' AND ParentId IN \('1CF/.test(u)));
+  assert.equal(tr['1CF000000000001'], '<p>fr 1CF000000000001</p>');
+  assert.equal(tr['1CF000000000105'], '<p>fr 1CF000000000105</p>');
+  assert.equal(tr['1CF000000000002'], undefined, 'a step with no translation is absent');
+  await loadPathStepTranslations(session, steps, 'fr');
+  assert.equal(urls.length, 2, 'cached');
+  await loadPathStepTranslations(session, steps, 'de');
+  assert.equal(urls.length, 4, 'another language reads again');
+  await loadPathStepTranslations(session, steps, 'fr', { refresh: true });
+  assert.equal(urls.length, 6, 'Refresh org data reads again');
+  forgetOrgCaches(session.host);
+  await loadPathStepTranslations(session, steps, 'fr');
+  assert.equal(urls.length, 8, 'a saved translation drops it');
+});
+
+test('loadPathStepTranslations: no steps or an odd language code → no query; a failed read throws', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return { ok: false, status: 400, text: async () => JSON.stringify([{ message: 'nope' }]) };
+  };
+  const session = { host: 'path-tr2.my.salesforce.com', sid: 's' };
+  assert.deepEqual(await loadPathStepTranslations(session, [], 'fr'), {});
+  assert.deepEqual(await loadPathStepTranslations(session, stepRows(2), "fr' OR Id != null"), {});
+  assert.deepEqual(await loadPathStepTranslations(session, [{ Id: "x'y" }], 'fr'), {});
+  assert.equal(calls, 0);
+  await assert.rejects(loadPathStepTranslations(session, stepRows(2), 'fr'), /nope/);
+  await assert.rejects(loadPathStepTranslations(session, stepRows(2), 'fr'), /nope/, 'a failure is not kept');
+  assert.equal(calls, 2);
+});
+
+test('withPathStepTranslations adds translation only where there is one', () => {
+  const steps = stepRows(2);
+  assert.deepEqual(withPathStepTranslations(steps, { [steps[1].Id]: '<p>x</p>' }), [steps[0], { ...steps[1], translation: '<p>x</p>' }]);
+  assert.equal(withPathStepTranslations(steps, null), steps);
+  assert.equal(withPathStepTranslations(null, {}), null);
 });

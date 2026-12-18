@@ -764,3 +764,46 @@ test('older content.js without auraClasses: tags only, still same text', () => {
   const r = pathHit(runPath('Who draws the first sketch?', { hints: { tags: ['li', 'ol', 'div'] } }));
   assert.equal(r.confidence, 'exact');
 });
+
+// ---------- Path guidance in the language you view (issue #82) ----------
+// LocalizedValue (Tooling API) holds each step's translated rich text; background.js adds it as step.translation.
+const FR_INFO = '<ol><li><u>Planifier l’esquisse du gadget</u><ol><li>Qui dessine la première esquisse ?</li><li>Comment la partagerez-vous avec votre équipe ?</li></ol></li></ol>';
+const frOrg = { ...pathOrg, userLanguage: 'fr', defaultLanguage: 'en_US', pathSteps: pathOrg.pathSteps.map((s, i) => (i === 0 ? { ...s, translation: FR_INFO } : s)) };
+const runFr = (text, extra = {}) => locate({ text, org: frOrg, describes: [oppDescribe], ...extra });
+
+test('translated path guidance: a whole line of the French text finds the step, confirmed in the guidance area', () => {
+  const out = runFr('Qui dessine la première esquisse ?', { hints: guidanceHints });
+  const r = out.results[0];
+  assert.equal(r.key, 'path:1CF000000000001');
+  assert.equal(r.confidence, 'confirmed');
+  assert.equal(r.title, 'Path guidance: Design Path (Opportunity › Mid Stage)');
+  assert.equal(r.subtitle.startsWith('"Planifier l’esquisse du gadget Qui dessine'), true, 'the card shows the text you see');
+  assert.ok(r.notes.some((n) => /French translation of this guidance/.test(n)));
+  // Go to translation: the Workbench lists the row by its master text.
+  assert.equal(r.goto.component, 'PathAssistantStepInfo');
+  assert.equal(r.goto.rows[0], PATH_INFO);
+  assert.equal(buildGotoUrl(r.goto, 'fr').autofill.lang, 'fr');
+  // The same line outside the guidance area is the same text, not yet confirmed.
+  assert.equal(pathHit(runFr('Qui dessine la première esquisse ?')).confidence, 'exact');
+  // The heading line of the list is a whole line too.
+  assert.equal(pathHit(runFr('Planifier l’esquisse du gadget')).confidence, 'exact');
+});
+
+test('translated path guidance: a phrase inside a line is only a guess, a short word finds nothing', () => {
+  const chevron = { tags: ['a', 'li'], auraClasses: ['runtime_sales_pathassistantCollapsibleDrawer'] };
+  assert.equal(pathHit(runFr('la première esquisse', { hints: chevron })).confidence, 'partial');
+  assert.equal(pathHit(runFr('la première esquisse')).confidence, 'partial');
+  assert.equal(pathHit(runFr('partagerez-vous avec votre équipe')).confidence, 'partial');
+  for (const t of ['équipe', 'Qui', 'esquisse']) assert.equal(pathHit(runFr(t)), undefined, t);
+});
+
+test('translated path guidance: the master text still matches, and a step with no translation is unchanged', () => {
+  const master = pathHit(runFr('Who draws the first sketch?', { hints: guidanceHints }));
+  assert.equal(master.confidence, 'confirmed');
+  assert.ok(!master.notes.some((n) => /translation of this guidance/.test(n)));
+  // The Lead step has no French text: only its master text finds it.
+  assert.equal(pathHit(runFr('Expédier sous 24 heures')), undefined);
+  assert.equal(pathHit(runFr('Ship within 24 hours & save the photo')).key, 'path:1CF000000000002');
+  // Without a translation (it could not be read) the French line finds nothing.
+  assert.equal(pathHit(locate({ text: 'Qui dessine la première esquisse ?', org: { ...frOrg, pathSteps: pathOrg.pathSteps }, describes: [oppDescribe] })), undefined);
+});

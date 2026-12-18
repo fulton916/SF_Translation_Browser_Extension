@@ -272,6 +272,40 @@ export function setUserLanguage(session, language) {
   languageCache.set(session.host, { at: Date.now(), promise: Promise.resolve(language) });
 }
 
+// ---------- Path guidance translations (issue #82) ----------
+
+const pathTranslationCache = new Map();
+const PATH_TRANSLATION_CHUNK = 100; // step Ids per query: keeps the request address short
+
+/**
+ * The translated path guidance (Translation Workbench → Path Step Rich Text) in one language, read once per
+ * org and language and kept 5 minutes: { step Id → translated rich text HTML }. The Tooling API object LocalizedValue
+ * holds it (ParentId = the PathAssistantStepInfo Id; dev org, Dec 2026). The Metadata API cannot give it (the
+ * PathAssistant docs: rich text guidance is not retrieved from Translation Workbench). A step with no translation in
+ * the language is absent.
+ */
+export function loadPathStepTranslations(session, steps, language, { refresh = false } = {}) {
+  const ids = [...new Set((steps || []).map((s) => s.Id).filter((id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '')))].sort();
+  if (!ids.length || !/^[a-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({});
+  const key = `${session.host}|${language}|${ids.length}|${ids[ids.length - 1]}`;
+  const hit = pathTranslationCache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += PATH_TRANSLATION_CHUNK) chunks.push(ids.slice(i, i + PATH_TRANSLATION_CHUNK));
+  const promise = Promise.all(
+    chunks.map((c) => queryAll(session, `SELECT ParentId, Value FROM LocalizedValue WHERE Language = '${language}' AND ParentId IN ('${c.join("','")}')`, { tooling: true }))
+  ).then((pages) => Object.fromEntries(pages.flat().filter((r) => r.Value).map((r) => [r.ParentId, r.Value])));
+  pathTranslationCache.set(key, { at: Date.now(), promise });
+  promise.catch(() => pathTranslationCache.delete(key));
+  return promise;
+}
+
+/** The path steps with `translation` (the rich text in the language viewed) where there is one. Pure. */
+export function withPathStepTranslations(steps, translations) {
+  if (!steps || !translations) return steps;
+  return steps.map((s) => (translations[s.Id] ? { ...s, translation: translations[s.Id] } : s));
+}
+
 /** Escapes text for a SOQL string literal used with LIKE. */
 export function soqlLike(text) {
   return String(text).replace(/[\\'%_]/g, (c) => '\\' + c);
@@ -1751,6 +1785,7 @@ export function checkUpsertResult(xml) {
 /** Forgets the describes, section names and prompts read for org `host`: a saved Workbench translation changes them. */
 export function forgetOrgCaches(host) {
   for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
+  for (const k of pathTranslationCache.keys()) if (k.startsWith(`${host}|`)) pathTranslationCache.delete(k);
   promptCache.delete(host); // keyed by host alone (loadPrompts)
   metadataTypeCache.delete(host); // keyed by host alone (metadataTypes)
 }

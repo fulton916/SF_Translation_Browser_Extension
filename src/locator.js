@@ -1448,8 +1448,10 @@ export function pathOfStep(dn, paths = [], objects = []) {
   return i > 0 ? { path: null, object: rest.slice(0, i), field: rest.slice(i + 1) } : { path: null, object: rest, field: null };
 }
 
-function pathStepResult(org, step, where, describes, confidence) {
+function pathStepResult(org, step, where, describes, confidence, translated = false) {
   const lines = htmlLines(step.Info);
+  // The guidance as the user sees it: its translation when that is the text pointed at (issue #82).
+  const shown = translated ? htmlLines(step.translation) : lines;
   const d = describes.find((x) => x.name === where.object);
   const fieldName = where.field || '';
   const f = d?.fields?.find((x) => x.name === fieldName || x.name === `${fieldName}__c`);
@@ -1461,12 +1463,13 @@ function pathStepResult(org, step, where, describes, confidence) {
   const notes = [];
   if (where.path && where.path.IsActive === false) notes.push('This path is inactive.');
   if (step.Language && org.defaultLanguage && step.Language !== org.defaultLanguage) notes.push(`This guidance is written in ${languageName(step.Language)}.`);
+  if (translated) notes.push(`This is the ${languageName(org.userLanguage) || 'translated'} translation of this guidance. Translation Workbench lists the row by its master text.`);
   if (isDefaultLanguage(org)) notes.push(`Master text: Setup → Path Settings → ${pathName || `the path for ${where2 || 'this step'}`} → Edit → the step's Guidance for Success.`);
   return {
     key: `path:${step.Id || step.DeveloperName}`,
     confidence,
     title: pathName ? `Path guidance: ${pathName}${where2 ? ` (${where2})` : ''}` : `Path guidance${where2 ? `: ${where2}` : ''}`,
-    subtitle: `"${truncate(lines.join(' '), 100)}"`,
+    subtitle: `"${truncate(shown.join(' '), 100)}"`,
     ...base,
     steps: [
       ...base.steps,
@@ -1521,22 +1524,36 @@ function inOwnPathGuidance(org, step, needle, areas, record) {
   const where = pathOfStep(step.DeveloperName, org.paths, org.objects);
   if (!where.path || where.path.SobjectType !== record.object) return false;
   if (!pathsForRecord(org.paths, record.object, record).includes(where.path)) return false;
-  return wordContains(htmlLines(step.Info).map(normalize).filter(Boolean).join(' '), n);
+  const inText = (html) => wordContains(htmlLines(html).map(normalize).filter(Boolean).join(' '), n);
+  if (inText(step.Info)) return 'master';
+  return step.translation && inText(step.translation) ? 'translated' : false;
+}
+
+/**
+ * How a text matches one path step: its master text (Info) or, viewing another language, its translation
+ * (step.translation, sfApi.withPathStepTranslations), by the same whole-text-or-whole-line rule. An exact
+ * match wins; the master text wins a tie (issue #82). { mt: 'exact' | 'partial' | null, translated }.
+ */
+function pathStepHit(step, needle, rawText) {
+  const master = pathStepMatch(needle, step.Info, rawText);
+  const tr = step.translation && master !== 'exact' ? pathStepMatch(needle, step.translation, rawText) : null;
+  return tr && (tr === 'exact' || !master) ? { mt: tr, translated: true } : { mt: master, translated: false };
 }
 
 function pathResults(org, needle, areas, describes, add, rawText, record) {
   const pageObjects = new Set(describes.map((d) => d.name));
   const steps = (org.pathSteps || []).map((step) => {
-    const direct = pathStepMatch(needle, step.Info, rawText);
-    return { step, direct, word: !direct && inOwnPathGuidance(org, step, needle, areas, record) };
+    const { mt: direct, translated } = pathStepHit(step, needle, rawText);
+    const word = !direct && inOwnPathGuidance(org, step, needle, areas, record);
+    return { step, direct, word: !!word, translated: direct ? translated : word === 'translated' };
   });
   // A word in the guidance of several steps: the page shows one of them, so confirm none.
   const wordSteps = steps.filter((s) => s.word).length;
-  for (const { step, direct, word } of steps) {
+  for (const { step, direct, word, translated } of steps) {
     const mt = direct || (word ? 'exact' : null);
     if (!mt) continue;
     if (word && wordSteps > 1) {
-      const r = pathStepResult(org, step, pathOfStep(step.DeveloperName, org.paths, org.objects), describes, 'exact');
+      const r = pathStepResult(org, step, pathOfStep(step.DeveloperName, org.paths, org.objects), describes, 'exact', translated);
       r.notes = ['These words are in the guidance of several steps of this path.', ...r.notes];
       add(r);
       continue;
@@ -1549,7 +1566,7 @@ function pathResults(org, needle, areas, describes, add, rawText, record) {
     let confidence = mt;
     if (!otherObject && !otherRecordType && (areas.has('pathGuidance') || (areas.has('path') && mt === 'exact'))) confidence = 'confirmed';
     else if (otherObject) confidence = 'partial';
-    const r = pathStepResult(org, step, where, describes, confidence);
+    const r = pathStepResult(org, step, where, describes, confidence, translated);
     if (otherRecordType) {
       const rtName = recordTypeName(describes, where.path.SobjectType, where.path.RecordTypeId);
       r.notes = [`This guidance is for ${rtName ? `record type ${rtName}` : 'another record type'}, not this record.`, ...r.notes];
