@@ -284,8 +284,33 @@ test('loadPathStepTranslations: no steps or an odd language code → no query; a
   assert.deepEqual(await loadPathStepTranslations(session, [{ Id: "x'y" }], 'fr'), {});
   assert.equal(calls, 0);
   await assert.rejects(loadPathStepTranslations(session, stepRows(2), 'fr'), /nope/);
-  await assert.rejects(loadPathStepTranslations(session, stepRows(2), 'fr'), /nope/, 'a failure is not kept');
+  await assert.rejects(loadPathStepTranslations(session, stepRows(2), 'fr'), /nope/, 'the failure is kept for a minute: no second query');
+  assert.equal(calls, 1);
+  await assert.rejects(loadPathStepTranslations(session, stepRows(2), 'fr', { refresh: true }), /nope/, 'Refresh org data tries again');
   assert.equal(calls, 2);
+});
+
+test('loadPathStepTranslations: a step list with another step but the same count and last Id is read again; chunks run 3 at a time', async () => {
+  let running = 0;
+  let most = 0;
+  const urls = [];
+  globalThis.fetch = async (u) => {
+    urls.push(decodeURIComponent(u));
+    running++;
+    most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, 5));
+    running--;
+    return { ok: true, json: async () => ({ done: true, records: [] }) };
+  };
+  const session = { host: 'path-tr3.my.salesforce.com', sid: 's' };
+  const a = stepRows(1000);
+  await loadPathStepTranslations(session, a, 'fr');
+  assert.equal(urls.length, 10);
+  assert.equal(most, 3, 'at most 3 queries at once');
+  const b = a.map((s, i) => (i === 500 ? { Id: '1CF999999999999' } : s)).sort((x, y) => x.Id.localeCompare(y.Id));
+  b[b.length - 1] = a[a.length - 1];
+  await loadPathStepTranslations(session, b, 'fr');
+  assert.equal(urls.length, 20, 'a replaced step in the middle changes the key');
 });
 
 test('withPathStepTranslations adds translation only where there is one', () => {

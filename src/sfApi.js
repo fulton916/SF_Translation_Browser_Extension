@@ -276,27 +276,40 @@ export function setUserLanguage(session, language) {
 
 const pathTranslationCache = new Map();
 const PATH_TRANSLATION_CHUNK = 100; // step Ids per query: keeps the request address short
+const PATH_TRANSLATION_PARALLEL = 3; // queries at once: an org with many steps stays under the API's concurrent limit
+const PATH_TRANSLATION_FAIL_MS = 60 * 1000; // a failed read is kept this long, so each lookup does not repeat it
 
 /**
  * The translated path guidance (Translation Workbench → Path Step Rich Text) in one language, read once per
  * org and language and kept 5 minutes: { step Id → translated rich text HTML }. The Tooling API object LocalizedValue
  * holds it (ParentId = the PathAssistantStepInfo Id; dev org, Dec 2026). The Metadata API cannot give it (the
  * PathAssistant docs: rich text guidance is not retrieved from Translation Workbench). A step with no translation in
- * the language is absent.
+ * the language is absent. A failed read is kept for a minute, then read again.
  */
 export function loadPathStepTranslations(session, steps, language, { refresh = false } = {}) {
   const ids = [...new Set((steps || []).map((s) => s.Id).filter((id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '')))].sort();
   if (!ids.length || !/^[a-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({});
-  const key = `${session.host}|${language}|${ids.length}|${ids[ids.length - 1]}`;
+  const key = `${session.host}|${language}|${ids.join(',')}`;
   const hit = pathTranslationCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  if (!refresh && hit && Date.now() - hit.at < (hit.failed ? PATH_TRANSLATION_FAIL_MS : CACHE_TTL_MS)) return hit.promise;
   const chunks = [];
   for (let i = 0; i < ids.length; i += PATH_TRANSLATION_CHUNK) chunks.push(ids.slice(i, i + PATH_TRANSLATION_CHUNK));
-  const promise = Promise.all(
-    chunks.map((c) => queryAll(session, `SELECT ParentId, Value FROM LocalizedValue WHERE Language = '${language}' AND ParentId IN ('${c.join("','")}')`, { tooling: true }))
-  ).then((pages) => Object.fromEntries(pages.flat().filter((r) => r.Value).map((r) => [r.ParentId, r.Value])));
-  pathTranslationCache.set(key, { at: Date.now(), promise });
-  promise.catch(() => pathTranslationCache.delete(key));
+  const promise = (async () => {
+    const rows = [];
+    for (let i = 0; i < chunks.length; i += PATH_TRANSLATION_PARALLEL) {
+      const pages = await Promise.all(
+        chunks.slice(i, i + PATH_TRANSLATION_PARALLEL).map((c) => queryAll(session, `SELECT ParentId, Value FROM LocalizedValue WHERE Language = '${language}' AND ParentId IN ('${c.join("','")}')`, { tooling: true }))
+      );
+      rows.push(...pages.flat());
+    }
+    return Object.fromEntries(rows.filter((r) => r.Value).map((r) => [r.ParentId, r.Value]));
+  })();
+  const entry = { at: Date.now(), promise, failed: false };
+  pathTranslationCache.set(key, entry);
+  promise.catch(() => {
+    entry.failed = true;
+    entry.at = Date.now();
+  });
   return promise;
 }
 
