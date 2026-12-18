@@ -703,6 +703,10 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportImport.js` | Report: Import CSV: reads Excel's files, matches rows, groups the saves into Metadata API calls (unit tested) |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons, field sets, Apex sharing reasons, workflow tasks (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
+| `src/hosts.js` | Salesforce org page hosts in one list, for the toolbar, the report page, the right-click menu and the API host (unit tested) |
+| `src/dataConnectors.js` | Data Cloud data connector texts, read-only, for the lookup and the report (unit tested) |
+| `src/recordAlerts.js` | Record alert categories and templates, read-only, for the lookup and the report (unit tested) |
+| `src/renameRow.js` | Content script: finds a field's row on Rename Tabs and Labels, Step 2 (unit tested) |
 | `dev/reload-server.mjs`, `dev/version.mjs` | Auto-reload server for `npm run dev` and the code fingerprint it uses (`version.mjs` is unit tested) |
 | `dev/zip.mjs` | `npm run zip`: the release zip (unit tested) |
 | `src/logStore.js`, `src/log.html`, `src/log.js` | Test log storage and viewer |
