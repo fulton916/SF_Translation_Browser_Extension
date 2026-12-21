@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
+import { askMetadataAgain, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 import { parseTranslations } from './report.js';
+import { isMetadataRefusal, plainReadError } from './readErrors.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
 // org, not only the object on the current page. Metadata API listMetadata + readMetadata, 10 names per call,
@@ -161,7 +162,10 @@ export async function readMetadataAll(session, type, names, warn = () => {}) {
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, batches.length) }, worker));
   // Every call failed: the error keeps Salesforce's code, so an access error is told apart.
-  if (batches.length && failed === batches.length) throw Object.assign(new Error(`readMetadata ${type} failed`), { code: lastError?.code ?? null });
+  if (batches.length && failed === batches.length) {
+    if (isMetadataRefusal(lastError)) throw lastError; // no Modify Metadata: the note names it
+    throw Object.assign(new Error(`readMetadata ${type} failed`), { code: lastError?.code ?? null });
+  }
   if (failed) warn(`${failed} of ${batches.length} readMetadata ${type} calls failed`);
   return records;
 }
@@ -299,7 +303,7 @@ async function buildOrgIndex(session, previous = null, denied = {}) {
       if (r.reason?.status === 401) throw r.reason;
       const kept = previous?.[key] ?? null;
       index[key] = kept;
-      const message = `${what} not searched org-wide: ${r.reason?.message || r.reason}${kept ? ' (searched the copy read earlier)' : ''}`;
+      const message = `${what} not searched org-wide: ${kept ? `${plainReadError(r.reason).replace(/\.$/, '')} (searched the copy read earlier)` : plainReadError(r.reason)}`;
       if (r.reason?.carried || isAccessError(r.reason)) index.denied[key] = r.reason?.message || String(r.reason);
       // An access error is shown once, by the read that met it; the copy kept for 24 hours does not repeat it.
       if (r.reason?.carried) return;
@@ -343,6 +347,7 @@ const served = (index) => (index.notices?.length ? { ...index, notices: [] } : i
  */
 export function loadOrgIndex(session, { refresh = false } = {}) {
   const host = session.host;
+  if (refresh) askMetadataAgain(session);
   const hit = memory.get(host);
   const promise = (async () => {
     // A read still running that fails makes this lookup fail too (no second read of its own).
@@ -476,7 +481,7 @@ function orgObjectTranslations(session, index, language, { kind, what, objects: 
           throw e;
         }
         if (!isAccessError(e)) e2.ttl = PARTIAL_TTL_MS;
-        return { list: [], warning: `${what} not searched org-wide: ${e?.message || e}` };
+        return { list: [], warning: `${what} not searched org-wide: ${plainReadError(e)}` };
       }
     );
     translationMemory.set(key, entry);
@@ -522,7 +527,7 @@ function fromTranslationsFile(session, language, refresh, what, parse) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({ value: null, warning: null });
   const entry = translationsFile(session, language, refresh);
   return entry.promise.then((r) => {
-    const warning = r.error && !entry.warned.has(what) ? `${what} not searched: ${r.error?.message || r.error}` : null;
+    const warning = r.error && !entry.warned.has(what) ? `${what} not searched: ${plainReadError(r.error)}` : null;
     entry.warned.add(what);
     return { value: r.error ? null : parse(r.xml), warning };
   });

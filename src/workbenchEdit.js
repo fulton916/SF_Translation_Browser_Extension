@@ -6,7 +6,7 @@
 // Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
 // read access to the field (dev org test user, Dec 2026).
 
-import { SfError, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
+import { SfError, askMetadataAgain, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
 import { forgetSectionTranslations, forgetFlowTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
@@ -274,6 +274,7 @@ async function checkFlowVersion(session, target) {
 }
 
 export async function loadWorkbenchEditor(session, target) {
+  askMetadataAgain(session);
   await checkFlowVersion(session, target);
   const [[org], rows] = await Promise.all([queryAll(session, 'SELECT LanguageLocaleKey FROM Organization'), queryAll(session, 'SELECT Language, IsActive FROM Translation')]).catch((e) => {
     if (e?.code === 'INVALID_TYPE') throw new SfError(400, 'Translation Workbench is off in this org, so there are no translation languages.');

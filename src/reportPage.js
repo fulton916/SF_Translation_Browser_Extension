@@ -12,11 +12,12 @@ import { orgOrigin } from './hosts.js';
 import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
+import { plainReadError } from './readErrors.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
-import { WORKBENCH_MESSAGES, RENAME_KINDS, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
+import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
 import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows, withSavedMany } from './reportImport.js';
 import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
@@ -293,7 +294,7 @@ async function loadScope() {
     $('status').textContent = before;
     box.checked = false;
     if (cancelled) return;
-    notice('error', `Only what users can see: ${e.message || e}`);
+    notice('error', `Only what users can see: ${plainReadError(e)}`);
     log('error', `Report scope: ${e.message || e}`);
   } finally {
     if (mine === runId) {
@@ -892,6 +893,7 @@ function saveImported() {
     rows = mine.rows.filter((r) => r.status === STATUS.NEW || r.status === STATUS.CHANGED);
     $('import-status').textContent = `Saving 0 of ${rows.length}…`;
     showImport();
+    askMetadataAgain(session);
     return saveImport(rows, api, { stopped: () => importStop, onProgress: (d, t) => ($('import-status').textContent = `Saving ${d} of ${t}…`) });
   });
   showImport();

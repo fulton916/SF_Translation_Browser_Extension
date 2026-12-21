@@ -12,6 +12,7 @@
 import { metadataTypes, queryAll, soapCall, xmlBlocks, xmlValue } from './sfApi.js';
 import { childBlocks } from './orgIndex.js';
 import { retrieveFiles } from './metadataRetrieve.js';
+import { plainReadError } from './readErrors.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -566,7 +567,7 @@ export async function loadReportChat(session, codes, { pollMs } = {}) {
     bots.length
       ? queryAll(session, 'SELECT Id, VersionNumber, Status, BotDefinitionId FROM BotVersion ORDER BY VersionNumber').catch((e) => {
           if (e?.status === 401 || session.signal?.aborted) throw e;
-          botsUnread = e?.message || String(e);
+          botsUnread = plainReadError(e);
           return [];
         })
       : [],

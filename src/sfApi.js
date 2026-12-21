@@ -5,6 +5,7 @@ import { PAGE_COMPONENT_KINDS, namespaceOf, personContactField } from './locator
 import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
 import { workbenchLimit } from './workbenchLimits.js';
 import { siteOrgHost } from './hosts.js';
+import { isMetadataRefusal, plainReadError } from './readErrors.js';
 
 // Salesforce API access from the extension service worker.
 // Session: reuse the browser's existing login (sid cookie), the same approach
@@ -245,7 +246,7 @@ async function loadSources(session, keys, org) {
     else {
       org[k] = null;
       if (r.reason?.status === 401) throw r.reason;
-      org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${r.reason?.message || r.reason}`);
+      org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${plainReadError(r.reason)}`);
     }
   });
   return org;
@@ -1060,8 +1061,51 @@ export function xmlValue(xml, tag) {
   return m ? decodeXml(m[1]) : null;
 }
 
+// A user without Modify Metadata is refused every Metadata API call, each with an HTTP 500. After a few 500s Chrome
+// blocks the extension's calls to that address for some seconds, and they fail with "Failed to fetch", which names no
+// reason (issue #86). So a refusal is kept this long: reads give it again without asking Salesforce.
+const METADATA_REFUSED_MS = 30 * 1000;
+const BLOCKED_WAIT_MS = 300;
+// Chrome blocks longer after each refusal: a call that fails without an answer is explained by one this recent.
+const METADATA_BLOCKED_MS = 5 * 60 * 1000;
+const metadataRefused = new Map(); // host|session → { at, error, ask }
+
+/** The user asked for something new (Refresh org data, a report run, an editor, a save): ask Salesforce again, an admin may have given the permission. */
+export function askMetadataAgain(session) {
+  const hit = metadataRefused.get(`${session.host}|${session.sid}`);
+  if (hit) hit.ask = true;
+}
+
+/** Forgets the Metadata API refusals (tests). */
+export const forgetMetadataRefusals = () => metadataRefused.clear();
+
 /** One SOAP call (partner API, or the Metadata API with kind 'metadata'). Returns the response XML. */
 export async function soapCall(session, kind, header, body) {
+  if (kind !== 'metadata') return sendSoap(session, kind, header, body);
+  const key = `${session.host}|${session.sid}`;
+  const refusal = (within) => {
+    const hit = metadataRefused.get(key);
+    return hit && Date.now() - hit.at < within ? hit.error : null;
+  };
+  // A save is always sent: the permission may have been given a moment ago.
+  const kept = refusal(METADATA_REFUSED_MS);
+  if (kept && !metadataRefused.get(key).ask && !body.startsWith('<s:upsertMetadata')) throw kept;
+  try {
+    const xml = await sendSoap(session, kind, header, body);
+    metadataRefused.delete(key);
+    return xml;
+  } catch (e) {
+    if (isMetadataRefusal(e)) metadataRefused.set(key, { at: Date.now(), error: e });
+    // Blocked by Chrome because of the refusals: they are the reason. The first refusal may still be being read.
+    else if (e instanceof TypeError) {
+      if (!refusal(METADATA_BLOCKED_MS)) await new Promise((r) => setTimeout(r, BLOCKED_WAIT_MS));
+      if (refusal(METADATA_BLOCKED_MS)) throw refusal(METADATA_BLOCKED_MS);
+    }
+    throw e;
+  }
+}
+
+async function sendSoap(session, kind, header, body) {
   const v = API_VERSION.slice(1);
   const [path, ns] = kind === 'metadata' ? [`/services/Soap/m/${v}`, 'http://soap.sforce.com/2006/04/metadata'] : [`/services/Soap/u/${v}`, 'urn:partner.soap.sforce.com'];
   const envelope =
@@ -1889,6 +1933,7 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   const text = String(value ?? '').trim();
   if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
   workbenchEntry(target, language, text); // an unexpected target is refused before any call
+  askMetadataAgain(session); // some kinds are read before the save
   // Each kind has its own limit (workbenchLimits.js); object translations over it would be stored as is.
   const limit = workbenchLimit(target);
   if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');

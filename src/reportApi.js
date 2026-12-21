@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, askMetadataAgain, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -50,6 +50,7 @@ import {
 } from './report.js';
 import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
 import { loadReportChat } from './chatApi.js';
+import { plainReadError } from './readErrors.js';
 
 /**
  * The org default language and the active Translation Workbench languages besides it.
@@ -207,6 +208,7 @@ export function editedLayoutObjects(layouts) {
 export async function loadMissingTranslations(session, { only = null, onProgress, pollMs } = {}) {
   const say = (t) => onProgress?.(t);
   const notes = [];
+  askMetadataAgain(session);
   say('Reading the active languages…');
   const { orgId, orgDefault, languages: active } = await loadActiveLanguages(session);
   const languages = only ? active.filter((l) => only.includes(l.code)) : active;
@@ -217,7 +219,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
   const soft = (what) => (e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
-    warnings.push(`${what} not checked: ${e?.message || e}`);
+    warnings.push(`${what} not checked: ${plainReadError(e)}`);
     return null;
   };
 
@@ -669,5 +671,6 @@ export function scopeTargets(items) {
  * "Only what … users can see" option. Read-only. Returns Map code → { users, access, scope, unchecked }.
  */
 export function loadReportScope(session, report, { onProgress } = {}) {
+  askMetadataAgain(session);
   return loadLanguageAccess(session, (report?.languages || []).map((l) => l.code), { ...scopeTargets(report?.items), onProgress });
 }

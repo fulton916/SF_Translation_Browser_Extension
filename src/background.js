@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
 import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, withDataConnectorTranslations } from './dataConnectors.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, loadHomeLinkTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
+import { plainReadError } from './readErrors.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
@@ -591,6 +592,7 @@ const connectorFilesUnread = new Map();
 
 async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
+  if (refresh) askMetadataAgain(session);
   let objects = contextObjects(urls, hints);
   // The user's language now (one small call, cached 15 s): labels read in another language are read again.
   const language = await loadUserLanguage(session, { refresh });
@@ -619,7 +621,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   if (org.customLabels) {
     // Drop a card's record count ("Demo Gadgets (0)"), as normalize() does.
     labelTranslations = await loadLabelTranslations(session, text.replace(/\s*\(\d+\+?\)\s*$/, ''), labelIds).catch((e) => {
-      warnings.push(`Custom label translations not searched: ${e.message || e}`);
+      warnings.push(`Custom label translations not searched: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -646,7 +648,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
           ? /^(lst:dynamicRelatedList|force:relatedListSingleContainer)$/
           : /^flexipage:tab$/;
     pageComponent = await loadNearestFlexiPageComponent(session, hints.flexipage, hints.componentIds, objects, expect).catch((e) => {
-      warnings.push(`Lightning page not read: ${e.message}`);
+      warnings.push(`Lightning page not read: ${plainReadError(e)}`);
       return null;
     });
     // The flow's screens (active version), so the card can name the screen and component of this text.
@@ -794,7 +796,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         return bars.filter(Boolean);
       })
       .catch((e) => {
-        warnings.push(`Utility bar not read: ${e.message || e}`);
+        warnings.push(`Utility bar not read: ${plainReadError(e)}`);
         return null;
       });
   }
@@ -802,7 +804,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let pipelineMetrics = null;
   if (areas.has('pipelineMetric')) {
     pipelineMetrics = await loadPipelineMetrics(session, { refresh }).catch((e) => {
-      warnings.push(`Pipeline Inspection metric names not read: ${e.message || e}`);
+      warnings.push(`Pipeline Inspection metric names not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -811,7 +813,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let pipelineRollup = null;
   if (areas.has('pipelineMetric') && forecastTile(hints)?.metric) {
     pipelineRollup = await loadPipelineRollup(session, { refresh }).catch((e) => {
-      warnings.push(`Pipeline Inspection rollup setting not read: ${e.message || e}`);
+      warnings.push(`Pipeline Inspection rollup setting not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -819,7 +821,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let forecastColumns = null;
   if (areas.has('forecastColumn')) {
     forecastColumns = await loadForecastColumns(session, { refresh }).catch((e) => {
-      warnings.push(`Forecast custom columns not read: ${e.message || e}`);
+      warnings.push(`Forecast custom columns not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -827,7 +829,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let timelines = null;
   if (areas.has('timelineName')) {
     timelines = await loadTimelines(session, { refresh }).catch((e) => {
-      warnings.push(`Timeline setups not read: ${e.message || e}`);
+      warnings.push(`Timeline setups not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -835,7 +837,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let specTypes = null;
   const readSpecTypes = () =>
     loadSpecTypes(session, { refresh }).catch((e) => {
-      warnings.push(`Product specification types not read: ${e.message || e}`);
+      warnings.push(`Product specification types not read: ${plainReadError(e)}`);
       return null;
     });
   if (isSpecTypeSetupPage(urls)) specTypes = await readSpecTypes();
@@ -843,7 +845,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // issue #25): the templates and the translations of their messages.
   const readExplanationTemplates = () =>
     loadExplanationTemplates(session, { refresh }).catch((e) => {
-      warnings.push(`Explanation message templates not read: ${e.message || e}`);
+      warnings.push(`Explanation message templates not read: ${plainReadError(e)}`);
       return null;
     });
   let explanationTemplates = (urls || []).some((u) => /\/lightning\/setup\/ExplainabilityMsgTemplate\/|\/8U8(\/|\?|$)/.test(u || '')) ? await readExplanationTemplates() : null;
@@ -851,7 +853,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // and their translations.
   let recordAlerts = recordAlertPage(urls)
     ? await loadRecordAlerts(session, { refresh }).catch((e) => {
-        warnings.push(`Record alert categories and templates not read: ${e.message || e}`);
+        warnings.push(`Record alert categories and templates not read: ${plainReadError(e)}`);
         return null;
       })
     : null;
@@ -859,7 +861,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let verificationFields = null;
   if (areas.has('identityVerification')) {
     verificationFields = await loadVerificationFields(session, { refresh }).catch((e) => {
-      warnings.push(`Identity verification fields not read: ${e.message || e}`);
+      warnings.push(`Identity verification fields not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -868,7 +870,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let prompts = null;
   if (areas.has('inAppGuidance')) {
     prompts = await loadPrompts(session, { refresh }).catch((e) => {
-      warnings.push(`In-App Guidance prompts not read: ${e.message || e}`);
+      warnings.push(`In-App Guidance prompts not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -888,7 +890,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     else {
       const load = ids.kind === 'bot' ? loadBot(session, ids.botId, ids.versionId, { refresh }) : loadBotPart(session, ids.kind, ids.kind === 'template' ? ids.templateId : ids.blockId, ids.versionId, { refresh });
       bot = await load.catch((e) => {
-        botUnread = e.message || String(e);
+        botUnread = plainReadError(e);
         warnings.push(`${what[0].toUpperCase()}${what.slice(1)} not read: ${botUnread}`);
         return null;
       });
@@ -900,13 +902,13 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let chatSenderIsUser = false;
   if (areas.has('conversation') && hints?.chatSender === 'outbound') {
     chatBots = await loadBotList(session, { refresh }).catch((e) => {
-      warnings.push(`Bots not read: ${e.message || e}`);
+      warnings.push(`Bots not read: ${plainReadError(e)}`);
       return null;
     });
     const sender = (chatBots || []).find((b) => normalize(b.MasterLabel) === normalize(hints.chatSenderName || ''));
     if (sender) {
       bot = await loadBot(session, sender.Id, null, { refresh }).catch((e) => {
-        warnings.push(`Bot not read: ${e.message || e}`);
+        warnings.push(`Bot not read: ${plainReadError(e)}`);
         return null;
       });
     } else if (hints.chatSenderName) {
@@ -916,7 +918,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   if (areas.has('messagingComponent') || areas.has('conversation')) {
     messagingComponents = await loadMessagingComponents(session, { refresh }).catch((e) => {
-      messagingUnread = e.message || String(e);
+      messagingUnread = plainReadError(e);
       warnings.push(`Messaging components not read: ${messagingUnread}`);
       return null;
     });
@@ -927,7 +929,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const isMasterLabel = (pipelineMetrics || []).some((m) => m.MasterLabel && normalize(m.MasterLabel) === needle);
   if (pipelineMetrics?.length && !isMasterLabel && org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
     pipelineMetricTranslations = await loadPipelineMetricTranslations(session, org.userLanguage, { refresh }).catch((e) => {
-      warnings.push(`Pipeline Inspection metric translations not read: ${e.message || e}`);
+      warnings.push(`Pipeline Inspection metric translations not read: ${plainReadError(e)}`);
       return null;
     });
   }
@@ -936,7 +938,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let pathSteps = org.pathSteps;
   if (otherLanguage && pathSteps?.length) {
     const tr = await loadPathStepTranslations(session, pathSteps, org.userLanguage, { refresh }).catch((e) => {
-      warnings.push(`Path guidance translations not read: ${e.message || e}`);
+      warnings.push(`Path guidance translations not read: ${plainReadError(e)}`);
       return null;
     });
     pathSteps = withPathStepTranslations(pathSteps, tr);
@@ -985,7 +987,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   if (alertLanguages.length && (refresh || !(Date.now() - (alertFieldsUnread.get(session.host) || 0) < 300000))) {
     const byLanguage = await loadRecordAlertFields(session, recordAlerts, alertLanguages, { refresh }).catch((e) => {
       alertFieldsUnread.set(session.host, Date.now());
-      warnings.push(`Record alert translations not read: ${e.message || e}`);
+      warnings.push(`Record alert translations not read: ${plainReadError(e)}`);
       return null;
     });
     if (byLanguage) {
@@ -1005,7 +1007,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     if (dataConnectorNeedsFiles(hits) && (refresh || !(Date.now() - (connectorFilesUnread.get(session.host) || 0) < 300000))) {
       const files = await loadDataConnectorFiles(session, dataConnectors, { refresh }).catch((e) => {
         connectorFilesUnread.set(session.host, Date.now());
-        warnings.push(`Data connector translations not read: ${e.message || e}`);
+        warnings.push(`Data connector translations not read: ${plainReadError(e)}`);
         return null;
       });
       if (files) dataConnectors = withDataConnectorTranslations(dataConnectors, files);
@@ -1017,7 +1019,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   if (orgWide) {
     orgIndex = await loadOrgIndex(session, { refresh }).catch((e) => {
-      warnings.push(`Org-wide search not run: ${e.message || e}`);
+      warnings.push(`Org-wide search not run: ${plainReadError(e)}`);
       return null;
     });
     if (orgIndex) {
@@ -1043,19 +1045,19 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       const none = Promise.resolve({ list: null, warning: null });
       const [sectionTr, fieldSetTr, reasonTr, taskTr, homeTr] = await Promise.all([
         orgIndex.layouts && !isMasterSection && viewingOther
-          ? loadOrgSectionTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Page layout section translations not searched org-wide: ${e.message || e}` }))
+          ? loadOrgSectionTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Page layout section translations not searched org-wide: ${plainReadError(e)}` }))
           : none,
         orgIndex.fieldSets?.length && !isMasterFieldSet && viewingOther
-          ? loadOrgFieldSetTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Field set translations not searched org-wide: ${e.message || e}` }))
+          ? loadOrgFieldSetTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Field set translations not searched org-wide: ${plainReadError(e)}` }))
           : none,
         orgIndex.sharingReasons?.length && !isMasterReason && viewingOther
-          ? loadOrgSharingReasonTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Apex sharing reason translations not searched org-wide: ${e.message || e}` }))
+          ? loadOrgSharingReasonTranslations(session, orgIndex, org.userLanguage).catch((e) => ({ list: null, warning: `Apex sharing reason translations not searched org-wide: ${plainReadError(e)}` }))
           : none,
         orgIndex.workflowTasks?.length && !isMasterTask
-          ? loadOrgWorkflowTaskTranslationsAll(session, orgIndex, org.defaultLanguage, org.userLanguage).catch((e) => ({ list: null, warning: `Workflow task subject translations not searched org-wide: ${e.message || e}` }))
+          ? loadOrgWorkflowTaskTranslationsAll(session, orgIndex, org.defaultLanguage, org.userLanguage).catch((e) => ({ list: null, warning: `Workflow task subject translations not searched org-wide: ${plainReadError(e)}` }))
           : none,
         homeLinks.length && !isMasterButton && viewingOther
-          ? loadHomeLinkTranslations(session, org.userLanguage, { refresh: takeTranslationsRefresh() }).catch((e) => ({ list: null, warning: `Home page custom link translations not searched: ${e.message || e}` }))
+          ? loadHomeLinkTranslations(session, org.userLanguage, { refresh: takeTranslationsRefresh() }).catch((e) => ({ list: null, warning: `Home page custom link translations not searched: ${plainReadError(e)}` }))
           : none,
       ]);
       const sectionTranslations = sectionTr.list;
@@ -1100,8 +1102,8 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
 async function loadAnalytics(session, a, needle, org, refresh, warnings) {
   const out = { report: null, dashboard: null, reportType: null, reportTypes: null, folder: null, field: null, relationship: null, unread: null };
   const fail = (what) => (e) => {
-    warnings.push(`${what} not read: ${e.message || e}`);
-    out.unread ||= e.message || String(e);
+    warnings.push(`${what} not read: ${plainReadError(e)}`);
+    out.unread ||= plainReadError(e);
     return null;
   };
   const otherLanguage = !!(org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage);
