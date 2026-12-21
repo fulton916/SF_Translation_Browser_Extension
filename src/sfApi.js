@@ -1066,9 +1066,11 @@ export function xmlValue(xml, tag) {
 // reason (issue #86). So a refusal is kept this long: reads give it again without asking Salesforce.
 const METADATA_REFUSED_MS = 30 * 1000;
 const BLOCKED_WAIT_MS = 300;
+// Chrome blocks longer after each refusal: a call that fails without an answer is explained by one this recent.
+const METADATA_BLOCKED_MS = 5 * 60 * 1000;
 const metadataRefused = new Map(); // host|session → { at, error, ask }
 
-/** The user asked for a new read (Refresh org data, a report run): ask Salesforce again, an admin may have given the permission. */
+/** The user asked for something new (Refresh org data, a report run, an editor, a save): ask Salesforce again, an admin may have given the permission. */
 export function askMetadataAgain(session) {
   const hit = metadataRefused.get(`${session.host}|${session.sid}`);
   if (hit) hit.ask = true;
@@ -1081,12 +1083,13 @@ export const forgetMetadataRefusals = () => metadataRefused.clear();
 export async function soapCall(session, kind, header, body) {
   if (kind !== 'metadata') return sendSoap(session, kind, header, body);
   const key = `${session.host}|${session.sid}`;
-  const refusal = () => {
+  const refusal = (within) => {
     const hit = metadataRefused.get(key);
-    return hit && Date.now() - hit.at < METADATA_REFUSED_MS ? hit.error : null;
+    return hit && Date.now() - hit.at < within ? hit.error : null;
   };
   // A save is always sent: the permission may have been given a moment ago.
-  if (refusal() && !metadataRefused.get(key).ask && !body.startsWith('<s:upsertMetadata')) throw refusal();
+  const kept = refusal(METADATA_REFUSED_MS);
+  if (kept && !metadataRefused.get(key).ask && !body.startsWith('<s:upsertMetadata')) throw kept;
   try {
     const xml = await sendSoap(session, kind, header, body);
     metadataRefused.delete(key);
@@ -1095,8 +1098,8 @@ export async function soapCall(session, kind, header, body) {
     if (isMetadataRefusal(e)) metadataRefused.set(key, { at: Date.now(), error: e });
     // Blocked by Chrome because of the refusals: they are the reason. The first refusal may still be being read.
     else if (e instanceof TypeError) {
-      if (!refusal()) await new Promise((r) => setTimeout(r, BLOCKED_WAIT_MS));
-      if (refusal()) throw refusal();
+      if (!refusal(METADATA_BLOCKED_MS)) await new Promise((r) => setTimeout(r, BLOCKED_WAIT_MS));
+      if (refusal(METADATA_BLOCKED_MS)) throw refusal(METADATA_BLOCKED_MS);
     }
     throw e;
   }
@@ -1930,6 +1933,7 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   const text = String(value ?? '').trim();
   if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
   workbenchEntry(target, language, text); // an unexpected target is refused before any call
+  askMetadataAgain(session); // some kinds are read before the save
   // Each kind has its own limit (workbenchLimits.js); object translations over it would be stored as is.
   const limit = workbenchLimit(target);
   if (!limit) throw new Error('This kind of translation cannot be saved from the panel.');

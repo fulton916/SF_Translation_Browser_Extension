@@ -4,7 +4,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { READ_MESSAGES, isMetadataRefusal, plainReadError } from '../src/readErrors.js';
-import { SfError, askMetadataAgain, forgetMetadataRefusals, loadOrgData, soapCall } from '../src/sfApi.js';
+import { SfError, WORKBENCH_MESSAGES, saveWorkbenchTranslation, askMetadataAgain, forgetMetadataRefusals, loadOrgData, soapCall } from '../src/sfApi.js';
 import { clearOrgIndexMemory, loadFlowTranslations, loadOrgIndex } from '../src/orgIndex.js';
 import { loadMissingTranslations } from '../src/reportApi.js';
 
@@ -29,7 +29,7 @@ test('plainReadError: each kind of refusal names its permission', () => {
     [type('CustomField'), 'this needs the View All Data permission.'],
     [type('WebLink'), 'this needs the Customize Application permission.'],
     [type('ValidationRule'), 'this needs the View Setup and Configuration permission.'],
-    [new SfError(400, "\nSELECT Id FROM BotVersion LIMIT 1\n               ^\nERROR at Row:1:Column:16\nsObject type 'BotVersion' is not supported.", 'INVALID_TYPE'), 'this needs the View Setup and Configuration permission.'],
+    [new SfError(400, "\nSELECT Id FROM BotVersion LIMIT 1\n               ^\nERROR at Row:1:Column:16\nsObject type 'BotVersion' is not supported.", 'INVALID_TYPE'), READ_MESSAGES.setupOrFeature],
     [type('SomethingNew'), READ_MESSAGES.notInOrg],
     [new SfError(500, 'Unknown type', 'INVALID_TYPE'), READ_MESSAGES.notInOrg],
     [new SfError(403, 'no', 'INSUFFICIENT_ACCESS_OR_READONLY'), READ_MESSAGES.noAccess],
@@ -71,6 +71,25 @@ test('soapCall: asked again once the refusal is old', async (t) => {
   await assert.rejects(read(), isMetadataRefusal);
   t.mock.timers.tick(30_001);
   assert.equal(await read(), '<ok/>');
+});
+
+test('soapCall: a call Chrome blocks a while after the refusal still names the permission', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const read = () => soapCall(session, 'metadata', '', '<s:readMetadata></s:readMetadata>');
+  globalThis.fetch = async () => refused();
+  await assert.rejects(read());
+  t.mock.timers.tick(60_000);
+  globalThis.fetch = async () => Promise.reject(new TypeError('Failed to fetch'));
+  await assert.rejects(read(), isMetadataRefusal);
+});
+
+test('saveWorkbenchTranslation: the read before a save asks again after a refusal', async () => {
+  globalThis.fetch = async () => refused();
+  await assert.rejects(soapCall(session, 'metadata', '', '<s:readMetadata></s:readMetadata>'));
+  let sent = 0;
+  globalThis.fetch = async () => (sent++, refused());
+  await assert.rejects(saveWorkbenchTranslation(session, { kind: 'workflowTask', object: 'SFTL_Widget__c', name: 'SFTL_Review_Widget' }, 'fr', 'Essai'), (e) => e.message === WORKBENCH_MESSAGES.noPermission);
+  assert.equal(sent, 1);
 });
 
 test('soapCall: a refresh asks again at once, and a call Chrome then blocks still names the permission', async () => {

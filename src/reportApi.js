@@ -671,5 +671,6 @@ export function scopeTargets(items) {
  * "Only what … users can see" option. Read-only. Returns Map code → { users, access, scope, unchecked }.
  */
 export function loadReportScope(session, report, { onProgress } = {}) {
+  askMetadataAgain(session);
   return loadLanguageAccess(session, (report?.languages || []).map((l) => l.code), { ...scopeTargets(report?.items), onProgress });
 }
