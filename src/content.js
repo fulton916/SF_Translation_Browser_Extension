@@ -32,6 +32,12 @@
   let lastTarget = null;
   let lastRequest = null;
 
+  // Experience Cloud site pages (issue #84). The panel works there with the admin's session of the org, which the
+  // site's own scripts do not have: they must not read the panel (closed shadow root) or start a lookup themselves.
+  const ON_SITE = location.hostname.endsWith('.my.site.com');
+  const ORG_ORIGIN = location.origin.replace(/\.my\.site\.com$/, '.my.salesforce.com'); // as orgOrigin in hosts.js
+  let sitesOff = false; // the admin took the site permission away while this page was open
+
   document.addEventListener(
     'contextmenu',
     (e) => {
@@ -56,6 +62,7 @@
     'keydown',
     (e) => {
       if (!(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyT') || !window.__sftlAlive()) return;
+      if (sitesOff || (ON_SITE && !e.isTrusted)) return;
       e.preventDefault();
       e.stopPropagation();
       // Highlighted text: its own element; else the element under the pointer (src/pointerTarget.js).
@@ -95,8 +102,17 @@
     if (msg?.type === 'sftl:getTarget') {
       sendResponse(describeTarget());
     } else if (msg?.type === 'sftl:showPanel') {
-      if (window.top === window) renderPanel(msg.payload);
+      if (window.top === window && !sitesOff) renderPanel(msg.payload); // a lookup can end after the sites were turned off
       sendResponse({ ok: true });
+    } else if (msg?.type === 'sftl:notice') {
+      toast(msg.text, true, false);
+      sendResponse({ ok: true });
+    } else if (msg?.type === 'sftl:sites' && ON_SITE) {
+      sitesOff = !msg.on;
+      if (sitesOff && host) {
+        host.remove();
+        host = null;
+      }
     }
   });
 
@@ -507,7 +523,7 @@
       host = document.createElement('div');
       host.id = 'sftl-panel-host';
       host.style.cssText = 'position:fixed;top:64px;right:16px;z-index:2147483647;';
-      root = host.attachShadow({ mode: 'open' });
+      root = host.attachShadow({ mode: ON_SITE ? 'closed' : 'open' });
       document.documentElement.appendChild(host);
     }
     loadFonts();
@@ -658,7 +674,7 @@
     }
     if (r.linkText) {
       const a = el('a', r.goto ? 'btn secondary' : 'btn', r.linkText);
-      a.href = new URL(r.url, location.origin).href;
+      a.href = new URL(r.url, ORG_ORIGIN).href;
       a.target = '_blank';
       a.rel = 'noopener';
       out.push(a);
@@ -1212,8 +1228,9 @@
 
   // ---------- the user's own Salesforce language (issue #46) ----------
 
-  /** "Switch my language": a picker and Switch back. Saves the signed-in user's own language, then reloads the page. */
+  /** "Switch my language": a picker and Switch back. Saves the signed-in user's own language, then reloads the page. Not on a site page: that shows the site user's language. */
   function myLanguage() {
+    if (ON_SITE) return '';
     const wrap = el('div', 'my-lang');
     const b = button('Switch my language', 'link', 'View Salesforce in another language, then switch back', () => {
       const open = wrap.querySelector('.editor');

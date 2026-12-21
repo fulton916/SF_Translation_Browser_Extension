@@ -4,7 +4,7 @@
 // getSession: which host and sid the API calls use, for each kind of page (issue #80).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getSession, SfError } from '../src/sfApi.js';
+import { getSession, sfFetch, SfError } from '../src/sfApi.js';
 
 const ORG = '00D000000000001';
 const OTHER_ORG = '00D000000000002';
@@ -91,5 +91,46 @@ test('getSession: a page with no sid cookie (a Salesforce site that is not an or
     const calls = browser();
     await assert.rejects(getSession(url), (e) => e instanceof SfError && e.status === 401 && /^No Salesforce session found in this tab/.test(e.message));
     assert.deepEqual(calls.getAll, [], url);
+  }
+});
+
+// Issue #84: an Experience Cloud site page uses the admin's session from the org's My Domain host.
+const SITE = 'https://demo--uat.sandbox.my.site.com/help/s/';
+const SITE_ORG = 'demo--uat.sandbox.my.salesforce.com';
+const VISITOR = 'demo--uat.sandbox.my.site.com';
+
+test('getSession: a site page uses the admin\'s session of its org, with or without a site login', async () => {
+  const calls = browser({ cookies: { [SITE_ORG]: `${ORG}!admin` } });
+  assert.deepEqual(await getSession(SITE), { host: SITE_ORG, sid: `${ORG}!admin`, site: true });
+  assert.deepEqual(calls.getAll, [], 'no other org\'s cookies are read');
+  browser({ cookies: { [SITE_ORG]: `${ORG}!admin`, [VISITOR]: `${ORG}!visitor` } });
+  assert.equal((await getSession(SITE)).sid, `${ORG}!admin`, 'never the site user\'s');
+});
+
+test('getSession: a site page without the admin signed in says to sign in to the org', async () => {
+  for (const cookies of [{}, { [VISITOR]: `${ORG}!visitor` }, { 'demo.my.salesforce.com': `${ORG}!production` }]) {
+    browser({ cookies });
+    await assert.rejects(getSession(SITE), { status: 401, message: `Sign in to the org in this Chrome first: open https://${SITE_ORG}, sign in, then try again here.` });
+  }
+});
+
+test('getSession: on a site page, a cookie of a parent domain or of another org is not used', async () => {
+  browser();
+  chrome.cookies.get = async () => ({ domain: '.salesforce.com', value: `${ORG}!wide` });
+  await assert.rejects(getSession(SITE), { status: 401, message: /^Sign in to the org/ });
+  browser({ cookies: { [SITE_ORG]: `${ORG}!admin`, [VISITOR]: `${OTHER_ORG}!visitor` } });
+  await assert.rejects(getSession(SITE), { status: 401, message: /^This site belongs to another org/ });
+});
+
+test('sfFetch: an ended session says to sign in to the org on a site page, and to reload on an org page', async () => {
+  const real = globalThis.fetch;
+  try {
+    for (const [status, body] of [[401, '[{"message":"Session expired or invalid","errorCode":"INVALID_SESSION_ID"}]'], [403, 'Bad_OAuth_Token']]) {
+      globalThis.fetch = async () => ({ ok: false, status, text: async () => body });
+      await assert.rejects(sfFetch({ host: SITE_ORG, sid: 'x', site: true }, '/x'), { message: new RegExp(`^Sign in to the org in this Chrome first: open https://${SITE_ORG}`) });
+      await assert.rejects(sfFetch({ host: SITE_ORG, sid: 'x' }, '/x'), { message: /Reload Salesforce and retry/ });
+    }
+  } finally {
+    globalThis.fetch = real;
   }
 });

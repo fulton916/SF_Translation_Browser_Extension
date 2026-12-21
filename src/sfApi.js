@@ -4,6 +4,7 @@
 import { PAGE_COMPONENT_KINDS, namespaceOf, personContactField } from './locator.js';
 import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
 import { workbenchLimit } from './workbenchLimits.js';
+import { siteOrgHost } from './hosts.js';
 
 // Salesforce API access from the extension service worker.
 // Session: reuse the browser's existing login (sid cookie), the same approach
@@ -27,8 +28,12 @@ export class SfError extends Error {
 /** Finds an API-usable session for the org open at pageUrl. */
 export async function getSession(pageUrl) {
   const { hostname } = new URL(pageUrl);
+  const siteOrg = siteOrgHost(hostname);
+  if (siteOrg) return siteSession(pageUrl, siteOrg);
   const pageSid = await chrome.cookies.get({ url: `https://${hostname}`, name: 'sid' });
   if (!pageSid) {
+    // Also the report opened from a site page: its tab is no Salesforce page to log in to, so the address is named.
+    if (hostname.endsWith('.my.salesforce.com')) throw new SfError(401, signInFirst(hostname));
     throw new SfError(401, 'No Salesforce session found in this tab. Log in, reload the page, and try again.');
   }
   if (hostname.endsWith('.my.salesforce.com')) return { host: hostname, sid: pageSid.value };
@@ -46,6 +51,24 @@ export async function getSession(pageUrl) {
   const guessed = await chrome.cookies.get({ url: `https://${guess}`, name: 'sid' });
   if (guessed) return { host: guess, sid: guessed.value };
   throw new SfError(401, `Could not find an API session for ${hostname}. Open Setup once in this org, then retry.`);
+}
+
+const signInFirst = (host) => `Sign in to the org in this Chrome first: open https://${host}, sign in, then try again here.`;
+
+/**
+ * The session for an Experience Cloud site page (issue #84): the admin's own, from the org's My Domain host `host` in
+ * this Chrome. The page's own sid is the site user's (or there is none), so it is only compared: it must name the same org.
+ */
+async function siteSession(pageUrl, host) {
+  const [admin, visitor] = await Promise.all([
+    chrome.cookies.get({ url: `https://${host}`, name: 'sid' }),
+    chrome.cookies.get({ url: pageUrl, name: 'sid' }),
+  ]);
+  // A cookie of a parent domain is not this org's.
+  if (!admin || admin.domain.replace(/^\./, '') !== host) throw new SfError(401, signInFirst(host));
+  const orgOf = (sid) => /^(00D\w+)!/.exec(sid?.value || '')?.[1].slice(0, 15) || null;
+  if (orgOf(visitor) && orgOf(visitor) !== orgOf(admin)) throw new SfError(401, `This site belongs to another org than ${host}, so its texts were not looked up.`);
+  return { host, sid: admin.value, site: true };
 }
 
 /**
@@ -70,7 +93,7 @@ export function sfFetch(session, path) {
       headers: { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' },
       ...(signal ? { signal } : {}),
     });
-    if (!res.ok) throw await sfErrorFrom(res);
+    if (!res.ok) throw await sfErrorFrom(res, session);
     return res.json();
   });
 }
@@ -84,7 +107,7 @@ export async function sfWrite(session, method, path, body = null) {
   const headers = { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' };
   if (body != null) headers['Content-Type'] = 'application/json';
   const res = await fetch(`https://${session.host}${path}`, { method, headers, ...(body != null ? { body: JSON.stringify(body) } : {}) });
-  if (!res.ok) throw await sfErrorFrom(res);
+  if (!res.ok) throw await sfErrorFrom(res, session);
   if (res.status === 204) return null;
   const text = await res.text().catch(() => '');
   try {
@@ -95,7 +118,7 @@ export async function sfWrite(session, method, path, body = null) {
 }
 
 /** An SfError from a failed reply: Salesforce sends [{ message, errorCode, fields }]. */
-async function sfErrorFrom(res) {
+async function sfErrorFrom(res, session) {
   const body = await res.text().catch(() => '');
   let msg = body;
   let code = null;
@@ -106,6 +129,8 @@ async function sfErrorFrom(res) {
   } catch {}
   // userinfo answers an expired session with 403 and the plain text Bad_OAuth_Token (dev org, Nov 2026).
   if (res.status === 401 || body.trim() === 'Bad_OAuth_Token') msg = 'Session expired or API access is off for your user (needs "API Enabled"). Reload Salesforce and retry.';
+  // From a site page (issue #84) reloading does not help: the session that ended is the org's, in another tab or none.
+  if (session.site && (res.status === 401 || body.trim() === 'Bad_OAuth_Token')) msg = `${signInFirst(session.host)} If you are signed in, your user needs "API Enabled".`;
   return new SfError(res.status, String(msg).slice(0, 300), code);
 }
 

@@ -13,7 +13,7 @@ import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
-import { ORG_PAGES as SF_PAGES, orgOrigin } from './hosts.js';
+import { ORG_PAGES as SF_PAGES, SITE_PAGES, orgOrigin, siteOrgHost } from './hosts.js';
 import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
 import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
 
@@ -43,6 +43,46 @@ const openPage = (path, fromTab) =>
 
 const MENU_SELECTION = 'sftl-selection';
 const MENU_ELEMENT = 'sftl-element';
+
+// The content scripts: the same files as manifest.json content_scripts.
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
+
+// ---------- Experience Cloud site pages (issue #84) ----------
+// *.my.site.com is an optional host: the toolbar popup asks for it. While Chrome grants it, the content scripts are
+// registered there and the right-click menu shows there. Without it both are taken away.
+const SITE_SCRIPT_ID = 'sftl-sites';
+async function syncSites() {
+  const on = await chrome.permissions.contains({ origins: SITE_PAGES });
+  // Chrome shows a menu item on any page its pattern matches, with or without the permission.
+  for (const id of [MENU_SELECTION, MENU_ELEMENT]) {
+    // An item that is not made yet (lastError) is synced again by onInstalled.
+    await new Promise((done) => chrome.contextMenus.update(id, { documentUrlPatterns: on ? [...SF_PAGES, ...SITE_PAGES] : SF_PAGES }, () => done(void chrome.runtime.lastError)));
+  }
+  const registered = (await chrome.scripting.getRegisteredContentScripts({ ids: [SITE_SCRIPT_ID] })).length > 0;
+  const script = { id: SITE_SCRIPT_ID, matches: SITE_PAGES, js: CONTENT_FILES, allFrames: true, runAt: 'document_idle' };
+  if (on && registered) await chrome.scripting.updateContentScripts([script]); // it outlives an extension update: keep this version's files
+  else if (on) await chrome.scripting.registerContentScripts([script]);
+  else if (registered) await chrome.scripting.unregisterContentScripts({ ids: [SITE_SCRIPT_ID] });
+  if (on === registered) return;
+  // A check of a site page that still runs: stop it, and show nothing.
+  if (!on) for (const run of pageChecks.values()) if (run.site) Object.assign(run, { cancelled: true, replaced: true });
+  // Site pages that are open now, without a reload. Turned off, their addresses cannot be read any more, so every tab
+  // is told and only the scripts on site pages act on it.
+  const tabs = await chrome.tabs.query(on ? { url: SITE_PAGES } : {});
+  await Promise.all(
+    tabs.map(async (t) => {
+      if (on) await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES }).catch(() => {});
+      await chrome.tabs.sendMessage(t.id, { type: 'sftl:sites', on }).catch(() => {});
+    })
+  );
+  await log('info', 'setup', `Experience Cloud sites turned ${on ? 'on' : 'off'}`);
+}
+// One at a time: two at once would both register the scripts.
+let sitesSync = Promise.resolve();
+const queueSitesSync = () => (sitesSync = sitesSync.then(syncSites).catch((e) => log('error', 'setup', `Experience Cloud sites: ${e.message}`)));
+chrome.permissions.onAdded.addListener(queueSitesSync);
+chrome.permissions.onRemoved.addListener(queueSitesSync);
+chrome.runtime.onStartup.addListener(queueSitesSync);
 
 // ---------- dev only: reload after a code change (`npm run dev`, see dev/reload-server.mjs) ----------
 // Off unless the dev server wrote dev.json next to manifest.json: that file is gitignored and not in
@@ -88,7 +128,7 @@ async function devAfterReload() {
   const v = await devVersion();
   if (!v) return;
   await chrome.storage.session.set({ devV: v });
-  for (const t of await chrome.tabs.query({ url: SF_PAGES })) {
+  for (const t of await chrome.tabs.query({ url: [...SF_PAGES, ...SITE_PAGES] })) {
     chrome.scripting
       .executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES })
       .catch(() => {});
@@ -110,7 +150,10 @@ chrome.runtime.onInstalled.addListener(() => {
     );
     chrome.contextMenus.create(
       { id: MENU_ELEMENT, title: 'Find Salesforce translation for this text', contexts: ['page', 'link', 'image', 'editable'], documentUrlPatterns: SF_PAGES },
-      checked('Create element menu')
+      () => {
+        checked('Create element menu')();
+        queueSitesSync();
+      }
     );
   });
 });
@@ -126,6 +169,12 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 });
 
 async function findTranslation(tab, frameId, selectionText, frameUrl) {
+  // A site page in a frame of another website (an embedded chat window): the panel cannot show on that website, and its
+  // address (hidden for a right-click) names no org. Say so in the frame itself.
+  if (!orgOrigin(tab.url)) {
+    await sendToFrame(tab.id, frameId, { type: 'sftl:notice', text: 'This Salesforce page is inside another website. Open it in its own tab, then try again.' });
+    return;
+  }
   const target = (await sendToFrame(tab.id, frameId, { type: 'sftl:getTarget' })) || {};
   const text = (selectionText || target.text || '').trim();
 
@@ -376,7 +425,7 @@ async function openTranslation({ goto, lang, orgDefault, value }, fromTab) {
 
 /** Opens `built.path` next to `fromTab` and stores its auto-fill for the new tab. */
 async function openBuilt(built, fromTab, details) {
-  const origin = new URL(fromTab.url).origin;
+  const origin = orgOrigin(fromTab.url) || new URL(fromTab.url).origin;
   const tab = await chrome.tabs.create({ url: origin + built.path, index: fromTab.index + 1, openerTabId: fromTab.id });
   if (built.autofill) {
     await chrome.storage.session.set({ [pendingKey(tab.id)]: { ...built.autofill, created: Date.now() } });
@@ -410,7 +459,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------- "Check this page" (issue #82): every text of the page, looked up a few at a time ----------
 
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
 const pageChecks = new Map(); // tabId → the running check: { cancelled }
 const checkResults = textCache();
 
@@ -445,7 +493,7 @@ async function collectFrames(tabId) {
 
 async function checkPage(tab) {
   const tabId = tab.id;
-  const run = { cancelled: false, replaced: false };
+  const run = { cancelled: false, replaced: false, site: !!siteOrgHost(new URL(tab.url).hostname) };
   // A second click while one runs: the first one stops and shows nothing.
   const previous = pageChecks.get(tabId);
   if (previous) Object.assign(previous, { cancelled: true, replaced: true });

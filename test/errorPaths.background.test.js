@@ -25,7 +25,7 @@ const event = (list = []) => ({ addListener: (fn) => list.push(fn) });
 before(async () => {
   globalThis.self ??= { addEventListener: () => {} };
   globalThis.chrome = {
-    runtime: { onMessage: event(listeners), onInstalled: event(), getURL: (p) => `chrome-extension://test/${p}`, getManifest: () => ({ version: '0.0.0' }) },
+    runtime: { onMessage: event(listeners), onInstalled: event(), onStartup: event(), getURL: (p) => `chrome-extension://test/${p}`, getManifest: () => ({ version: '0.0.0' }) },
     storage: { local: area(local), session: area({}) },
     cookies: {
       get: async ({ url, name }) => (name === 'sid' && new URL(url).hostname === 'demo.my.salesforce.com' ? { value: '00D000000000001!s' } : null),
@@ -35,6 +35,7 @@ before(async () => {
     contextMenus: { onClicked: event(), removeAll: () => {}, create: () => {} },
     tabs: { onRemoved: event(), get: async (id) => ({ id, title: 'Demo page' }), create: async () => ({}), query: async () => [], sendMessage: async () => null },
     scripting: { executeScript: async () => {} },
+    permissions: { onAdded: event(), onRemoved: event(), contains: async () => false },
   };
   globalThis.fetch = async () => {
     throw new Error('no dev server');
@@ -92,10 +93,10 @@ test('no Salesforce session in the tab: each panel editor answers with the error
   for (const [type, where] of [['sftl:labelEdit', 'label-edit'], ['sftl:workbenchEdit', 'workbench-edit'], ['sftl:myLanguage', 'my-language']]) {
     const { response } = send({ type, op: 'load' }, NO_SESSION_PAGE);
     const res = await response;
-    assert.match(res.error, /^No Salesforce session found in this tab\./, type);
+    assert.match(res.error, /^Sign in to the org in this Chrome first: open https:\/\/nosid\.my\.salesforce\.com/, type);
     const entry = (await logSince(from)).find((e) => e.where === where);
     assert.equal(entry?.level, 'error', where);
-    assert.match(entry.message, /^load failed: No Salesforce session found/, where);
+    assert.match(entry.message, /^load failed: Sign in to the org in this Chrome first/, where);
   }
   assert.deepEqual(urls, [], 'nothing is read without a session');
 });
@@ -183,7 +184,7 @@ test('Check this page from the toolbar popup (no sender tab) runs in the tab it 
     assert.deepEqual(await response, { ok: true });
     for (let i = 0; i < 50 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
     assert.deepEqual(sent.map((p) => [p.tabId, p.state, p.phase]), [[42, 'pageCheck', 'collect'], [42, 'pageCheck', 'error']]);
-    assert.match(sent[1].message, /^No Salesforce session found in this tab\./);
+    assert.match(sent[1].message, /^Sign in to the org in this Chrome first: open https:\/\/nosid\.my\.salesforce\.com/);
   } finally {
     [tabs.sendMessage, scripting.executeScript] = before;
   }

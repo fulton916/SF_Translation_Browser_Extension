@@ -16,7 +16,20 @@ export const ORG_HOST_SUFFIXES = ['.force.com', '.my.salesforce.com', '.my.sales
 /** The same hosts as Chrome match patterns (chrome.tabs.query, contextMenus documentUrlPatterns, manifest). */
 export const ORG_PAGES = ORG_HOST_SUFFIXES.map((suffix) => `https://*${suffix}/*`);
 
-/** The https origin of `url` when it is a Salesforce org page, else null. */
+// Experience Cloud site pages (issue #84), in every form: x.my.site.com, x--uat.sandbox.my.site.com, x-dev-ed.develop.my.site.com.
+// Optional: a new required host would turn the extension off for current users until they accept it. So the pattern is
+// in manifest.json optional_host_permissions only, the toolbar popup asks for it, and background.js then registers
+// the content scripts. A site on the company's own domain (help.company.com) is not covered.
+const SITE_SUFFIX = '.my.site.com';
+export const SITE_PAGES = [`https://*${SITE_SUFFIX}/*`];
+
+/**
+ * The My Domain host of the org a site host belongs to, or null for a host that is no site. Both have the same
+ * My Domain name and partition (read in six orgs' Domain records, Dec 2026: production, Developer Edition, sandbox, scratch).
+ */
+export const siteOrgHost = (host) => (host.endsWith(SITE_SUFFIX) ? host.slice(0, -SITE_SUFFIX.length) + '.my.salesforce.com' : null);
+
+/** The https origin of the org `url` belongs to (a site page: its org's My Domain), or null when it is no org or site page. */
 export function orgOrigin(url) {
   let u;
   try {
@@ -25,5 +38,7 @@ export function orgOrigin(url) {
     return null;
   }
   if (u.protocol !== 'https:') return null;
+  const siteOrg = siteOrgHost(u.hostname);
+  if (siteOrg) return `https://${siteOrg}`;
   return ORG_HOST_SUFFIXES.some((suffix) => u.hostname.endsWith(suffix)) ? u.origin : null;
 }
