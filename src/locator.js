@@ -1210,6 +1210,47 @@ function validationResult(org, vr, confidence, objLabel) {
   };
 }
 
+/**
+ * A rule's message in the language you view (org.validationTranslations, from the object's CustomObjectTranslation),
+ * or null. The file names a managed package's rule with its namespace (acme__Rule); the plain name is the fallback,
+ * for an org with a namespace of its own.
+ */
+function validationTranslation(org, vr) {
+  const onObject = (org.validationTranslations || []).filter((t) => t.object === vr.EntityDefinition?.QualifiedApiName);
+  const named = (name) => onObject.find((t) => t.name === name)?.errorMessage;
+  return (vr.NamespacePrefix && named(`${vr.NamespacePrefix}__${vr.ValidationName}`)) || named(vr.ValidationName) || null;
+}
+
+/**
+ * Translated validation messages in the error popup of a failed save (issue #83): a rule whose error location is
+ * the top of the page shows its message there. Every active rule of the objects in play is compared (background.js
+ * reads the translations of those objects only), and each rule with the text gets a card.
+ */
+function addTranslatedValidationResults(org, needle, results, add) {
+  let found = false;
+  for (const vr of org.validationRules || []) {
+    const tr = validationTranslation(org, vr);
+    const mt = tr && matchType(needle, tr);
+    // Untranslated or same in both languages: the master text pass already has this rule.
+    if (!mt || results.some((r) => r.key === `vr:${vr.Id}` && r.confidence !== 'partial')) continue;
+    const at = results.findIndex((r) => r.key === `vr:${vr.Id}`);
+    if (at >= 0) results.splice(at, 1);
+    const objLabel = (org.objects || []).find((x) => x.name === vr.EntityDefinition.QualifiedApiName)?.label;
+    const r = validationResult(org, vr, mt === 'exact' ? 'confirmed' : mt, objLabel);
+    r.subtitle = `"${truncate(tr, 100)}"`;
+    r.notes = [
+      mt === 'exact'
+        ? `You pointed at the error message shown at the top of the page: this rule's ${languageName(org.userLanguage)} translation.`
+        : `Matched the ${languageName(org.userLanguage)} translation: "${truncate(tr, 120)}".`,
+      `Its master text is "${truncate(vr.ErrorMessage, 120)}".`,
+      ...r.notes,
+    ];
+    add(r);
+    if (mt === 'exact') found = true;
+  }
+  if (found) demoteSameTextLabels(results, 'this is a validation rule message, not a custom label.');
+}
+
 // A lookup filter's two messages (issue #17): the key's last part, the Workbench aspect and what the card calls it.
 const LOOKUP_FILTER_MESSAGES = [
   { part: 'error', prop: 'errorMessage', aspect: 'Error Message', what: 'error message' },
@@ -4044,6 +4085,9 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       }
     }
 
+    // The error popup of a failed save, viewing another language: the messages in it are translations (issue #83).
+    if (areas.has('errorPopover') && !isDefaultLanguage(org)) addTranslatedValidationResults(org, needle, results, add);
+
     // 5b. Lookup filter messages of the lookup fields of the objects in play (issue #17)
     addLookupFilterResults(org, needle, add);
 
@@ -4281,8 +4325,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
       // The rule's message in this language (CustomObjectTranslation) equals the text: confirmed. Otherwise
       // the text can also be Salesforce's own required-field message in this language, so the field's rules
       // are listed as the rules that show their message there.
-      const translated = new Map((org.validationTranslations || []).map((v) => [v.name, v.errorMessage]));
-      const exact = onField.filter((vr) => normalize(translated.get(vr.ValidationName) || '') === needle);
+      const exact = onField.filter((vr) => normalize(validationTranslation(org, vr) || '') === needle);
       for (const vr of exact.length ? exact : onField) {
         const r = validationResult(org, vr, exact.length ? 'confirmed' : 'context', objLabel);
         r.subtitle = `"${truncate(String(text || '').trim(), 100)}"`;

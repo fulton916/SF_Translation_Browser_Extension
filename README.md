@@ -65,8 +65,8 @@ Log in to Salesforce. Your user needs:
   - To search page layouts and screen flows org-wide.
   - While you view a language other than the org default, to name a page layout section by its master name, to
     confirm a translated validation message and to name a renamed Pipeline Inspection metric. Without it, the section
-    card names the text you pointed at, and a translated message under a field lists that field's rules from the page
-    area instead of confirming one.
+    card names the text you pointed at, a translated message under a field lists that field's rules from the page
+    area instead of confirming one, and a translated message at the top of the page is not found.
   - For the parts of the missing translations report that come from the Metadata API (for example field labels and
     picklist values). Without it, the report says those parts were not checked.
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
@@ -434,7 +434,7 @@ This is the core rule set, coded in [src/locator.js](src/locator.js).
 | Path step chevron | The path field's picklist value (above); the generic last "Closed" step is Salesforce text | Confirmed for the active path of the record's record type (read from the record). The Closed step is found by its marker (`li[data-target-selection-name=closedPathTab]`), in any language |
 | Record type | **Translation Workbench** → Record Type | Yes (current object) |
 | Quick action | **Translation Workbench** → Action; feed actions (`FeedItem.*`, e.g. New Note, Post) and standard global actions (NewTask, NewContact, NewCase, NewEvent, LogACall…) are Salesforce text: TW → Action does not list them | Yes (current object) |
-| Validation error message | **Translation Workbench** → Validation Error Message | Yes (all objects, master message). Confirmed when you point at the error message under a field (`.slds-form-element__help`) and an active rule of that object has this message. Viewing a language other than the org default, a message under a field that matches no master message gives that object's active rules whose error location is that field (`ErrorDisplayField`, which Salesforce returns as the API name or as the field label): confirmed when the rule's translation in that language (CustomObjectTranslation) is the text, otherwise listed from the page area (the text can also be Salesforce's own required-field message), with the master message in a note |
+| Validation error message | **Translation Workbench** → Validation Error Message | Yes (all objects, master message). Confirmed when you point at the error message under a field (`.slds-form-element__help`) and an active rule of that object has this message. Viewing a language other than the org default, a message under a field that matches no master message gives that object's active rules whose error location is that field (`ErrorDisplayField`, which Salesforce returns as the API name or as the field label): confirmed when the rule's translation in that language (CustomObjectTranslation) is the text, otherwise listed from the page area (the text can also be Salesforce's own required-field message), with the master message in a note. In the error popup at the top of the page (`.slds-popover_error`), a translated message confirms every active rule of the page's objects with that translation |
 | Lookup filter error or informational message | **Translation Workbench** → Lookup Filter → Object → Aspect Error Message or Informational Message; the row shows the master message and the Lookup Filter Name (the field's API name without `__c`) | Yes (lookup fields of the objects on the page that have a filter: describe `filteredLookupInfo`, messages from Metadata API `readMetadata` CustomField). Confirmed when you point at the error under that lookup field. Viewing another language, the translated message (CustomObjectTranslation) finds it too. Lightning shows the error under the field on Save; the informational message shows in Classic's lookup search, not in the Lightning dropdown |
 | App name | **Translation Workbench** → App | Yes |
 | Web / Visualforce / Lightning tab | **Translation Workbench** → Web Tab | Yes |
@@ -596,9 +596,10 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
   the Tooling API (`LocalizedValue`, read once per org and language, kept 5 minutes), because the Metadata API
   does not return rich text guidance. Only the language you view is read. If that read fails, the panel
   warns and the master text is still searched.
-- Validation messages are matched on their master text. A translated message is found only when it shows
-  under a field (by the rule's error location, confirmed through the rule's translation); a translated message
-  at the top of the page is not searched.
+- Validation messages are matched on their master text. A translated message is found where a failed save shows
+  it: under a field (by the rule's error location) or in the error popup at the top of the page (all active
+  rules of the page's objects), confirmed through the rule's translation in the language you view. Anywhere else
+  (a custom component, a flow, a toast) a translated validation message is not searched.
 - Viewing another language, quick action and button rows are named by the text on the page and their
   API name (their master label is not read).
 - Chrome's own page translation ("Translate this page", or "Always translate" for a language) rewrites

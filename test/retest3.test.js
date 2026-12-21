@@ -133,7 +133,7 @@ const errorHints = { selectionNames: ['sfdc:RecordField.Demo_Gadget__c.Demo_Colo
 test('3: viewing French, the message under a field is that field\'s validation rule, not the field label', () => {
   const fr = 'Les gadgets expédiés ont besoin d\'une couleur.';
   // The rule's French translation (CustomObjectTranslation) is that text: confirmed.
-  const org = { ...vrOrg('fr'), validationTranslations: [{ name: 'Demo_Color_Required', errorMessage: fr }] };
+  const org = { ...vrOrg('fr'), validationTranslations: [{ object: 'Demo_Gadget__c', name: 'Demo_Color_Required', errorMessage: fr }] };
   const rs = locate({ text: fr, org, describes: [gadget], hints: errorHints }).results;
   assert.equal(rs[0].key, 'vr:03d000000000001AAA');
   assert.equal(rs[0].confidence, 'confirmed');

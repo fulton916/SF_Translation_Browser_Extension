@@ -807,3 +807,59 @@ test('translated path guidance: the master text still matches, and a step with n
   // Without a translation (it could not be read) the French line finds nothing.
   assert.equal(pathHit(locate({ text: 'Qui dessine la première esquisse ?', org: { ...frOrg, pathSteps: pathOrg.pathSteps }, describes: [oppDescribe] })), undefined);
 });
+
+// ---------- a translated validation message at the top of the page (issue #83) ----------
+const vrule = (Id, object, ValidationName, ErrorMessage, more = {}) => ({ Id, ValidationName, ErrorMessage, ErrorDisplayField: 'Top of Page', NamespacePrefix: null, EntityDefinition: { QualifiedApiName: object }, ...more });
+const topOrg = {
+  ...org,
+  userLanguage: 'fr',
+  validationRules: [
+    vrule('03dA', 'Invoice__c', 'Name_Reserved', 'This invoice name is reserved.'),
+    vrule('03dB', 'Invoice__c', 'Twin_A', 'Twin invoices are blocked (A).'),
+    vrule('03dC', 'Invoice__c', 'Twin_B', 'Twin invoices are blocked (B).'),
+    vrule('03dD', 'Account', 'Name_Reserved', 'This account name is reserved.'),
+    vrule('03dE', 'Invoice__c', 'Pkg_Rule', 'Package says no.', { NamespacePrefix: 'acme' }),
+  ],
+  validationTranslations: [
+    { object: 'Invoice__c', name: 'Name_Reserved', errorMessage: 'Ce nom de facture est réservé.' },
+    { object: 'Invoice__c', name: 'Twin_A', errorMessage: 'Les factures jumelles sont bloquées.' },
+    { object: 'Invoice__c', name: 'Twin_B', errorMessage: 'Les factures jumelles sont bloquées.' },
+    { object: 'Invoice__c', name: 'acme__Pkg_Rule', errorMessage: 'Le package refuse.' },
+  ],
+};
+// The dev org's markup (Dec 2026, edit and New forms): li < ul.errorsList < div.pageLevelErrors < … < records-record-edit-error.
+const topHints = { tags: ['li', 'ul', 'div', 'records-record-edit-error', 'body', 'html'], errorPopover: 'body' };
+const topRules = (text, o = topOrg, hints = topHints) => locate({ text, org: o, describes: [], hints }).results.filter((r) => r.key.startsWith('vr:'));
+
+test('translated validation message at the top of the page: its rule is confirmed, with Go to translation', () => {
+  const rs = topRules('Ce nom de facture est réservé.');
+  // Account's rule has the same name: only the translation of its own object counts.
+  assert.deepEqual(rs.map((r) => [r.key, r.confidence]), [['vr:03dA', 'confirmed']]);
+  assert.equal(rs[0].subtitle, '"Ce nom de facture est réservé."');
+  assert.match(rs[0].notes[0], /shown at the top of the page: this rule's French translation/);
+  assert.match(rs[0].notes[1], /master text is "This invoice name is reserved\."/);
+  assert.equal(rs[0].goto.component, 'ValidationFormula');
+  assert.equal(rs[0].goto.object, 'Invoice__c');
+  assert.deepEqual(rs[0].goto.rows, ['Name_Reserved', 'This invoice name is reserved.']);
+  assert.deepEqual(topRules('Le package refuse.').map((r) => r.key), ['vr:03dE'], 'a package rule, named with its namespace');
+  const own = { ...topOrg, validationTranslations: [{ object: 'Invoice__c', name: 'Pkg_Rule', errorMessage: 'Le package refuse.' }] };
+  assert.deepEqual(topRules('Le package refuse.', own).map((r) => r.key), ['vr:03dE'], 'an org with its own namespace, named without it');
+});
+
+test('translated validation message at the top of the page: two rules with the same text are both listed', () => {
+  assert.deepEqual(topRules('Les factures jumelles sont bloquées.').map((r) => [r.key, r.confidence]), [['vr:03dB', 'confirmed'], ['vr:03dC', 'confirmed']]);
+});
+
+test('translated validation message at the top of the page: a rule on another object does not match', () => {
+  const other = { ...topOrg, validationTranslations: [{ object: 'Account', name: 'Twin_A', errorMessage: 'Les factures jumelles sont bloquées.' }] };
+  assert.deepEqual(topRules('Les factures jumelles sont bloquées.', other), []);
+});
+
+test('translated validation message at the top of the page: a part is only a guess; master text and default language as before', () => {
+  assert.deepEqual(topRules('nom de facture').map((r) => [r.key, r.confidence]), [['vr:03dA', 'partial']]);
+  assert.deepEqual(topRules('This invoice name is reserved.').map((r) => [r.key, r.confidence]), [['vr:03dA', 'exact']]);
+  assert.deepEqual(topRules('Ce nom de facture est réservé.', { ...topOrg, userLanguage: 'en_US' }), []);
+  // Same text in both languages: one card.
+  const same = { ...topOrg, validationTranslations: [{ object: 'Invoice__c', name: 'Name_Reserved', errorMessage: 'This invoice name is reserved.' }] };
+  assert.equal(topRules('This invoice name is reserved.', same).length, 1);
+});
