@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -17,6 +17,7 @@ import { reportPath } from './report.js';
 import { ORG_PAGES as SF_PAGES, SITE_PAGES, orgOrigin, siteOrgHost } from './hosts.js';
 import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
 import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
+import { siteLanguage, siteRecord, inSiteLanguage, markSiteFields } from './sitePage.js';
 
 // ---------- test log (viewer: Test log in the toolbar popup, or the panel link) ----------
 const pathOf = (url) => {
@@ -176,6 +177,7 @@ async function findTranslation(tab, frameId, selectionText, frameUrl) {
     await sendToFrame(tab.id, frameId, { type: 'sftl:notice', text: 'This Salesforce page is inside another website. Open it in its own tab, then try again.' });
     return;
   }
+  await markFields(tab.url, { tabId: tab.id, frameIds: [frameId] });
   const target = (await sendToFrame(tab.id, frameId, { type: 'sftl:getTarget' })) || {};
   const text = (selectionText || target.text || '').trim();
 
@@ -479,8 +481,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+const isSite = (url) => !!siteOrgHost(new URL(url || 'about:blank').hostname);
+
+/** A site page's record forms: each field's name written on its element for content.js (sitePage.js). Nothing elsewhere. */
+async function markFields(url, target) {
+  if (isSite(url)) await chrome.scripting.executeScript({ target, world: 'MAIN', func: markSiteFields }).catch(() => {}); // the lookup goes on without them
+}
+
 /** Every frame's texts (content.js __sftlCollectPage): [{ frameId, url, texts }]. Frames it cannot reach are left out. */
-async function collectFrames(tabId) {
+async function collectFrames({ id: tabId, url }) {
+  await markFields(url, { tabId, allFrames: true });
   const run = () =>
     chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => (typeof window.__sftlCollectPage === 'function' ? window.__sftlCollectPage() : null) });
   let frames = await run();
@@ -494,7 +504,7 @@ async function collectFrames(tabId) {
 
 async function checkPage(tab) {
   const tabId = tab.id;
-  const run = { cancelled: false, replaced: false, site: !!siteOrgHost(new URL(tab.url).hostname) };
+  const run = { cancelled: false, replaced: false, site: isSite(tab.url) };
   // A second click while one runs: the first one stops and shows nothing.
   const previous = pageChecks.get(tabId);
   if (previous) Object.assign(previous, { cancelled: true, replaced: true });
@@ -505,7 +515,7 @@ async function checkPage(tab) {
     await show({ phase: 'collect' });
     // Read now: another page can be open in this tab when the check ends.
     const title = (await chrome.tabs.get(tabId).catch(() => null))?.title || null;
-    const frames = await collectFrames(tabId);
+    const frames = await collectFrames(tab);
     const session = await getSession(tab.url);
     const language = await loadUserLanguage(session);
     // Field values are kept only for picklists: the describes say which fields are (cached, one call per object).
@@ -520,7 +530,7 @@ async function checkPage(tab) {
     const results = await runPool(
       items,
       async (item) => {
-        const key = checkResults.key(scope, language, item);
+        const key = checkResults.key(scope, `${language}|${item.hints?.siteLang || ''}`, item);
         const hit = checkResults.get(key);
         if (hit) return hit;
         const r = await lookup({ text: item.text, hints: item.hints, urls: [tab.url, item.frameUrl], batch: true });
@@ -603,9 +613,20 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     const fromTitle = objectFromTitle(hints.dialogTitle, (await orgLoad).objects);
     if (fromTitle && !objects.includes(fromTitle)) objects = [fromTitle, ...objects].slice(0, 3);
   }
-  const [org, ...describes] = await Promise.all([orgLoad, ...objects.map((o) => loadDescribe(session, o, { refresh, language }))]);
+  // An Experience Cloud site page (issue #94): its address names the object by the record's Id, and it is shown in the
+  // site's language, which can differ from the admin's own: the texts are then compared in the site's language.
+  const site = isSite(urls[0]) ? siteRecord(urls[0], (await orgLoad).objects) : null;
+  if (site && !objects.includes(site.object)) objects = [...objects, site.object].slice(0, 3);
+  const siteLang = isSite(urls[0]) ? siteLanguage(hints?.siteLang, [language, (await orgLoad).defaultLanguage, ...(await loadActiveLanguageCodes(session, { refresh }))]) : null;
+  const shownIn = siteLang && siteLang !== language ? siteLang : null;
+  const describeShown = async (o) => {
+    const [d, shown] = await Promise.all([loadDescribe(session, o, { refresh, language }), shownIn ? loadMasterDescribe(session, o, shownIn, { refresh }) : null]);
+    return inSiteLanguage(d, shown);
+  };
+  const [orgRead, ...describes] = await Promise.all([orgLoad, ...objects.map(describeShown)]);
+  const org = shownIn ? { ...orgRead, userLanguage: shownIn } : orgRead;
   // Record page (/lightning/r/Product2/01t.../view): check Data Translation for that record.
-  const rec = urls.map((u) => /\/lightning\/r\/([A-Za-z0-9_]+)\/([a-zA-Z0-9]{15,18})\//.exec(u || '')).find(Boolean);
+  const rec = urls.map((u) => /\/lightning\/r\/([A-Za-z0-9_]+)\/([a-zA-Z0-9]{15,18})\//.exec(u || '')).find(Boolean) || (site?.id ? [null, site.object, site.id] : null);
   const dataTranslations = batch
     ? []
     : (
@@ -698,7 +719,9 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // (French: "Téléphone" for Account.Phone "N° de téléphone du compte", #89). One call per object, cached.
   const hlIndex = areas.has('highlightsField') ? liveDescribes.findIndex((d) => d.name === record?.object) : -1;
   if (hlIndex >= 0) {
-    const shown = await loadCompactLayoutLabels(session, record.object, { refresh, language });
+    const shown = shownIn
+      ? await loadLayoutLabelsIn(session, record.object, shownIn, await loadRecordTypeId(session, record.object, record.id, { refresh }), { refresh })
+      : await loadCompactLayoutLabels(session, record.object, { refresh, language });
     liveDescribes[hlIndex] = withLayoutLabels(liveDescribes[hlIndex], shown);
   }
   const parentDescribe = liveDescribes.find((d) => d.name === record?.object) || liveDescribes[0];
