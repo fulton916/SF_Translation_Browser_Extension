@@ -396,7 +396,7 @@ test('loadReportChat (review): a list that fails for another reason is passed on
   };
   const chat = await loadReportChat({ host: 'chat4.my.salesforce.com', sid: 's' }, ['fr'], { pollMs: 1 });
   assert.deepEqual([chat.bots.length, chat.components.length], [0, 1]);
-  assert.match(chat.botsUnread, /No access to BotVersion/);
+  assert.equal(chat.botsUnread, 'your Salesforce user has no access to it.');
 });
 
 test('parseMetadataTypes (#67): every xmlName and child type; an org without bots lists none of theirs', () => {

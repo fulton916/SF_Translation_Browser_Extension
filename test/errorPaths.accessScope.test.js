@@ -123,7 +123,7 @@ test('button types not read: unchecked; layout contents and record pages are sti
 test('Lightning record pages not read (the query or their metadata): unchecked, and quick actions are kept', async () => {
   const query = await fr({ failQuery: /FROM FlexiPage/ });
   const metadata = await fr({ failSoap: /^FlexiPage$/ });
-  for (const [what, out, message] of [['query', query, DENIED], ['metadata', metadata, 'INSUFFICIENT_ACCESS: no']]) {
+  for (const [what, out, message] of [['query', query, DENIED], ['metadata', metadata, 'your Salesforce user has no access to it']]) {
     assert.deepEqual(out.unchecked, [`Lightning record pages: ${message}`], what);
     assert.equal(out.scope.recordPageActions, null, what);
     assert.ok(out.scope.listButtons, what);

@@ -2,12 +2,13 @@
 // or distribute this software without written permission.
 
 // Saving a Translation Workbench translation (issue #29): upsertMetadata with one entry, then a read-back.
-import { test } from 'node:test';
+import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { forgetSectionTranslations, loadOrgSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
-import { workbenchEntry, checkUpsertResult, plainWorkbenchError, loadWorkbenchTranslations, saveWorkbenchTranslation, WORKBENCH_MESSAGES, SfError } from '../src/sfApi.js';
+import { forgetMetadataRefusals, workbenchEntry, checkUpsertResult, plainWorkbenchError, loadWorkbenchTranslations, saveWorkbenchTranslation, WORKBENCH_MESSAGES, SfError } from '../src/sfApi.js';
 
 const session = { host: 'demo.my.salesforce.com', sid: 'sid' };
+beforeEach(forgetMetadataRefusals);
 
 // readMetadata shape as the dev org returns it; untranslated entries are XML comments.
 const COT_FR =

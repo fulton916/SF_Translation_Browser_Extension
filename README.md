@@ -70,6 +70,11 @@ Log in to Salesforce. Your user needs:
     area instead of confirming one, and a translated message at the top of the page is not found.
   - For the parts of the missing translations report that come from the Metadata API (for example field labels and
     picklist values). Without it, the report says those parts were not checked.
+- **Customize Application**: to search custom buttons and links, in the panel and the report.
+- **View All Data**: for the report to find custom fields on standard objects.
+
+When a source can't be read, the panel and the report name the permission it needs. Each was tested on a Developer
+Edition org by giving a Minimum Access user one permission at a time (December 2026).
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
   refuses the save (for example a validation rule on User), the panel shows the reason and nothing is written.
 - For **Go to translation**, the permissions of the screen it opens:
@@ -568,7 +573,7 @@ Most of these show on Experience Cloud sites or in builders. This extension does
   how old it is, and **Refresh org data** reads it again. Not included: managed-package layouts and flows
   (the Metadata API returns them empty). Org-wide matching uses the whole text (a section name, a button
   label, a flow text or one line of a rich flow text).
-- Without access to a source (no Modify Metadata, no View Setup), the panel says so once. That source is not
+- Without access to a source (no Modify Metadata, no View Setup, no Customize Application), the panel says so once and names the permission. That source is not
   read again until **Refresh org data**.
 - Viewing another language, a translated section header is matched org-wide through each object's section
   translations (Metadata API, read once per org and language). Flow text is matched on its translation too
@@ -694,6 +699,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
 | `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
+| `src/readErrors.js` | Why a source could not be read, in plain words: names the missing permission (unit tested) |
 | `src/sfApi.js` | REST, Tooling and Metadata API calls, the write helper (`sfWrite`) and the Workbench save (`saveWorkbenchTranslation`) |
 | `src/chatApi.js` | Chatbots and messaging: reads a bot's dialogs and messages and the messaging components, with their translations, from one Metadata API retrieve (unit tested) |
 | `src/analyticsApi.js` | Reports, dashboards and report types: reads their describes (Analytics REST) for the lookup (unit tested) |

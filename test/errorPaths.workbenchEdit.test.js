@@ -2,12 +2,13 @@
 // or distribute this software without written permission.
 
 // The panel's Workbench editor when a read fails (issue #80).
-import { test } from 'node:test';
+import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { SfError, WORKBENCH_MESSAGES } from '../src/sfApi.js';
+import { forgetMetadataRefusals, SfError, WORKBENCH_MESSAGES } from '../src/sfApi.js';
 import { loadWorkbenchEditor, saveWorkbenchEdit } from '../src/workbenchEdit.js';
 
 const session = { host: 'wb.my.salesforce.com', sid: 's' };
+beforeEach(forgetMetadataRefusals);
 const SECTION = { kind: 'layoutSection', object: 'Demo_Gadget__c', section: 'Gadget Basics' };
 const FIELD = { kind: 'fieldLabel', object: 'Demo_Gadget__c', field: 'Demo_Color__c' };
 const ok = (records) => ({ ok: true, status: 200, json: async () => ({ done: true, records }) });
@@ -86,6 +87,7 @@ test('a failed readMetadata of the layouts comes back in plain words', async () 
     return true;
   });
 
+  forgetMetadataRefusals(); // a refusal is kept a while (issue #86)
   org({ soap: () => soapFault(500, 'UNKNOWN_EXCEPTION', 'An unexpected error occurred.') });
   await assert.rejects(loadWorkbenchEditor(session, SECTION), (e) => e instanceof SfError && e.status === 500 && e.message === 'An unexpected error occurred.');
 });

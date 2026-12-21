@@ -16,6 +16,7 @@
 // reason a record type's name shows to everyone who can read the object. Permission sets assign no layouts.
 
 import { queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks } from './sfApi.js';
+import { plainReadError } from './readErrors.js';
 import { ITEM_TYPE, metadataRecords } from './report.js';
 import { layoutName, LAYOUT_OBJECTS } from './orgIndex.js';
 
@@ -332,7 +333,7 @@ async function readMetadata(session, type, names, batch) {
 /** An error as an unchecked part ({ failed: text }); an expired session (401) is thrown. */
 const failed = (what) => (e) => {
   if (e?.status === 401) throw e;
-  return { failed: `${what}: ${String(e?.message || e).replace(/\.$/, '')}` };
+  return { failed: `${what}: ${plainReadError(e).replace(/\.$/, '')}` };
 };
 
 /**

@@ -12,6 +12,7 @@ import { orgOrigin } from './hosts.js';
 import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
+import { plainReadError } from './readErrors.js';
 import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
 import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
@@ -293,7 +294,7 @@ async function loadScope() {
     $('status').textContent = before;
     box.checked = false;
     if (cancelled) return;
-    notice('error', `Only what users can see: ${e.message || e}`);
+    notice('error', `Only what users can see: ${plainReadError(e)}`);
     log('error', `Report scope: ${e.message || e}`);
   } finally {
     if (mine === runId) {

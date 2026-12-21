@@ -3,6 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { forgetMetadataRefusals } from '../src/sfApi.js';
 import { layoutName, layoutSections, parseLayoutSections, parseFlow, readMetadataRecords, childBlocks, loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslations, loadOrgWorkflowTaskTranslationsAll, sharingReasonOf, workflowTaskOf, forgetSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 
 // Shapes as read from the dev org (Nov 2026): SFTL_Widget__c-Widget Layout, SFTL_Widget_Intake.
@@ -227,6 +228,7 @@ function fakeOrg() {
 
 beforeEach(() => {
   clearOrgIndexMemory();
+  forgetMetadataRefusals();
   retrieveFails = false;
   failOneBatch = false;
   listDenied = false;
@@ -361,10 +363,12 @@ test('loadOrgIndex: an access error is shown once and that source is not read ag
   assert.equal(first.layouts, null);
   assert.equal(first.buttons.length, 1);
   assert.deepEqual(first.warnings, []);
-  assert.equal(first.notices.length, 3);
-  assert.match(first.notices[0], /^Page layout sections not searched org-wide: INSUFFICIENT_ACCESS/);
-  assert.match(first.notices[1], /^Apex sharing reasons not searched org-wide: INSUFFICIENT_ACCESS/);
-  assert.match(first.notices[2], /^Workflow task subjects not searched org-wide: INSUFFICIENT_ACCESS/);
+  // Flows too: a refused listMetadata means every Metadata API call is refused (issue #86).
+  assert.equal(first.notices.length, 4);
+  assert.match(first.notices[0], /^Page layout sections not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
+  assert.match(first.notices[1], /^Flows not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
+  assert.match(first.notices[2], /^Apex sharing reasons not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
+  assert.match(first.notices[3], /^Workflow task subjects not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
   assert.equal(first.sharingReasons, null);
   assert.equal(first.workflowTasks, null);
   assert.ok(store['sftl:orgIndex:' + session.host], 'the rest is kept 24 hours');
@@ -390,7 +394,7 @@ test('loadOrgIndex: an access error is shown once and that source is not read ag
   calls = [];
   const refreshed = await loadOrgIndex(session, { refresh: true });
   assert.ok(calls.includes('listLayouts'), 'Refresh org data asks again');
-  assert.equal(refreshed.notices.length, 3);
+  assert.equal(refreshed.notices.length, 4);
   listDenied = false;
   const allowed = await loadOrgIndex(session, { refresh: true });
   assert.equal(allowed.layouts.length, 1);
@@ -424,7 +428,7 @@ test('loadOrgSectionTranslations: an access error is warned once and not read ag
   const index = { at: 2, layouts: [{ object: 'SFTL_Widget__c', layout: 'Widget Layout', sections: ['Widget Basics'], standardSections: [] }] };
   const first = await loadOrgSectionTranslations(session, index, 'fr');
   assert.deepEqual(first.list, []);
-  assert.match(first.warning, /^Page layout section translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  assert.match(first.warning, /^Page layout section translations not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
   let reads = 0;
   globalThis.fetch = async () => {
     reads++;
@@ -460,7 +464,7 @@ test('loadOrgFieldSetTranslations: a failed read is warned with its own name (is
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
   const first = await loadOrgFieldSetTranslations(session, { at: 5, fieldSets: [{ object: 'Account', name: 'X', label: 'X' }] }, 'fr');
-  assert.match(first.warning, /^Field set translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  assert.match(first.warning, /^Field set translations not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
   globalThis.fetch = realFetch;
 });
 
@@ -496,7 +500,7 @@ test('loadOrgSharingReasonTranslations reads the objects with a reason, translat
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
   const failed = await loadOrgSharingReasonTranslations(session, { at: 9, sharingReasons: index.sharingReasons }, 'de');
-  assert.match(failed.warning, /^Apex sharing reason translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  assert.match(failed.warning, /^Apex sharing reason translations not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
   globalThis.fetch = realFetch;
 });
 
@@ -532,7 +536,7 @@ test('loadOrgWorkflowTaskTranslations reads one file per object, translated subj
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => (String(opts.body || '').includes('CustomObjectTranslation') ? { ok: false, status: 500, text: async () => ACCESS_FAULT } : realFetch(url, opts));
   const failed = await loadOrgWorkflowTaskTranslations(session, { at: 13, workflowTasks: index.workflowTasks }, 'de');
-  assert.match(failed.warning, /^Workflow task subject translations not searched org-wide: readMetadata CustomObjectTranslation failed/);
+  assert.match(failed.warning, /^Workflow task subject translations not searched org-wide: this needs the Modify Metadata Through Metadata API Functions permission \(or Modify All Data\)\.$/);
   globalThis.fetch = realFetch;
 });
 

@@ -457,7 +457,7 @@ test('load: layout assignments or contents that cannot be read keep their rows a
 
   layoutOrg({ failSoap: /Layout/ });
   const noContents = await loadLanguageAccess(session, ['fr'], LAYOUT_TARGETS);
-  assert.deepEqual(noContents.get('fr').unchecked, ['Page layout contents: INSUFFICIENT_ACCESS: no']);
+  assert.deepEqual(noContents.get('fr').unchecked, ['Page layout contents: your Salesforce user has no access to it']);
   assert.deepEqual(kept(noContents, 'fr'), ['SFTL_Premium_Widget', 'Widget Layout: Widget Basics', 'SFTL_Open_Docs', 'SFTL_Bulk_Tag', 'SFTL_Archive', 'SFTL_Flag']);
 });
 
