@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ORG_PAGES, orgOrigin } from '../src/hosts.js';
+import { ORG_PAGES, SITE_PAGES, orgOrigin, siteOrgHost } from '../src/hosts.js';
 import { reportPath } from '../src/report.js';
 
 const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
@@ -75,4 +75,32 @@ test('org hosts: manifest host_permissions cover every org page pattern', () => 
     return Boolean(p && q && q[1].endsWith(p[1]));
   };
   for (const page of ORG_PAGES) assert.ok(manifest.host_permissions.some((perm) => covers(perm, page)), page);
+});
+
+// Issue #84: Experience Cloud site pages (*.my.site.com), an optional host.
+const SITES = [
+  ['https://acme.my.site.com/SelfService/s/', 'acme.my.salesforce.com'],
+  ['https://acme--uat.sandbox.my.site.com/', 'acme--uat.sandbox.my.salesforce.com'],
+  ['https://acme-dev-ed.develop.my.site.com/shop', 'acme-dev-ed.develop.my.salesforce.com'],
+  ['https://site-ability-1234.scratch.my.site.com/s/login/?language=fr', 'site-ability-1234.scratch.my.salesforce.com'],
+];
+
+test('site hosts: a site page belongs to the org with the same My Domain name', () => {
+  for (const [url, org] of SITES) {
+    assert.equal(siteOrgHost(new URL(url).hostname), org, url);
+    assert.equal(orgOrigin(url), `https://${org}`, url);
+    assert.equal(reportPath(url), `src/report.html?org=${encodeURIComponent(`https://${org}`)}`, url);
+  }
+});
+
+test('site hosts: other hosts are no site', () => {
+  for (const host of ['my.site.com', 'site.com', 'acme.site.com', 'acme.my.site.com.example.com', 'acme.my.salesforce.com', 'acme.my.salesforce-sites.com', 'help.acme.com']) assert.equal(siteOrgHost(host), null, host);
+  assert.equal(orgOrigin('http://acme.my.site.com/'), null);
+});
+
+test('site hosts: an optional permission only, so current users are not asked again', () => {
+  assert.deepEqual(manifest.optional_host_permissions, SITE_PAGES);
+  // The hosts of v0.3.99: a host added to either list turns the extension off until the user accepts it.
+  assert.deepEqual(manifest.host_permissions, ['https://*.force.com/*', 'https://*.salesforce.com/*', 'https://*.salesforce-setup.com/*']);
+  for (const m of manifest.content_scripts.flatMap((s) => s.matches)) assert.ok(!m.includes('site.com'), m);
 });

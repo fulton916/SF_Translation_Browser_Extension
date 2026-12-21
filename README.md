@@ -477,7 +477,7 @@ This is the core rule set, coded in [src/locator.js](src/locator.js).
 | Bot template or bot block dialog name or message, in the bot builder (Setup → Einstein Bots → Bot Templates or Bot Blocks tab → the template or block) | Not in Translation Workbench. **Bot builder** → the dialog → the language list at the top → **Dialog Translations** tab → the row, the same rows as a bot's. The list and the tab show only once the template or block has a second language (its Overview → Conversation Languages → Add). The card names the template or block, the dialog and the row, and the languages it is translated into. Go to translation picks the language, opens the tab and marks the row; with one language it says to add one first. Salesforce's own templates and blocks (ChatbotStarterTemplate, Agent Transfer Block…) do not open in the builder | From the page area, as for a bot; the template (`templateId`, `1qo…`) or block (`blockId`, `0w0…`, and its `versionId`) from the builder's address. Its API name from Metadata API listMetadata (BotTemplate, BotBlock: not in SOQL), then one retrieve (it and Translations: `botTemplates`, `botBlocks`); `ConversationDefinitionDialog` by `ParentId` (the template, or the block's version) for the dialog Ids |
 | Messaging component text (title, option, its name), on its page in Setup (Messaging Components → the component) | **Translation Workbench** → Messaging Component → the component → Object: Constant Values (title, options) or Messaging Component Name, row = that text. Go to translation sets all four lists and marks the row. The page's own headings, field names and buttons: Owned by Salesforce | From the page area (`/scrt_setup/messagingComponent.app`, the component's name in its header, its Id in the address). Read with one Metadata API retrieve (ConversationMessageDefinition and Translations); `ConversationMessageDefinition` is not in SOQL. A constant Salesforce returns with its primary text counts as not translated |
 | The agent's conversation (a Messaging Session's or chat transcript's Conversation tab, also in the console) | A message the customer typed, or the agent typed: Record data (not translated). A bot's message: its bot builder row, as above (the bot named as the sender). A messaging component the bot sent: its Workbench row, as above. "Chat started" and other notices: Owned by Salesforce. The sender name and time under a message: Record data | From the page area (`li.slds-chat-listitem` in `runtime_service_liveagentConversationData`: inbound = the customer, outbound = a bot or an agent, by the sender's name against `BotDefinition` labels; bookend items = notices) |
-| Chat pages the extension does not run on | The customer's chat window (Messaging for In-App and Web, Embedded Service) runs on the company's own website or app, and an Experience Cloud site: this extension runs only on Salesforce Lightning and Setup pages. Its bot and component texts are the same ones as above: look them up in the bot builder or on the component's page | — |
+| Chat pages the extension does not run on | The customer's chat window (Messaging for In-App and Web, Embedded Service) runs on the company's own website or app, and an Experience Cloud site: this extension does not know the chat window's texts there. Its bot and component texts are the same ones as above: look them up in the bot builder or on the component's page | — |
 | Upload Files / Or drop files in the Files related list | Owned by Salesforce | From the page area (`forceContentFileDroppableZone`) |
 | Picklist value in a dialog | **Translation Workbench** → Picklist Value → the dialog's object | The dialog title names the object; the picklist's options open in a popup outside the dialog |
 | Reminder and notification cards in the global header | The card frame is Salesforce text; event subjects and custom notification text in them come from your org | "From page area" |
@@ -546,7 +546,7 @@ Each one gets its own branch and PR.
 Found in Salesforce Help: Knowledge article translations, Experience Builder site languages, Salesforce CMS,
 Surveys (Languages tab), Channel Menu labels, OmniStudio multi-language
 Omniscripts (they write Custom Labels), and Workbench Export/Import for bulk files.
-Most of these show on Experience Cloud sites or in builders, where this extension does not run.
+Most of these show on Experience Cloud sites or in builders. This extension does not look them up.
 
 ## Known limits
 
@@ -607,7 +607,16 @@ Most of these show on Experience Cloud sites or in builders, where this extensio
   another language, turn it off for Salesforce: Chrome's translate icon in the address bar → ⋮ → Never
   translate this site.
 - Gov Cloud (`.mil`) and China (`.sfcrmproducts.cn`) domains are not mapped yet (#26).
-- Experience Cloud sites are not supported (different session).
+- Experience Cloud sites (`*.my.site.com`) work after one step: click the extension's toolbar button, then **Turn on
+  for Experience Cloud sites**, and allow it in Chrome's prompt. Chrome asks only when you click, so an update never
+  asks. To turn it off again: `chrome://extensions` → SF Translation Locator → Details → Site access.
+  - Works now: the right-click menu, Alt+Shift+T, **Check this page** and the report. They read the org as you, the
+    admin, with your sign-in from the org's own `my.salesforce.com` address in the same Chrome. Not signed in there:
+    the panel says to sign in. The site user's sign-in is never used.
+  - The panel's language ("Viewing in …") is your own Salesforce language, not the site's.
+  - Not done yet: matching by what the site page shows (which object or field a text belongs to), so a card says
+    "Same text" more often than on a Lightning page (#94).
+  - Not covered: sites on the company's own domain (`help.company.com`) and Visualforce sites (`*.my.salesforce-sites.com`).
 - Some Setup component names in Translation Workbench vary slightly by org edition. The panel says
   which to pick; if it is missing in your dropdown, check the nearest match.
 
@@ -704,7 +713,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportImport.js` | Report: Import CSV: reads Excel's files, matches rows, groups the saves into Metadata API calls (unit tested) |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons, field sets, Apex sharing reasons, workflow tasks (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
-| `src/hosts.js` | Salesforce org page hosts in one list, for the toolbar, the report page, the right-click menu and the API host (unit tested) |
+| `src/hosts.js` | Salesforce org page and Experience Cloud site hosts in one list, for the toolbar, the report page, the right-click menu and the API host (unit tested) |
 | `src/dataConnectors.js` | Data Cloud data connector texts, read-only, for the lookup and the report (unit tested) |
 | `src/recordAlerts.js` | Record alert categories and templates, read-only, for the lookup and the report (unit tested) |
 | `src/renameRow.js` | Content script: finds a field's row on Rename Tabs and Labels, Step 2 (unit tested) |
