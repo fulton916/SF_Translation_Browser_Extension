@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -530,7 +530,7 @@ async function checkPage(tab) {
     const results = await runPool(
       items,
       async (item) => {
-        const key = checkResults.key(scope, siteLanguage(item.hints?.siteLang) || language, item);
+        const key = checkResults.key(scope, `${language}|${item.hints?.siteLang || ''}`, item);
         const hit = checkResults.get(key);
         if (hit) return hit;
         const r = await lookup({ text: item.text, hints: item.hints, urls: [tab.url, item.frameUrl], batch: true });
@@ -617,10 +617,10 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // site's language, which can differ from the admin's own: the texts are then compared in the site's language.
   const site = isSite(urls[0]) ? siteRecord(urls[0], (await orgLoad).objects) : null;
   if (site && !objects.includes(site.object)) objects = [...objects, site.object].slice(0, 3);
-  const siteLang = isSite(urls[0]) ? siteLanguage(hints?.siteLang) : null;
+  const siteLang = isSite(urls[0]) ? siteLanguage(hints?.siteLang, [language, (await orgLoad).defaultLanguage, ...(await loadActiveLanguageCodes(session, { refresh }))]) : null;
   const shownIn = siteLang && siteLang !== language ? siteLang : null;
   const describeShown = async (o) => {
-    const [d, shown] = await Promise.all([loadDescribe(session, o, { refresh, language }), shownIn ? loadMasterDescribe(session, o, shownIn) : null]);
+    const [d, shown] = await Promise.all([loadDescribe(session, o, { refresh, language }), shownIn ? loadMasterDescribe(session, o, shownIn, { refresh }) : null]);
     return inSiteLanguage(d, shown);
   };
   const [orgRead, ...describes] = await Promise.all([orgLoad, ...objects.map(describeShown)]);
@@ -720,7 +720,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const hlIndex = areas.has('highlightsField') ? liveDescribes.findIndex((d) => d.name === record?.object) : -1;
   if (hlIndex >= 0) {
     const shown = shownIn
-      ? await loadLayoutLabelsIn(session, record.object, shownIn, await loadRecordTypeId(session, record.object, record.id, { refresh }))
+      ? await loadLayoutLabelsIn(session, record.object, shownIn, await loadRecordTypeId(session, record.object, record.id, { refresh }), { refresh })
       : await loadCompactLayoutLabels(session, record.object, { refresh, language });
     liveDescribes[hlIndex] = withLayoutLabels(liveDescribes[hlIndex], shown);
   }

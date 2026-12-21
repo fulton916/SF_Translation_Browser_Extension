@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { siteLanguage, siteRecord, inSiteLanguage, markSiteFields } from '../src/sitePage.js';
 import { locate, detectAreas } from '../src/locator.js';
 import { pageScope } from '../src/pageCheck.js';
-import { uiLayoutLabels } from '../src/sfApi.js';
+import { uiLayoutLabels, loadMasterDescribe, loadLayoutLabelsIn } from '../src/sfApi.js';
 
 test('siteLanguage: the page\'s lang attribute as a Salesforce language', () => {
   const cases = { 'en-US': 'en_US', en: 'en_US', 'en-GB': 'en_GB', fr: 'fr', 'fr-FR': 'fr', 'fr-CA': 'fr_CA', 'es-AR': 'es', pt: 'pt_BR', 'pt-PT': 'pt_PT', 'zh-CN': 'zh_CN', nl: 'nl_NL', he: 'iw', id: 'in', DE: 'de' };
@@ -65,6 +65,41 @@ test('inSiteLanguage: field labels and values in the site\'s language, the objec
   assert.equal(account.fields[0].label, 'Stay Tier', 'the cached describe is not changed');
   assert.equal(inSiteLanguage(account, null), account);
   assert.equal(inSiteLanguage(null, shown), null);
+});
+
+test('siteLanguage: a country the org uses is kept, another one is the plain language', () => {
+  assert.equal(siteLanguage('es-AR', ['en_US', 'es_AR']), 'es_AR');
+  assert.equal(siteLanguage('es-AR', ['en_US', 'es']), 'es');
+  assert.equal(siteLanguage('en-IN', ['en_IN', null]), 'en_IN');
+});
+
+test('a refresh reads the labels in the site\'s language again', async () => {
+  const was = globalThis.fetch;
+  let calls = 0;
+  const reply = '<r><result><fields><name>Phone</name><label>Téléphone</label></fields><label>Compte</label><name>Account</name></result></r>';
+  globalThis.fetch = async () => (calls++, { ok: true, status: 200, text: async () => reply, json: async () => ({ sections: [] }) });
+  try {
+    const s = { host: 'refresh.my.salesforce.com', sid: 'x' };
+    for (const load of [(o) => loadMasterDescribe(s, 'Account', 'fr', o), (o) => loadLayoutLabelsIn(s, 'Account', 'fr', null, o)]) {
+      calls = 0;
+      await load();
+      await load();
+      assert.equal(calls, 1, 'kept');
+      await load({ refresh: true });
+      assert.equal(calls, 2, 'read again');
+    }
+  } finally {
+    globalThis.fetch = was;
+  }
+});
+
+test('inSiteLanguage: "Account Owner" and "Account Record Type" on an English site, for a French admin', () => {
+  const field = (name, label) => ({ name, label, custom: false, type: 'reference', picklistValues: [] });
+  const d = inSiteLanguage({ name: 'Account', label: 'Compte', labelPlural: 'Comptes', fields: [field('OwnerId', 'ID du propriétaire'), field('RecordTypeId', "ID du type d'enregistrement")] }, { label: 'Account', fields: [field('OwnerId', 'Owner ID'), field('RecordTypeId', 'Record Type ID')] });
+  for (const [text, key] of [['Account Owner', 'field:Account.OwnerId'], ['Account Record Type', 'field:Account.RecordTypeId']]) {
+    const { results } = locate({ text, org: { userLanguage: 'en_US', defaultLanguage: 'en_US' }, describes: [d] });
+    assert.equal(results[0]?.key, key, text);
+  }
 });
 
 test('inSiteLanguage: "Account Phone" on an English site is found as "Phone" for a French admin', () => {

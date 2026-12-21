@@ -4,18 +4,24 @@
 // What an Experience Cloud site page says about itself (issue #94): its language, its object and record, and the
 // fields its record forms show. Checked live on an LWR and an Aura site, Dec 2026. Pure or DOM-only, unit tested.
 
+import { displayLabels } from './locator.js';
+
 // Salesforce language codes that differ from the page's lang attribute, and languages Salesforce only has with a country.
 const LANGUAGE = { he: 'iw', id: 'in', nb: 'no', en: 'en_US', pt: 'pt_BR', zh: 'zh_CN', nl: 'nl_NL' };
 // Languages with a country that have their own translations; any other country uses the plain language (es-AR: es).
 const WITH_COUNTRY = new Set(['en_US', 'en_GB', 'en_AU', 'en_CA', 'fr_BE', 'fr_CA', 'de_AT', 'de_CH', 'es_MX', 'pt_BR', 'pt_PT', 'zh_CN', 'zh_TW', 'nl_NL']);
 
-/** The Salesforce language of a page: <html lang="en-US"> is en_US, "fr" and "fr-FR" are fr. Null when it names none. */
-export function siteLanguage(lang) {
+/**
+ * The Salesforce language of a page: <html lang="en-US"> is en_US, "fr" and "fr-FR" are fr. Null when it names none.
+ * `known`: the languages this org uses (the admin's, the org default, the active ones). A country in it is kept: es-AR is
+ * es_AR there, and es elsewhere.
+ */
+export function siteLanguage(lang, known = []) {
   const m = /^([a-z]{2,3})(?:[-_]([a-z]{2}))?$/i.exec(String(lang || '').trim());
   if (!m) return null;
   const base = m[1].toLowerCase();
   const full = m[2] ? `${base}_${m[2].toUpperCase()}` : null;
-  return full && WITH_COUNTRY.has(full) ? full : LANGUAGE[base] || base;
+  return full && (WITH_COUNTRY.has(full) || known.includes(full)) ? full : LANGUAGE[base] || base;
 }
 
 /**
@@ -53,9 +59,10 @@ export function inSiteLanguage(d, shown) {
       const s = fields.get(f.name);
       if (!s?.label) return f;
       const values = new Map((s.picklistValues || []).map((v) => [v.value, v.label]));
-      // "Account Phone" shows as "Phone" (locator.displayLabels, which knows only the admin's object name).
-      const short = !f.custom && shown.label && s.label.startsWith(`${shown.label} `) ? s.label.slice(shown.label.length + 1) : null;
-      return { ...f, label: s.label, ...(short ? { layoutLabels: [short] } : {}), picklistValues: (f.picklistValues || []).map((v) => ({ ...v, label: values.get(v.value) || v.label })) };
+      // The other labels a page shows ("Phone" for "Account Phone", "Account Owner") are built from the object's name:
+      // here the site's name for it, since `d` keeps the admin's.
+      const layoutLabels = displayLabels({ label: shown.label || d.label }, { ...f, label: s.label, layoutLabels: null }).filter((l) => l !== s.label);
+      return { ...f, label: s.label, ...(layoutLabels.length ? { layoutLabels } : {}), picklistValues: (f.picklistValues || []).map((v) => ({ ...v, label: values.get(v.value) || v.label })) };
     }),
   };
 }

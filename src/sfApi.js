@@ -1055,13 +1055,19 @@ export function uiLayoutLabels(layout) {
 }
 
 /** The highlights panel labels in `language`, for a site page shown in another language than the admin's (issue #94). Null when not read. */
-export function loadLayoutLabelsIn(session, objectName, language, recordTypeId = null) {
+export function loadLayoutLabelsIn(session, objectName, language, recordTypeId = null, { refresh = false } = {}) {
   const type = recordTypeId ? `&recordTypeId=${recordTypeId}` : '';
-  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, false, () =>
+  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, refresh, () =>
     sfFetch(session, `/services/data/${API_VERSION}/ui-api/layout/${objectName}?formFactor=Large&layoutTypes=Compact&modes=View${type}`, { language }).then(uiLayoutLabels)
   ).catch(() => null);
 }
 const siteLayoutCache = new Map();
+
+/** The codes of the languages active in Translation Workbench, [] when they cannot be read. */
+export function loadActiveLanguageCodes(session, { refresh = false } = {}) {
+  return cached(activeLanguageCache, session.host, refresh, () => queryAll(session, 'SELECT Language FROM Translation WHERE IsActive = true').then((rows) => rows.map((r) => r.Language))).catch(() => []);
+}
+const activeLanguageCache = new Map();
 
 // ---------- master-language labels (the Translation Workbench lists rows by them) ----------
 
@@ -1196,11 +1202,11 @@ const masterDescribeCache = new Map();
  * the LocaleOptions header (SOAP API Developer Guide: "Specifies the language of the labels returned"); REST
  * describe only answers in the user's language. Returns null when it cannot be read.
  */
-export function loadMasterDescribe(session, objectName, language) {
+export function loadMasterDescribe(session, objectName, language, { refresh = false } = {}) {
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
   const key = `${session.host}|${language}|${objectName}`;
   const hit = masterDescribeCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
   const promise = soapCall(session, 'partner', `<s:LocaleOptions><s:language>${language}</s:language></s:LocaleOptions>`, `<s:describeSObject><s:sObjectType>${objectName}</s:sObjectType></s:describeSObject>`)
     .then(parseSoapDescribe)
     .then((d) => (d.fields.length ? d : null))
