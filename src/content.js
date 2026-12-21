@@ -136,6 +136,8 @@
       fieldPart: null, helpIcon: false, helpLabel: null, listHeader: null, recordTitle: false, sfComponents: [], highlightsLabel: null, relatedListApi: null,
       errorPopover: null, calendarId: null, utilityPanelComponent: null,
     };
+    // siteLang: the language a site page is shown in; it can differ from the admin's own (issue #94).
+    if (ON_SITE) hints.siteLang = document.documentElement.lang || null;
     // calendarId: the Id of the Calendar page list entry (input#calendarToggle-<Id>:… in li[calendarListItem], dev
     // org checked live); My Events is 03A0000000000000001 (19 characters, no record Id) in every language.
     // utilityPanelComponent: the component inside an open utility panel (div[oneUtilityBarPanel] is outside the
@@ -191,6 +193,12 @@
       if (!hints.tabRole && (role === 'tab' || role === 'tabpanel')) hints.tabRole = role;
       const tsn = el.getAttribute('data-target-selection-name');
       if (tsn?.startsWith('sfdc:RecordField.')) inField = true;
+      // A record form's field on a site page (issue #94): the name markSiteFields (sitePage.js) wrote on it.
+      const siteField = ON_SITE ? /^[A-Za-z]\w*\.[A-Za-z]\w*$/.exec(el.getAttribute('data-sftl-field') || '')?.[0] : null;
+      if (siteField && !inField) {
+        inField = true;
+        hints.selectionNames.push(`sfdc:RecordField.${siteField}`);
+      }
       // Lightning App Builder component ids, as in the page metadata: flexipage_fieldSection6,
       // flexipage_tab2Tab (tab flexipage_tab2), lst_dynamicRelatedList16, force_relatedListSingleContainer15.
       // A page deployed from metadata can use any identifier (dev org: sftl_tab_greetingTab, sftl_tabset), so

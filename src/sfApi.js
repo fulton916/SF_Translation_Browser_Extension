@@ -88,10 +88,11 @@ async function limited(session, work) {
   }
 }
 
-export function sfFetch(session, path) {
+/** GET. `language`: the labels' language, for the UI API only (the other REST calls answer in the user's own). */
+export function sfFetch(session, path, { language = null } = {}) {
   return limited(session, async (signal) => {
     const res = await fetch(`https://${session.host}${path}`, {
-      headers: { Authorization: `Bearer ${session.sid}`, Accept: 'application/json' },
+      headers: { Authorization: `Bearer ${session.sid}`, Accept: 'application/json', ...(language ? { 'Accept-Language': language.replace('_', '-') } : {}) },
       ...(signal ? { signal } : {}),
     });
     if (!res.ok) throw await sfErrorFrom(res, session);
@@ -175,7 +176,7 @@ const ORG_SOURCES = {
     what: 'Object names',
     load: (s) =>
       sfFetch(s, `/services/data/${API_VERSION}/sobjects`).then((r) =>
-        r.sobjects.map((o) => ({ name: o.name, label: o.label, labelPlural: o.labelPlural, custom: o.custom }))
+        r.sobjects.map((o) => ({ name: o.name, label: o.label, labelPlural: o.labelPlural, custom: o.custom, keyPrefix: o.keyPrefix }))
       ),
   },
   tabs: {
@@ -1043,6 +1044,25 @@ export function loadCompactLayoutLabels(session, objectName, { refresh = false, 
   return promise;
 }
 
+/** UI API layout (Compact) → { field: [label] }, as compactLayoutLabels. A label comes HTML-escaped ("Secteur d&#39;activité"). */
+export function uiLayoutLabels(layout) {
+  const out = {};
+  for (const item of (layout?.sections || []).flatMap((s) => s.layoutRows || []).flatMap((r) => r.layoutItems || [])) {
+    const name = item.layoutComponents?.length === 1 ? item.layoutComponents[0].apiName : null;
+    if (name && item.label) out[name] = [decodeXml(item.label)];
+  }
+  return out;
+}
+
+/** The highlights panel labels in `language`, for a site page shown in another language than the admin's (issue #94). Null when not read. */
+export function loadLayoutLabelsIn(session, objectName, language, recordTypeId = null) {
+  const type = recordTypeId ? `&recordTypeId=${recordTypeId}` : '';
+  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, false, () =>
+    sfFetch(session, `/services/data/${API_VERSION}/ui-api/layout/${objectName}?formFactor=Large&layoutTypes=Compact&modes=View${type}`, { language }).then(uiLayoutLabels)
+  ).catch(() => null);
+}
+const siteLayoutCache = new Map();
+
 // ---------- master-language labels (the Translation Workbench lists rows by them) ----------
 
 const XML_ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -1866,7 +1886,7 @@ export function checkUpsertResult(xml) {
 
 /** Forgets the describes, section names and prompts read for org `host`: a saved Workbench translation changes them. */
 export function forgetOrgCaches(host) {
-  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
+  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, siteLayoutCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
   for (const k of pathTranslationCache.keys()) if (k.startsWith(`${host}|`)) pathTranslationCache.delete(k);
   promptCache.delete(host); // keyed by host alone (loadPrompts)
   metadataTypeCache.delete(host); // keyed by host alone (metadataTypes)

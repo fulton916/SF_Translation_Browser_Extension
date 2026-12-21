@@ -619,10 +619,16 @@ Most of these show on Experience Cloud sites or in builders. This extension does
   - Works now: the right-click menu, Alt+Shift+T, **Check this page** and the report. They read the org as you, the
     admin, with your sign-in from the org's own `my.salesforce.com` address in the same Chrome. Not signed in there:
     the panel says to sign in. The site user's sign-in is never used.
-  - The panel's language ("Viewing in …") is your own Salesforce language, not the site's, so **Switch my language** is not offered there.
+  - The panel's language ("Viewing in …") is the language the site page is shown in, which can differ from your own. Object
+    names in the steps stay in your language, as Setup shows them. **Switch my language** is not offered there.
+  - Covered: custom labels, and field labels. The field is confirmed on an Aura site's record pages and in any record form of
+    a component (`lightning-record-view-form`, `lightning-record-edit-form`), on Aura and LWR sites. A field label a
+    component writes as plain text is found by its words ("Same text"), when the page address names the object: a record
+    page or an object's list.
   - A site page inside another website (an embedded chat window) is not looked up: open it in its own tab.
-  - Not done yet: matching by what the site page shows (which object or field a text belongs to), so a card says
-    "Same text" more often than on a Lightning page (#94).
+  - Not covered: text typed in Experience Builder (menus, headings, rich text), Salesforce CMS content, a plain-text field label
+    on a page whose address names no object, and picklist values, object names and tab names when the site is shown in
+    another language than yours.
   - Not covered: sites on the company's own domain (`help.company.com`) and Visualforce sites (`*.my.salesforce-sites.com`).
 - Some Setup component names in Translation Workbench vary slightly by org edition. The panel says
   which to pick; if it is missing in your dropdown, check the nearest match.
@@ -721,6 +727,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/reportImport.js` | Report: Import CSV: reads Excel's files, matches rows, groups the saves into Metadata API calls (unit tested) |
 | `src/orgIndex.js` | Org-wide search data: page layout sections, screen flows, buttons, field sets, Apex sharing reasons, workflow tasks (unit tested) |
 | `src/accessScope.js` | Hides rows the chosen language's users can't see: reads profiles, permission sets and layouts (unit tested) |
+| `src/sitePage.js` | What an Experience Cloud site page says about itself: its language, its object and record, and the fields in its record forms (unit tested) |
 | `src/hosts.js` | Salesforce org page and Experience Cloud site hosts in one list, for the toolbar, the report page, the right-click menu and the API host (unit tested) |
 | `src/dataConnectors.js` | Data Cloud data connector texts, read-only, for the lookup and the report (unit tested) |
 | `src/recordAlerts.js` | Record alert categories and templates, read-only, for the lookup and the report (unit tested) |

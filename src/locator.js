@@ -269,7 +269,8 @@ export function detectAreas(hints = {}) {
   if (has(/^one-app-nav-bar/)) areas.add('navTab');
   // The app name left of the nav items (h1.appName inside one-appnav, outside one-app-nav-bar).
   else if (has(/^one-appnav$/)) areas.add('appName');
-  if (has(/layout-section$/) && !has(/layout-item$/)) areas.add('layoutSection');
+  // community_layout-section is a site page's own grid, around everything on an LWR site page (issue #94).
+  if (has(/^(?!community_).*layout-section$/) && !has(/layout-item$/)) areas.add('layoutSection');
   // Aura record layout (Event Details, checked live): span < button < h3.slds-section__title < legend <
   // fieldset[data-aura-class="forcePageBlockSection ..."] < div.forcePageBlock. Fields are forcePageBlockItem.
   const aura = hints.auraClasses || [];

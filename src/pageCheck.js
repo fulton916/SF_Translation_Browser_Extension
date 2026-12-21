@@ -4,6 +4,7 @@
 // "Check this page" (issue #82): the texts every frame of a page shows (src/pageTexts.js), looked up a few at a
 // time with the same lookup as a right-click (background.js), one row per text. Pure, so it is unit tested.
 import { normalize, languageName, SOURCE, htmlLines, htmlToText } from './locator.js';
+import { siteOrgHost } from './hosts.js';
 
 /** Most texts one check looks up: a busy record page shows about 100, the busiest several hundred. */
 export const CHECK_LIMIT = 500;
@@ -116,7 +117,9 @@ export function textCache({ ttl = CHECK_CACHE_MS, max = 3000, now = () => Date.n
 export function pageScope(url) {
   try {
     const u = new URL(url);
-    return u.host + u.pathname.replace(/\/[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?(?=\/|$)/g, '');
+    // A site's record address names no object (/s/detail/<Id>, issue #94): the Id's first 3 characters tell it.
+    const kept = siteOrgHost(u.host) ? '/$1' : '';
+    return u.host + u.pathname.replace(/\/([a-zA-Z0-9]{3})[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?(?=\/|$)/g, kept);
   } catch {
     return String(url || '');
   }
