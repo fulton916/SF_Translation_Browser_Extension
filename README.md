@@ -30,7 +30,8 @@ pages with fades, and the scroll to the row is added: the extension goes straigh
 4. Click **Load unpacked** and pick the `SF-Translation-Locator` folder (the one that holds `manifest.json`).
    "Manifest file is missing" means you picked the folder above it.
 5. Pin the extension: puzzle-piece menu → **SF Translation Locator** (a grey letter icon). Clicking it
-   opens a menu: **Check this page**, **Missing translations report** and **Test log**.
+   opens a menu: **Check this page**, **Missing translations report** and **Test log**. **Turn on for Experience
+   Cloud sites** is there too until you use it. It is optional: Chrome then asks for access to `my.site.com` pages.
 6. Reload any open Salesforce tabs.
 7. In Salesforce, highlight a word, right-click, and choose **Find Salesforce translation for "..."**.
    With nothing highlighted, right-click the text and choose **Find Salesforce translation for this text**,
@@ -613,7 +614,8 @@ Most of these show on Experience Cloud sites or in builders. This extension does
   - Works now: the right-click menu, Alt+Shift+T, **Check this page** and the report. They read the org as you, the
     admin, with your sign-in from the org's own `my.salesforce.com` address in the same Chrome. Not signed in there:
     the panel says to sign in. The site user's sign-in is never used.
-  - The panel's language ("Viewing in …") is your own Salesforce language, not the site's.
+  - The panel's language ("Viewing in …") is your own Salesforce language, not the site's, so **Switch my language** is not offered there.
+  - A site page inside another website (an embedded chat window) is not looked up: open it in its own tab.
   - Not done yet: matching by what the site page shows (which object or field a text belongs to), so a card says
     "Same text" more often than on a Lightning page (#94).
   - Not covered: sites on the company's own domain (`help.company.com`) and Visualforce sites (`*.my.salesforce-sites.com`).

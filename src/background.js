@@ -13,7 +13,7 @@ import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
-import { ORG_PAGES as SF_PAGES, SITE_PAGES, orgOrigin } from './hosts.js';
+import { ORG_PAGES as SF_PAGES, SITE_PAGES, orgOrigin, siteOrgHost } from './hosts.js';
 import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
 import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
 
@@ -64,6 +64,8 @@ async function syncSites() {
   else if (on) await chrome.scripting.registerContentScripts([script]);
   else if (registered) await chrome.scripting.unregisterContentScripts({ ids: [SITE_SCRIPT_ID] });
   if (on === registered) return;
+  // A check of a site page that still runs: stop it, and show nothing.
+  if (!on) for (const run of pageChecks.values()) if (run.site) Object.assign(run, { cancelled: true, replaced: true });
   // Site pages that are open now, without a reload. Turned off, their addresses cannot be read any more, so every tab
   // is told and only the scripts on site pages act on it.
   const tabs = await chrome.tabs.query(on ? { url: SITE_PAGES } : {});
@@ -167,6 +169,12 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 });
 
 async function findTranslation(tab, frameId, selectionText, frameUrl) {
+  // A site page in a frame of another website (an embedded chat window): the panel cannot show on that website, and its
+  // address (hidden for a right-click) names no org. Say so in the frame itself.
+  if (!orgOrigin(tab.url)) {
+    await sendToFrame(tab.id, frameId, { type: 'sftl:notice', text: 'This Salesforce page is inside another website. Open it in its own tab, then try again.' });
+    return;
+  }
   const target = (await sendToFrame(tab.id, frameId, { type: 'sftl:getTarget' })) || {};
   const text = (selectionText || target.text || '').trim();
 
@@ -485,7 +493,7 @@ async function collectFrames(tabId) {
 
 async function checkPage(tab) {
   const tabId = tab.id;
-  const run = { cancelled: false, replaced: false };
+  const run = { cancelled: false, replaced: false, site: !!siteOrgHost(new URL(tab.url).hostname) };
   // A second click while one runs: the first one stops and shows nothing.
   const previous = pageChecks.get(tabId);
   if (previous) Object.assign(previous, { cancelled: true, replaced: true });

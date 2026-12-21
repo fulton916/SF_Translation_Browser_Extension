@@ -32,6 +32,8 @@ export async function getSession(pageUrl) {
   if (siteOrg) return siteSession(pageUrl, siteOrg);
   const pageSid = await chrome.cookies.get({ url: `https://${hostname}`, name: 'sid' });
   if (!pageSid) {
+    // Also the report opened from a site page: its tab is no Salesforce page to log in to, so the address is named.
+    if (hostname.endsWith('.my.salesforce.com')) throw new SfError(401, signInFirst(hostname));
     throw new SfError(401, 'No Salesforce session found in this tab. Log in, reload the page, and try again.');
   }
   if (hostname.endsWith('.my.salesforce.com')) return { host: hostname, sid: pageSid.value };

@@ -11,7 +11,7 @@ import { ORG_PAGES, SITE_PAGES } from '../src/hosts.js';
 const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const SITE_TAB = { id: 5, url: 'https://demo.my.site.com/s/', index: 2 };
 const ORG_TAB = { id: 6, url: 'https://demo.my.salesforce.com/', index: 0 };
-const on = { installed: [], startup: [], added: [], removed: [], message: [] };
+const on = { clicked: [], installed: [], startup: [], added: [], removed: [], message: [] };
 const event = (list = []) => ({ addListener: (fn) => list.push(fn) });
 const area = () => {
   const data = {};
@@ -27,6 +27,7 @@ let menus = {};
 let sent = [];
 let injected = [];
 let opened = [];
+let collect = async () => [];
 
 before(async () => {
   globalThis.self ??= { addEventListener: () => {} };
@@ -37,7 +38,7 @@ before(async () => {
     alarms: { onAlarm: event(), get: async () => null, create: () => {}, clear: async () => {} },
     permissions: { onAdded: event(on.added), onRemoved: event(on.removed), contains: async ({ origins }) => (assert.deepEqual(origins, SITE_PAGES), granted) },
     contextMenus: {
-      onClicked: event(),
+      onClicked: event(on.clicked),
       removeAll: (done) => ((menus = {}), done()),
       create: ({ id, documentUrlPatterns }, done) => ((menus[id] = documentUrlPatterns), done()),
       update: (id, { documentUrlPatterns }, done) => {
@@ -60,7 +61,7 @@ before(async () => {
       },
       updateContentScripts: async ([s]) => (scripts = scripts.map((x) => (x.id === s.id ? s : x))),
       unregisterContentScripts: async ({ ids }) => (scripts = scripts.filter((s) => !ids.includes(s.id))),
-      executeScript: async ({ target }) => void injected.push(target.tabId),
+      executeScript: async (o) => (injected.push(o.target.tabId), o.func ? collect() : undefined),
     },
   };
   globalThis.fetch = async () => {
@@ -134,4 +135,28 @@ test('sites: Go to translation from a site page opens the org, not the site', as
   });
   assert.equal(reply.ok, true);
   assert.equal(new URL(opened[0]).origin, 'https://demo.my.salesforce.com');
+});
+
+test('sites: a site page inside another website says so in its own frame, and looks nothing up', async () => {
+  for (const fn of on.clicked) fn({ menuItemId: 'sftl-element', frameId: 3, frameUrl: SITE_TAB.url }, { id: 8 }); // Chrome hides tab.url here
+  for (const fn of on.message) fn({ type: 'sftl:shortcut' }, { tab: { id: 9, url: 'https://www.example.com/' }, frameId: 3, url: SITE_TAB.url }, () => {}); // and not here
+  await settle();
+  assert.deepEqual(sent.map(([id, m]) => [id, m.type]), [[8, 'sftl:notice'], [9, 'sftl:notice']]);
+  assert.match(sent[0][1].text, /inside another website/);
+});
+
+test('sites: taking the permission away stops a check of a site page that still runs', async () => {
+  granted = true;
+  await fire(on.installed);
+  let finish;
+  collect = () => new Promise((r) => (finish = () => r([{ frameId: 0, result: { url: SITE_TAB.url, texts: [] } }])));
+  chrome.tabs.get = async (id) => ({ id, title: 'Site' });
+  for (const fn of on.message) fn({ type: 'sftl:checkPage' }, { tab: SITE_TAB, url: SITE_TAB.url }, () => {});
+  await settle();
+  granted = false;
+  await fire(on.removed);
+  sent = [];
+  finish();
+  await settle();
+  assert.deepEqual(sent, [], 'its result is not shown');
 });

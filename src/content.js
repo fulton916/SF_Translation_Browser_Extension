@@ -104,6 +104,9 @@
     } else if (msg?.type === 'sftl:showPanel') {
       if (window.top === window && !sitesOff) renderPanel(msg.payload); // a lookup can end after the sites were turned off
       sendResponse({ ok: true });
+    } else if (msg?.type === 'sftl:notice') {
+      toast(msg.text, true, false);
+      sendResponse({ ok: true });
     } else if (msg?.type === 'sftl:sites' && ON_SITE) {
       sitesOff = !msg.on;
       if (sitesOff && host) {
@@ -1225,8 +1228,9 @@
 
   // ---------- the user's own Salesforce language (issue #46) ----------
 
-  /** "Switch my language": a picker and Switch back. Saves the signed-in user's own language, then reloads the page. */
+  /** "Switch my language": a picker and Switch back. Saves the signed-in user's own language, then reloads the page. Not on a site page: that shows the site user's language. */
   function myLanguage() {
+    if (ON_SITE) return '';
     const wrap = el('div', 'my-lang');
     const b = button('Switch my language', 'link', 'View Salesforce in another language, then switch back', () => {
       const open = wrap.querySelector('.editor');
