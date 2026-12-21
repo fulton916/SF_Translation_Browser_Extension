@@ -706,13 +706,17 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   let validationTranslations = null;
   if (org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
     const names = [...new Set([...liveDescribes.map((d) => d.name), pageComponent?.child?.childSObject].filter(Boolean))].slice(0, 4);
-    const [masters, sections] = await Promise.all([
+    // An error message: under a field, the field's object; in the error popup of a failed save (top of the page,
+    // issue #83), which names no object, every object in play.
+    const errorObjects = hints.errorPopover === 'body' ? objects : hints.fieldPart === 'error' ? objects.slice(0, 1) : [];
+    const [masters, sections, errorTranslations] = await Promise.all([
       Promise.all(names.map((n) => loadMasterDescribe(session, n, org.defaultLanguage))),
-      (areas.has('layoutSection') || hints.fieldPart === 'error') && objects[0] ? loadObjectTranslation(session, objects[0], org.userLanguage) : null,
+      areas.has('layoutSection') && objects[0] ? loadObjectTranslation(session, objects[0], org.userLanguage) : null,
+      Promise.all(errorObjects.map((o) => loadObjectTranslation(session, o, org.userLanguage))),
     ]);
     masterDescribes = Object.fromEntries(names.map((n, i) => [n, masters[i]]).filter(([, m]) => m));
     sectionTranslations = sections?.sections || null;
-    validationTranslations = sections?.validationRules || null;
+    validationTranslations = errorObjects.flatMap((o, i) => errorTranslations[i].validationRules.map((v) => ({ ...v, object: o })));
   }
   // Lookup filter messages (issue #17): the filters of the lookup fields of the objects in play (describe marks
   // them), and viewing another language their translations (each object's CustomObjectTranslation, cached).

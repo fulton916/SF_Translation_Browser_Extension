@@ -162,8 +162,8 @@ const ORG_SOURCES = {
   },
   validationRules: {
     what: 'Validation messages',
-    // ErrorDisplayField: the field the message shows under (empty: top of the page). A translated message
-    // is never in ErrorMessage, so the field is what ties a message under a field to its rules.
+    // ErrorDisplayField: the field the message shows under ("Top of Page" when it
+    // shows at the top). A translated message is never in ErrorMessage: its object's CustomObjectTranslation has it.
     // Without that column (older API, other access): the rules without it.
     load: (s) => {
       const q = (cols) => queryAll(s, `SELECT Id, ValidationName, ErrorMessage, ${cols}NamespacePrefix, EntityDefinition.QualifiedApiName FROM ValidationRule WHERE Active = true`, { tooling: true });

@@ -342,14 +342,17 @@
 
   // The title of the dialog the element is in ("Add Opportunity Team Members", "New Demo Part"): it names
   // the object. A picklist's options open in a popup outside the dialog (a[role=option] <
-  // div[data-aura-class=uiPopupTarget]), so for a popup the open dialog on top is used.
+  // div[data-aura-class=uiPopupTarget]), so for a popup the open dialog on top is used. The error popup of a failed
+  // save is a role=dialog of its own, outside the form (dev org: div.forceFormPageError.slds-popover_error in
+  // div.uiContainerManager), and its heading names no object: the form on top is used too (#83).
   function dialogTitle(path) {
     const titleOf = (d) => (d?.querySelector?.('h1, h2')?.innerText || '').trim().slice(0, 200) || null;
     const inPath = path.find((el) => el.getAttribute('role') === 'dialog');
-    if (inPath) return titleOf(inPath);
+    const isErrorPopup = (d) => /\b(slds-popover_error|forcePageError|forceFormPageError)\b/.test(typeof d.className === 'string' ? d.className : '');
+    if (inPath && !isErrorPopup(inPath)) return titleOf(inPath);
     const inPopup = path.some((el) => el.getAttribute('role') === 'listbox' || /\buiPopupTarget\b/.test(el.getAttribute('data-aura-class') || ''));
-    if (!inPopup) return null;
-    const open = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.getClientRects().length && titleOf(d));
+    if (!inPopup && !inPath) return null;
+    const open = [...document.querySelectorAll('[role="dialog"]')].filter((d) => !isErrorPopup(d) && d.getClientRects().length && titleOf(d));
     return titleOf(open[open.length - 1]);
   }
 
