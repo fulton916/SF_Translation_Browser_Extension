@@ -165,8 +165,9 @@ export function matchType(needle, candidate) {
   if (c === needle) return 'exact';
   // A short highlight ("old") only matches whole words: inside other words ("gold") it is noise (R-02).
   if (needle.length >= 3 && (needle.length >= 5 ? c.includes(needle) : wordContains(c, needle))) return 'partial';
-  // Selected text contains the candidate, e.g. "Edit Industry" contains "Industry".
-  if (c.length >= 4 && c.length / needle.length >= 0.4 && wordContains(needle, c)) return 'partial';
+  // Selected text contains the candidate, e.g. "Edit Industry" contains "Industry". 4 characters or more, so "New"
+  // is not found; Chinese and Japanese words are often 2 or 3 characters (客户, 取引先), so 2 there (issue #115).
+  if (c.length >= (HAN_KANA.test(c) ? 2 : 4) && c.length / needle.length >= 0.4 && wordContains(needle, c)) return 'partial';
   return null;
 }
 
@@ -178,12 +179,30 @@ function labelMatch(needle, value) {
   return mt === 'partial' && URL_VALUE.test(String(value ?? '').trim()) ? null : mt;
 }
 
+// Chinese, Japanese and Thai are written with no spaces between words. A Chinese or Japanese label matches anywhere
+// in a text. A Thai one must start and end where a word does: "งาน" (task) is not in "รายงาน" (report) (issue #115).
+const HAN_KANA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const THAI = /\p{Script=Thai}/u;
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+const thaiWords = new Intl.Segmenter('th', { granularity: 'word' });
+// normalize() splits the vowel sara am (U+0E33) in two, and the word splitter knows it only whole.
+const joinSaraAm = (s) => s.replaceAll('\u0E4D\u0E32', '\u0E33');
+
 function wordContains(haystack, word) {
+  if (HAN_KANA.test(word)) return haystack.includes(word);
+  const thai = THAI.test(word);
+  const text = thai ? joinSaraAm(haystack) : haystack;
+  const find = thai ? joinSaraAm(word) : word;
+  let edges = null; // where Thai words start and end, read only when the text holds the label
+  // A letter of a script without spaces next to a Latin word ends it: "Accountの編集".
+  const inWord = (ch) => /[\p{L}\p{M}\p{N}]/u.test(ch) && !NO_SPACES.test(ch);
   // Every occurrence: "gold old" holds the word "old" at its second one.
-  for (let i = haystack.indexOf(word); i >= 0; i = haystack.indexOf(word, i + 1)) {
-    const before = i === 0 ? ' ' : haystack[i - 1];
-    const after = i + word.length >= haystack.length ? ' ' : haystack[i + word.length];
-    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
+  for (let i = text.indexOf(find); i >= 0; i = text.indexOf(find, i + 1)) {
+    const end = i + find.length;
+    if (thai) {
+      edges ||= new Set([...Array.from(thaiWords.segment(text), (s) => s.index), text.length]);
+      if (edges.has(i) && edges.has(end)) return true;
+    } else if (!inWord(text[i - 1] || ' ') && !inWord(text[end] || ' ')) return true;
   }
   return false;
 }
@@ -232,15 +251,14 @@ export function contextObjects(urls, hints = {}) {
  * A New form for a record type ends with the record type after a colon ("New Lead: Account Lead"; French
  * "Créer : Piste : Account Lead", checked live): a label found only in that last part is skipped first,
  * so a record type name never names the object (issue #93: "Account" there picked an object labeled Account).
- * Chinese and Japanese titles have no spaces between words, so their labels match anywhere in the title.
+ * Chinese, Japanese and Thai titles have no spaces between words: wordContains finds their labels.
  * On a tie the standard or custom object wins over a Data Cloud object with the same label (one can be
  * labeled "Account").
  */
-const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const DATA_CLOUD = /__(dlm|dll|dmo)$/;
 export function objectFromTitle(title, objects = []) {
-  const words = (s) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const has = (text, n) => (NO_SPACES.test(n) ? text.includes(n) : text.includes(` ${n} `));
+  const words = (s) => normalize(s).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+  const has = (text, n) => wordContains(text, n);
   const parts = String(title ?? '').normalize('NFKC').split(':');
   const whole = ` ${words(parts.join(' '))} `;
   const head = ` ${words(parts.slice(0, -1).join(' '))} `;
@@ -3739,7 +3757,8 @@ function fieldsNamedInButton(org, needle, describes, record) {
   const own = record?.object ? describes.filter((d) => d.name === record.object) : [];
   const hits = (own.length ? own : describes).flatMap((d) =>
     (d.fields || [])
-      .map((f) => ({ d, f, l: displayLabels(d, f).map(normalize).filter((l) => l.length >= 3 && wordContains(needle, l)) }))
+      // 2 characters or more for Chinese and Japanese, as in matchType: 阶段 (Stage) is a whole word (issue #115).
+      .map((f) => ({ d, f, l: displayLabels(d, f).map(normalize).filter((l) => l.length >= (HAN_KANA.test(l) ? 2 : 3) && wordContains(needle, l)) }))
       .filter((x) => x.l.length)
   );
   const onPath = hits.filter(({ d, f }) => pathsForRecord(org.paths, d.name, record).some((p) => p.SobjectProcessField === f.name));

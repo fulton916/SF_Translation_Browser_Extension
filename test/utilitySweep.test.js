@@ -25,6 +25,17 @@ test('objectFromTitle: a dialog title names its object, the longest label wins',
   assert.equal(objectFromTitle('Edit Example Deal 42', objects), null);
 });
 
+test('objectFromTitle: a Thai title names its object, tone marks count (issue #115)', () => {
+  const th = [{ name: 'Contact', label: 'ผู้ติดต่อ', labelPlural: 'ผู้ติดต่อ' }, { name: 'Horse__c', label: 'ม้า', labelPlural: 'ม้า' }];
+  assert.equal(objectFromTitle('สร้างผู้ติดต่อใหม่', th), 'Contact');
+  assert.equal(objectFromTitle('ม้าใหม่', th), 'Horse__c');
+  assert.equal(objectFromTitle('ม่าใหม่', th), null);
+  const task = [{ name: 'Task', label: 'งาน', labelPlural: 'งาน' }];
+  assert.equal(objectFromTitle('แก้ไขรายงาน', task), null);
+  assert.equal(objectFromTitle('สร้างงานใหม่', task), 'Task');
+  assert.equal(objectFromTitle('Accountの編集', [{ name: 'Account', label: 'Account' }]), 'Account');
+});
+
 test('objectFromTitle: a record type after the colon never names the object (issue #93)', () => {
   // Lead record type "Account Lead": a Data Cloud object is labeled "Account" in every language.
   const en = [

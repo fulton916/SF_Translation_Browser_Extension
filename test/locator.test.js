@@ -78,6 +78,45 @@ test('matchType: exact, partial, word-boundary', () => {
   assert.equal(matchType('industrysector', 'Industry'), null);
 });
 
+test('matchType: Chinese, Japanese and Thai need no spaces around a label (issue #115)', () => {
+  const m = (text, label) => matchType(normalize(text), label);
+  // The text holds the label.
+  assert.equal(m('编辑客户名称', '客户名称'), 'partial');
+  assert.equal(m('新規取引先責任者', '取引先責任者'), 'partial');
+  assert.equal(m('ลูกค้าเป้าหมายใหม่', 'ลูกค้าเป้าหมาย'), 'partial');
+  assert.equal(m('แก้ไขชื่อบัญชี', 'ชื่อบัญชี'), 'partial');
+  // The label holds a short highlight (3 or 4 characters).
+  assert.equal(m('责任者', '取引先責任者'), null);
+  assert.equal(m('責任者', '取引先責任者'), 'partial');
+  assert.equal(m('บัญชี', 'ชื่อบัญชี'), 'partial');
+  // A 2 or 3 character Chinese or Japanese word is found; one character, or a small share of a long text, is not.
+  assert.equal(m('新建客户', '客户'), 'partial');
+  assert.equal(m('新建联系人', '联系人'), 'partial');
+  assert.equal(m('新規取引先', '取引先'), 'partial');
+  assert.equal(m('新建客户', '新'), null);
+  assert.equal(m('请在保存之前检查客户', '客户'), null);
+  // Thai letters spell words as Latin ones do: under 4 characters is not found inside a longer text.
+  assert.equal(m('แก้ไขชื่อ', 'ชื'), null);
+  // Thai: the label must be a word of the text, not a piece of one (report, employee hold the letters of "task").
+  assert.equal(m('บัญ', 'ชื่อบัญชี'), null);
+  assert.equal(matchType(normalize('พนักงานใหม่'), 'งาน'), null);
+  // The vowel sara am, which normalize() splits, still splits into words.
+  assert.equal(m('แก้ไขจำนวนเงิน', 'จำนวนเงิน'), 'partial');
+  // A Latin label written against Japanese or Chinese text.
+  assert.equal(m('Accountの編集', 'Account'), 'partial');
+  assert.equal(m('编辑Account', 'Account'), 'partial');
+  // A different tone mark is a different word, and a Latin word still needs its own boundaries.
+  assert.equal(m('ม่าม่า', 'ม้าม้า'), null);
+  assert.equal(m('example gold text', 'old'), null);
+});
+
+test('custom label value inside a Japanese text is found (issue #115)', () => {
+  const label = { Id: '101000000000009', Name: 'Example_Contact', MasterLabel: 'Contact', NamespacePrefix: null, Value: '取引先責任者', Language: 'ja' };
+  const out = locate({ text: '新規取引先責任者', org: { userLanguage: 'ja', defaultLanguage: 'ja', customLabels: [label] }, describes: [] });
+  const r = out.results.find((x) => x.title === 'Custom label Example_Contact');
+  assert.equal(r?.confidence, 'partial');
+});
+
 test('custom label master value → Custom Labels with deep link', () => {
   const r = first('Welcome to the portal');
   assert.equal(r.source, SOURCE.CUSTOM_LABEL);
