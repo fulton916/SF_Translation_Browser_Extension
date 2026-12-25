@@ -202,11 +202,15 @@ const OBJECT_URL_PATTERNS = [
   /\/lightning\/setup\/ObjectManager\/([A-Za-z0-9_]+)\//,
 ];
 
+// A record Id is 15 or 18 letters and digits and always holds a digit. Object names that long (ServiceAppointment,
+// ProductCategory) hold none (issue #103).
+const RECORD_ID = /^(?=.*\d)([a-zA-Z0-9]{15}|[a-zA-Z0-9]{18})$/;
+
 /** Object API names relevant to the click, most specific first. */
 export function contextObjects(urls, hints = {}) {
   const out = [];
   const push = (o) => {
-    if (o && /^[A-Za-z][A-Za-z0-9_]*$/.test(o) && !/^[a-zA-Z0-9]{15,18}$/.test(o) && !out.includes(o)) out.push(o);
+    if (o && /^[A-Za-z][A-Za-z0-9_]*$/.test(o) && !RECORD_ID.test(o) && !out.includes(o)) out.push(o);
   };
   for (const sn of hints.selectionNames || []) push(parseSelectionName(sn)?.object);
   for (const o of hints.objectApiNames || []) push(o);
