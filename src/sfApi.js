@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { PAGE_COMPONENT_KINDS, namespaceOf, personContactField } from './locator.js';
+import { PAGE_COMPONENT_KINDS, personContactField } from './locator.js';
+import { namespaceOf, ownRows, ownWhere, plainName, qualify } from './ownNamespace.js';
 import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
 import { workbenchLimit } from './workbenchLimits.js';
 import { siteOrgHost } from './hosts.js';
@@ -166,11 +167,43 @@ export function stripAttributes(r) {
   return rest;
 }
 
+const namespaceCache = new Map();
+
+/**
+ * The org's own namespace (Setup → Package Manager), or null: most orgs have none. Items with this prefix are the
+ * org's own, not a package's (issue #116, ownNamespace.js). Read once per org and kept 5 minutes, as other org data. A
+ * failed read gives null and is not kept: the org default language, of the same object, then has its own warning.
+ */
+export function loadOwnNamespace(session, { refresh = false } = {}) {
+  const hit = namespaceCache.get(session.host);
+  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const promise = queryAll(session, 'SELECT NamespacePrefix FROM Organization').then(
+    (r) => (/^[A-Za-z][A-Za-z0-9_]*$/.test(r[0]?.NamespacePrefix || '') ? r[0].NamespacePrefix : null),
+    (e) => {
+      if (namespaceCache.get(session.host)?.promise === promise) namespaceCache.delete(session.host);
+      if (e?.status === 401 || session.signal?.aborted) throw e;
+      return null;
+    }
+  );
+  namespaceCache.set(session.host, { at: Date.now(), promise });
+  return promise;
+}
+
+/**
+ * Query rows (or their promise) with the org's own ones as in an org without a namespace (ownNamespace.js ownRows).
+ * The namespace is read only when a row has one.
+ */
+export async function asOwn(session, rows, name = null) {
+  const list = await rows;
+  return list?.some((r) => r?.NamespacePrefix) ? ownRows(list, await loadOwnNamespace(session), name) : list;
+}
+
 // Each source loads independently; one failure (e.g. no Tooling access) only adds a warning.
 const ORG_SOURCES = {
+  namespace: { what: 'Org namespace', load: (s) => loadOwnNamespace(s) },
   customLabels: {
     what: 'Custom labels',
-    load: (s) => queryAll(s, 'SELECT Id, Name, MasterLabel, NamespacePrefix, Value, Language FROM ExternalString', { tooling: true }),
+    load: (s) => asOwn(s, queryAll(s, 'SELECT Id, Name, MasterLabel, NamespacePrefix, Value, Language FROM ExternalString', { tooling: true })),
   },
   objects: {
     what: 'Object names',
@@ -185,7 +218,7 @@ const ORG_SOURCES = {
   },
   apps: {
     what: 'Apps',
-    load: (s) => queryAll(s, 'SELECT Label, Name, NamespacePrefix, Type FROM AppMenuItem'),
+    load: (s) => asOwn(s, queryAll(s, 'SELECT Label, Name, NamespacePrefix, Type FROM AppMenuItem'), 'Name'),
   },
   validationRules: {
     what: 'Validation messages',
@@ -194,7 +227,7 @@ const ORG_SOURCES = {
     // Without that column (older API, other access): the rules without it.
     load: (s) => {
       const q = (cols) => queryAll(s, `SELECT Id, ValidationName, ErrorMessage, ${cols}NamespacePrefix, EntityDefinition.QualifiedApiName FROM ValidationRule WHERE Active = true`, { tooling: true });
-      return q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : q('')));
+      return asOwn(s, q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : q(''))), 'ValidationName');
     },
   },
   // Path "Guidance for Success" (rich text HTML, one row per step) and the paths they belong to.
@@ -525,10 +558,10 @@ export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
   const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+)$/.exec(appEntry?.bar || '');
   if (!m) return Promise.resolve(null);
   const [, ns, name] = m;
-  const where = `DeveloperName = '${name}' AND NamespacePrefix = ${ns ? `'${ns}'` : 'null'}`;
-  return cached(utilityBarCache, `${session.host}|${appEntry.bar}`, refresh, () =>
-    queryAll(session, `SELECT DeveloperName, MasterLabel, Metadata FROM FlexiPage WHERE ${where} LIMIT 1`, { tooling: true })
-  ).then((rows) => (rows[0] ? { app: appEntry.app, page: rows[0].MasterLabel || rows[0].DeveloperName, current: appEntry.current, items: utilityItems(rows[0]) } : null));
+  return cached(utilityBarCache, `${session.host}|${appEntry.bar}`, refresh, async () => {
+    const where = `DeveloperName = '${name}' AND ${ns ? `NamespacePrefix = '${ns}'` : ownWhere(await loadOwnNamespace(session))}`;
+    return queryAll(session, `SELECT DeveloperName, MasterLabel, Metadata FROM FlexiPage WHERE ${where} LIMIT 1`, { tooling: true });
+  }).then((rows) => (rows[0] ? { app: appEntry.app, page: rows[0].MasterLabel || rows[0].DeveloperName, current: appEntry.current, items: utilityItems(rows[0]) } : null));
 }
 
 const metricCache = new Map();
@@ -570,7 +603,12 @@ const metricTranslationCache = new Map();
 export function loadPipelineMetricTranslations(session, language, { refresh = false } = {}) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
   return cached(metricTranslationCache, `${session.host}|${language}`, refresh, () =>
-    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type><s:fullNames>${language}</s:fullNames></s:readMetadata>`).then(parsePipelineMetricTranslations)
+    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type><s:fullNames>${language}</s:fullNames></s:readMetadata>`).then(async (xml) => {
+      // The metrics' rows name them without the org's own namespace (loadPipelineMetrics).
+      const list = parsePipelineMetricTranslations(xml);
+      const own = list.some((t) => t.name.includes('__')) ? await loadOwnNamespace(session) : null;
+      return list.map((t) => ({ ...t, name: plainName(t.name, own) }));
+    })
   );
 }
 
@@ -644,7 +682,7 @@ export function loadTimelines(session, { refresh = false } = {}) {
     throw e;
   };
   return cached(timelineCache, session.host, refresh, async () => {
-    const definitions = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, BaseObject, IsActive, NamespacePrefix FROM TimelineObjectDefinition').catch(none);
+    const definitions = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, BaseObject, IsActive, NamespacePrefix FROM TimelineObjectDefinition').catch(none));
     if (!definitions.length) return [];
     // Setups read but their translations refused: an error (the caller warns), not every name untranslated.
     const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM TimelineObjectDefinitionLocalization');
@@ -676,7 +714,7 @@ export function loadSpecTypes(session, { refresh = false } = {}) {
     throw e;
   };
   return cached(specTypeCache, session.host, refresh, async () => {
-    const types = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM ProductSpecificationType').catch(none);
+    const types = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM ProductSpecificationType').catch(none));
     if (!types.length) return [];
     // Types read but their translations refused: an error (the caller warns), not every name untranslated.
     const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ProductSpecificationTypeLocalization');
@@ -719,10 +757,10 @@ export function loadVerificationFields(session, { refresh = false } = {}) {
     throw e;
   };
   return cached(verificationCache, session.host, refresh, async () => {
-    const fields = await queryAll(
+    const fields = await asOwn(session, queryAll(
       session,
       'SELECT Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldName, FieldType, IsActive, NamespacePrefix, IdentityVerificationProcDtl.MasterLabel, IdentityVerificationProcDtl.ObjectName, IdentityVerificationProcDtl.IdentityVerificationProcDef.MasterLabel FROM IdentityVerificationProcFld'
-    ).catch(none);
+    ).catch(none));
     if (!fields.length) return [];
     // Fields read but their translations refused: an error (the caller warns), not every label untranslated.
     const local = fields.some((f) => f.CustomFieldLabel) ? await queryAll(session, 'SELECT ParentId, Language, Value FROM IdentityVerificationProcFldLocalization') : [];
@@ -755,10 +793,10 @@ export function loadExplanationTemplates(session, { refresh = false } = {}) {
     throw e;
   };
   return cached(explanationCache, session.host, refresh, async () => {
-    const templates = await queryAll(
+    const templates = await asOwn(session, queryAll(
       session,
       'SELECT Id, DeveloperName, MasterLabel, Message, ResultType, ExpressionSetStepType, EmtUsageType, IsDefault, NamespacePrefix FROM ExplainabilityMsgTemplate'
-    ).catch(none);
+    ).catch(none));
     if (!templates.length) return [];
     // Templates read but their translations refused: an error (the caller warns), not every message untranslated.
     const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ExplainabilityMsgTemplateLocalization');
@@ -804,7 +842,7 @@ export function loadPrompts(session, { refresh = false } = {}) {
     throw e;
   };
   return cached(promptCache, session.host, refresh, async () => {
-    const prompts = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none);
+    const prompts = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none), 'DeveloperName');
     if (!prompts.length) return [];
     const [versions, local] = await Promise.all([
       // MasterLabel names the version for the panel's Edit (issue #15). An org that refuses the column still gets its
@@ -866,7 +904,8 @@ export function loadFlowScreens(session, flowName) {
   const [, ns, dev] = m;
   const promise = (async () => {
     // No namespace: the org's own flow, not a packaged flow with the same DeveloperName.
-    const def = (await queryAll(session, `SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND NamespacePrefix = ${ns ? `'${ns}'` : 'null'} LIMIT 1`, { tooling: true }))[0];
+    const own = await loadOwnNamespace(session);
+    const def = (await queryAll(session, `SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND ${ns ? `NamespacePrefix = '${ns}'` : ownWhere(own)} LIMIT 1`, { tooling: true }))[0];
     const id = def?.ActiveVersionId || def?.LatestVersionId;
     if (!/^[a-zA-Z0-9]{15,18}$/.test(id || '')) return null;
     const v = (await queryAll(session, `SELECT MasterLabel, VersionNumber, Metadata FROM Flow WHERE Id = '${id}'`, { tooling: true }))[0];
@@ -874,7 +913,7 @@ export function loadFlowScreens(session, flowName) {
     if (!flow) return null;
     return {
       ...flow,
-      name: flowName,
+      name: ns ? flowName : qualify(flowName, own),
       label: def.MasterLabel || v.MasterLabel || flowName,
       // The version's own label (Translation Workbench → Version Name), apart from the flow's.
       versionLabel: flow.label,
@@ -985,7 +1024,10 @@ export function loadValueSet(session, objectName, fieldName) {
     const vsNs = namespaceOf(name);
     const dn = vsNs ? name.slice(vsNs.length + 2) : name;
     const gvs = await queryAll(session, `SELECT MasterLabel, NamespacePrefix FROM GlobalValueSet WHERE DeveloperName = '${dn}' LIMIT 1`, { tooling: true }).catch(() => []);
-    return { name, label: gvs[0]?.MasterLabel || name, namespace: gvs[0]?.NamespacePrefix || vsNs || null };
+    const setNs = gvs[0]?.NamespacePrefix || vsNs || null;
+    const own = setNs ? await loadOwnNamespace(session) : null;
+    const isOwn = !!own && setNs === own;
+    return { name: isOwn ? qualify(name, own) : name, label: gvs[0]?.MasterLabel || name, namespace: isOwn ? null : setNs };
   })().catch(() => null);
   valueSetCache.set(key, { at: Date.now(), promise });
   return promise;

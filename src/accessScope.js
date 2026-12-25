@@ -15,8 +15,9 @@
 // record types they cannot create with, so every layout the profile assigns for the object counts. For the same
 // reason a record type's name shows to everyone who can read the object. Permission sets assign no layouts.
 
-import { queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks } from './sfApi.js';
+import { loadOwnNamespace, queryAll, soapCall, escapeXml, xmlBlocks, xmlValue, dropBlocks } from './sfApi.js';
 import { plainReadError } from './readErrors.js';
+import { ownRows, ownWhere, plainName, qualify, qualifyFullName } from './ownNamespace.js';
 import { ITEM_TYPE, metadataRecords } from './report.js';
 import { layoutName, LAYOUT_OBJECTS } from './orgIndex.js';
 
@@ -39,10 +40,10 @@ const chunks = (list, size = IN_CHUNK) => {
 const id15 = (id) => String(id || '').slice(0, 15);
 // Layout tables listed under another object: orgIndex.js LAYOUT_OBJECTS, and person account layouts under Account.
 const TABLE_OBJECTS = { ...LAYOUT_OBJECTS, PersonAccount: 'Account' };
-/** A Layout fullName → { object, layout }, with the tables above under their object. */
-const layoutKey = (fullName) => {
+/** A Layout fullName → { object, layout }, with the tables above under their object, and an own layout without the org's namespace. */
+const layoutKey = (fullName, own) => {
   const n = layoutName(fullName);
-  return n && { object: TABLE_OBJECTS[n.object] || n.object, layout: n.layout };
+  return n && { object: TABLE_OBJECTS[n.object] || n.object, layout: plainName(n.layout, own) };
 };
 /** `soql(a, b)` for every chunk of `list` (and of `list2`, when given): the rows of all of them. */
 async function queryIn(session, soql, list, list2 = null, size = IN_CHUNK, options = {}) {
@@ -180,7 +181,7 @@ const NOT_SCOPED = {
 
 /**
  * Does someone with `access` (combineAccess, plus `layouts` from loadLanguageAccess) see `item`
- * (a report row)? `scope`: orgScope, plus `layoutContents`, `listButtons` and `recordPageActions` from loadLanguageAccess.
+ * (a report row)? `scope`: orgScope, plus `layoutContents`, `listButtons`, `recordPageActions` and `namespace` (the org's own) from loadLanguageAccess.
  * Returns { keep, scoped, why }: scoped false means the rules do not decide this row (it is kept, with `why`);
  * keep false means none of the access shows it.
  */
@@ -193,6 +194,8 @@ export function itemScope(item, access, scope) {
     return access.objects.get(name) || { read: false, create: false, edit: false, viewAllFields: false };
   };
   const result = (keep) => ({ keep, scoped: true, why: null });
+  // The org's own namespace (issue #116): a page or a layout can name an own item with it or without it.
+  const named = (set, name) => set.has(name) || set.has(`${name.slice(0, name.lastIndexOf('.') + 1)}${plainName(name.slice(name.lastIndexOf('.') + 1), scope.namespace)}`);
 
   if (item.type === ITEM_TYPE.TAB) {
     const tabName = item.object || item.name;
@@ -237,18 +240,18 @@ export function itemScope(item, access, scope) {
       if (!scope.recordPageActions) return kept('Lightning record pages could not be read');
       const onPage = scope.recordPageActions.get(item.object);
       if (!onPage) return kept('Lightning record pages could not be read');
-      if (onPage.has(item.name) || onPage.has(item.name.slice(item.object.length + 1))) return kept('A Lightning record page shows it with Dynamic Actions');
+      if (named(onPage, item.name) || named(onPage, item.name.slice(item.object.length + 1))) return kept('A Lightning record page shows it with Dynamic Actions');
     }
     const mine = access.layouts.get(item.object);
     if (!mine) return kept('No page layout assignment found for this object');
-    if (item.type === ITEM_TYPE.LAYOUT_SECTION) return item.layout ? result(mine.has(item.layout)) : kept('The layout of this section is not known');
+    if (item.type === ITEM_TYPE.LAYOUT_SECTION) return item.layout ? result(mine.has(plainName(item.layout, scope.namespace))) : kept('The layout of this section is not known');
     if (!scope.layoutContents) return kept('Page layout contents could not be read');
     const [part, key] = item.type === ITEM_TYPE.QUICK_ACTION ? ['actions', item.name] : ['buttons', item.name.slice(item.object.length + 1)];
     let unknown = false;
     for (const layout of mine) {
       const c = scope.layoutContents.get(`${item.object}.${layout}`);
       if (!c) unknown = true;
-      else if (c[part].has(key)) return result(true);
+      else if (named(c[part], key)) return result(true);
     }
     return unknown ? kept('Page layout contents could not be read') : result(false);
   }
@@ -303,10 +306,11 @@ export function userLanguages(key, codes) {
 
 // ---------- reading the org ----------
 
-/** listMetadata of `type`: [{ fullName, id }]. */
-async function listMetadata(session, type) {
+/** listMetadata of `type`: [{ fullName, id }], an own item (`own`: the org's namespace) named as readMetadata takes it. */
+async function listMetadata(session, type, own) {
   const xml = await soapCall(session, 'metadata', '', `<s:listMetadata><s:queries><s:type>${type}</s:type></s:queries></s:listMetadata>`);
-  return xmlBlocks(xml, 'result').map((b) => ({ fullName: xmlValue(b, 'fullName'), id: xmlValue(b, 'id') })).filter((r) => r.fullName);
+  const nameOf = (b) => (own && xmlValue(b, 'namespacePrefix') === own ? qualifyFullName(type, xmlValue(b, 'fullName'), own) : xmlValue(b, 'fullName'));
+  return xmlBlocks(xml, 'result').map((b) => ({ fullName: nameOf(b), id: xmlValue(b, 'id') })).filter((r) => r.fullName);
 }
 
 /** readMetadata of `type` for `names`, `batch` per call, 3 calls at a time: { fullName → record XML }. */
@@ -342,7 +346,7 @@ const failed = (what) => (e) => {
  * { scope: { layoutContents, listButtons, recordPageActions }, byLanguage: Map code → layouts (Map object → Set of
  * layout names), problems: [what could not be read] }; null values: not read.
  */
-async function loadLayoutAccess(session, users, { layoutObjects, contentObjects, say }) {
+async function loadLayoutAccess(session, users, { layoutObjects, contentObjects, say, own }) {
   const problems = [];
   const scope = { layoutContents: null, listButtons: null, recordPageActions: null };
 
@@ -372,7 +376,7 @@ async function loadLayoutAccess(session, users, { layoutObjects, contentObjects,
         if (!object || !r.Layout?.Name) continue;
         if (!m.has(r.ProfileId)) m.set(r.ProfileId, []);
         // A managed package's layout is named with its namespace, as listMetadata names it: never the org's own same-named layout.
-        m.get(r.ProfileId).push({ object, layout: r.Layout.NamespacePrefix ? `${r.Layout.NamespacePrefix}__${r.Layout.Name}` : r.Layout.Name });
+        m.get(r.ProfileId).push({ object, layout: r.Layout.NamespacePrefix && r.Layout.NamespacePrefix !== own ? `${r.Layout.NamespacePrefix}__${r.Layout.Name}` : r.Layout.Name });
       }
       return m;
     })().catch(failed('Page layout assignments'));
@@ -405,20 +409,20 @@ async function loadLayoutAccess(session, users, { layoutObjects, contentObjects,
       (async () => {
         const out = new Map();
         if (!wanted.size) return out;
-        const full = (await listMetadata(session, 'Layout')).filter((l) => {
-          const n = layoutKey(l.fullName);
+        const full = (await listMetadata(session, 'Layout', own)).filter((l) => {
+          const n = layoutKey(l.fullName, own);
           return n && wanted.has(`${n.object}.${n.layout}`);
         });
         const xml = await readMetadata(session, 'Layout', full.map((l) => l.fullName), LAYOUT_BATCH);
         for (const l of full) {
-          const n = layoutKey(l.fullName);
+          const n = layoutKey(l.fullName, own);
           // A managed package's layout comes back empty: its contents stay unknown.
           if (xml[l.fullName]) out.set(`${n.object}.${n.layout}`, layoutContents(xml[l.fullName]));
         }
         return out;
       })().catch(failed('Page layout contents')),
-      queryIn(session, (names) => `SELECT Name, PageOrSobjectType FROM WebLink WHERE DisplayType = 'M' AND PageOrSobjectType IN (${names})`, contentObjects)
-        .then((r) => new Set(r.map((b) => `${b.PageOrSobjectType}.${b.Name}`)))
+      queryIn(session, (names) => `SELECT Name, PageOrSobjectType${own ? ', NamespacePrefix' : ''} FROM WebLink WHERE DisplayType = 'M' AND PageOrSobjectType IN (${names})`, contentObjects)
+        .then((r) => new Set(r.map((b) => `${b.PageOrSobjectType}.${own && b.NamespacePrefix === own ? qualify(b.Name, own) : b.Name}`)))
         .catch(failed('Button types')),
       // Dynamic Actions: a Lightning record page lists its own actions and buttons, whatever the layout holds.
       (async () => {
@@ -426,7 +430,7 @@ async function loadLayoutAccess(session, users, { layoutObjects, contentObjects,
         const tables = tablesOf(contentObjects);
         if (!tables.length) return out;
         // A managed package's record page cannot list the org's own actions and buttons.
-        const pages = await queryIn(session, (ids) => `SELECT DeveloperName, EntityDefinitionId FROM FlexiPage WHERE Type = 'RecordPage' AND NamespacePrefix = null AND EntityDefinitionId IN (${ids})`, tables, null, IN_CHUNK, { tooling: true });
+        const pages = await queryIn(session, (ids) => `SELECT DeveloperName, EntityDefinitionId${own ? ', NamespacePrefix' : ''} FROM FlexiPage WHERE Type = 'RecordPage' AND ${ownWhere(own)} AND EntityDefinitionId IN (${ids})`, tables, null, IN_CHUNK, { tooling: true }).then((r) => ownRows(r, own, 'DeveloperName'));
         const xml = pages.length ? await readMetadata(session, 'FlexiPage', pages.map((p) => p.DeveloperName), LAYOUT_BATCH) : {};
         for (const p of pages) {
           const object = objectOf.get(p.EntityDefinitionId) || objectOf.get(id15(p.EntityDefinitionId));
@@ -481,6 +485,7 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
   const userIds = users.map((u) => u.Id).filter((id) => ID.test(id));
   if (!userIds.length) return out;
 
+  const own = await loadOwnNamespace(session);
   say('Reading their profiles, permission sets and permission set groups…');
   const assignments = await queryIn(
     session,
@@ -536,7 +541,7 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
       : [],
   ]);
   const ok = (r) => (r?.failed ? null : r);
-  const scope = orgScope({ objects: ok(scopedObjects), fields: ok(scopedFields), tabs: ok(scopedTabs) });
+  const scope = { ...orgScope({ objects: ok(scopedObjects), fields: ok(scopedFields), tabs: ok(scopedTabs) }), ...(own ? { namespace: own } : {}) };
   const problems = [objRows, fieldRows, tabRows, scopedObjects, scopedFields, scopedTabs].filter((r) => r?.failed).map((r) => r.failed);
 
   // Page layouts, from each user's profile.
@@ -551,7 +556,7 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
         languages: (langOf.get(u.Id) || []).filter((c) => scopedLangs.includes(c)),
       }));
     if (layoutUsers.length) {
-      layoutAccess = await loadLayoutAccess(session, layoutUsers, { layoutObjects, contentObjects: contentNames, say });
+      layoutAccess = await loadLayoutAccess(session, layoutUsers, { layoutObjects, contentObjects: contentNames, say, own });
       Object.assign(scope, layoutAccess.scope);
       problems.push(...layoutAccess.problems);
     }

@@ -6,6 +6,7 @@
 
 import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, PIPELINE_METRICS, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
+import { plainName } from './ownNamespace.js';
 
 /**
  * Translation Workbench languages that are active, without the org default (its text is the master, not a
@@ -329,8 +330,11 @@ export function labelItems(labels, localizations, language) {
     }));
 }
 
-/** An org's own item, not a managed package's (packages ship their own translations, which the org does not hold). */
-export const isOwnItem = (apiName) => !namespaceOf(apiName);
+/**
+ * An org's own item, not a managed package's (packages ship their own translations, which the org does not hold).
+ * `own`: the org's own namespace, or null (issue #116): an item with that prefix is the org's own.
+ */
+export const isOwnItem = (apiName, own = null) => !namespaceOf(apiName, own);
 
 /**
  * Field labels and help texts, related list labels, picklist values, record types, validation messages, layout
@@ -340,8 +344,9 @@ export const isOwnItem = (apiName) => !namespaceOf(apiName);
  * standard label (Case.LogACall), which Translation Workbench does not list. `buttonLabels`: Map of "Object.Name" →
  * label (the file's comment holds the button's API name, not its label). `activeRules`: Set of "Object.Name" (null: not
  * known, every rule counts); the message of an inactive rule never shows. `inactiveFilters`: Set of "Object.Field" whose lookup filter is turned off. `ownLayouts`: Set of names of the org's own layouts.
+ * `own`: the org's own namespace, or null; its items keep the prefix in their names, as the file names them.
  */
-export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, inactiveFilters = new Set(), ownLayouts = new Set(), nameLabel = null, labelPlural = null }) {
+export function objectItems({ object, objectLabel = null, language, translation, master, hasTab = false, actions = new Map(), buttonLabels = new Map(), activeRules = null, inactiveFilters = new Set(), ownLayouts = new Set(), nameLabel = null, labelPlural = null, own = null }) {
   if (!translation) return [];
   const label = objectLabel || object;
   const masterField = (name) => master?.fields?.find((f) => f.name === name) || null;
@@ -354,7 +359,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
   const plural = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
   const out = [];
   for (const f of translation.fields || []) {
-    if (!f.name || !isOwnItem(f.name)) continue;
+    if (!f.name || !isOwnItem(f.name, own)) continue;
     // A person account's Contact field (Color__pc) is listed once, under Contact as Color__c (#136). The Account
     // file of a person account org held no __pc field (scratch org, Dec 2026); this keeps it so.
     if (/__pc$/.test(f.name)) continue;
@@ -407,7 +412,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
     }
   }
   for (const rt of translation.recordTypes || []) {
-    if (!rt.name || !rt.label || !isOwnItem(rt.name)) continue;
+    if (!rt.name || !rt.label || !isOwnItem(rt.name, own)) continue;
     const rtMaster = master?.recordTypes?.find((x) => x.name === rt.name)?.label?.master || rt.label.master || rt.name;
     out.push(
       item(ITEM_TYPE.RECORD_TYPE, `${object}.${rt.name}`, rtMaster, rt.label,
@@ -415,7 +420,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
     );
   }
   for (const vr of translation.validationRules || []) {
-    if (!vr.name || !vr.errorMessage || !isOwnItem(vr.name) || (activeRules && !activeRules.has(`${object}.${vr.name}`))) continue;
+    if (!vr.name || !vr.errorMessage || !isOwnItem(vr.name, own) || (activeRules && !activeRules.has(`${object}.${vr.name}`))) continue;
     const vrMaster = master?.validationRules?.find((x) => x.name === vr.name)?.errorMessage?.master || vr.errorMessage.master;
     // Row by API name only: several rules of an object can show the same message.
     out.push(
@@ -425,7 +430,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
   }
   for (const s of translation.sections || []) {
     // A layout name is free text ("My_Object__c Layout"): what looks like a package prefix may not be one.
-    if (!s.layout || !s.section || !s.label || !(isOwnItem(s.layout) || ownLayouts.has(s.layout))) continue;
+    if (!s.layout || !s.section || !s.label || !(isOwnItem(s.layout, own) || ownLayouts.has(s.layout) || ownLayouts.has(plainName(s.layout, own)))) continue;
     // Each layout has its own copy of a section name; the layout is the section's node in the Workbench tree.
     // `layout`: the page layout's name, which the "Only what … users can see" option checks.
     out.push({
@@ -445,7 +450,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
   }
   for (const b of translation.webLinks || []) {
     const key = `${object}.${b.name}`;
-    if (!b.name || !b.label || !isOwnItem(b.name)) continue;
+    if (!b.name || !b.label || !isOwnItem(b.name, own)) continue;
     // Row by API name only: two buttons of an object can have the same label.
     out.push(
       item(ITEM_TYPE.BUTTON_LINK, key, buttonLabels.get(key) || b.name, b.label,
@@ -454,21 +459,21 @@ export function objectItems({ object, objectLabel = null, language, translation,
   }
   // Field set labels (issue #18): Translate → Field Set lists one row per field set, its master label only (dev org).
   for (const fs of translation.fieldSets || []) {
-    if (!fs.name || !fs.label || !isOwnItem(fs.name)) continue;
+    if (!fs.name || !fs.label || !isOwnItem(fs.name, own)) continue;
     const fsMaster = master?.fieldSets?.find((x) => x.name === fs.name)?.label?.master || fs.label.master || fs.name;
     out.push(item(ITEM_TYPE.FIELD_SET, `${object}.${fs.name}`, fsMaster, fs.label, wb({ component: 'Field Set', object, objectLabel: label, row: fsMaster, rows: [fsMaster] })));
   }
   // Apex sharing reasons (issue #19): Translate → Apex Sharing Reason lists one row per reason, its master label
   // only (dev org, Dec 2026). The Object list names the object by its label (its values are key prefixes: a00).
   for (const sr of translation.sharingReasons || []) {
-    if (!sr.name || !sr.label || !isOwnItem(sr.name)) continue;
+    if (!sr.name || !sr.label || !isOwnItem(sr.name, own)) continue;
     const srMaster = master?.sharingReasons?.find((x) => x.name === sr.name)?.label?.master || sr.label.master || sr.name;
     out.push(item(ITEM_TYPE.SHARING_REASON, `${object}.${sr.name}`, srMaster, sr.label, wb({ component: 'Apex Sharing Reason', object, objectLabel: label, row: srMaster, rows: [srMaster] })));
   }
   // Workflow task subjects (issue #20): Translate → Workflow Task → the object → Aspect Subject lists one row per
   // task, its master subject (dev org, Dec 2026). The task's Comment (the other aspect) is not listed here.
   for (const wt of translation.workflowTasks || []) {
-    if (!wt.name || !wt.subject || !isOwnItem(wt.name)) continue;
+    if (!wt.name || !wt.subject || !isOwnItem(wt.name, own)) continue;
     const wtMaster = master?.workflowTasks?.find((x) => x.name === wt.name)?.subject?.master || wt.subject.master || wt.name;
     out.push(item(ITEM_TYPE.WORKFLOW_TASK, `${object}.${wt.name}`, wtMaster, wt.subject, wb({ component: 'Workflow Task', object, objectLabel: label, aspect: 'Subject', row: wtMaster, rows: [wtMaster] })));
   }
@@ -564,9 +569,9 @@ export function renamedItems({ object, objectLabel = null, language, translation
  * Web, Visualforce and Lightning page tabs (Translations "customTabs"). Custom object tabs are in
  * objectItems. `translation`/`master`: parseTranslations of the language and of the org default.
  */
-export function tabItems({ language, translation, master }) {
+export function tabItems({ language, translation, master, own = null }) {
   return (translation?.customTabs || [])
-    .filter((t) => t.name && t.label && isOwnItem(t.name))
+    .filter((t) => t.name && t.label && isOwnItem(t.name, own))
     .map((t) => {
       const tabMaster = master?.customTabs?.find((x) => x.name === t.name)?.label?.master || t.label.master || t.name;
       return {
@@ -588,9 +593,9 @@ export function tabItems({ language, translation, master }) {
  * (standard__…) and package apps are left out: Salesforce or the package translates them.
  * `translation`/`master`: parseTranslations of the language and of the org default.
  */
-export function appItems({ language, translation, master }) {
+export function appItems({ language, translation, master, own = null }) {
   return (translation?.customApplications || [])
-    .filter((a) => a.name && a.label && isOwnItem(a.name))
+    .filter((a) => a.name && a.label && isOwnItem(a.name, own))
     .map((a) => {
       const appMaster = master?.customApplications?.find((x) => x.name === a.name)?.label?.master || a.label.master || a.name;
       return {
@@ -613,9 +618,9 @@ export function appItems({ language, translation, master }) {
  * Translate lists them under Button and Link Label, Object "Home" (value CustomPageItem), by API name (dev org, Dec 2026).
  * `translation`/`master`: parseTranslations of the language and of the org default.
  */
-export function homeLinkItems({ language, translation, master }) {
+export function homeLinkItems({ language, translation, master, own = null }) {
   return (translation?.customPageWebLinks || [])
-    .filter((l) => l.name && l.label && isOwnItem(l.name))
+    .filter((l) => l.name && l.label && isOwnItem(l.name, own))
     .map((l) => {
       const linkMaster = master?.customPageWebLinks?.find((x) => x.name === l.name)?.label?.master || l.label.master || l.name;
       return {
@@ -638,9 +643,9 @@ export function homeLinkItems({ language, translation, master }) {
  * `actions`: Map API name → master label of the org's own global actions (QuickActionDefinition, SobjectType Global);
  * an action the file lists that the org no longer has gets no row. `translation`/`master`: parseTranslations.
  */
-export function globalActionItems({ language, translation, master, actions = new Map() }) {
+export function globalActionItems({ language, translation, master, actions = new Map(), own = null }) {
   return (translation?.quickActions || [])
-    .filter((a) => a.name && a.label && actions.has(a.name) && isOwnItem(a.name))
+    .filter((a) => a.name && a.label && actions.has(a.name) && isOwnItem(a.name, own))
     .map((a) => {
       const qaMaster = actions.get(a.name) || master?.quickActions?.find((x) => x.name === a.name)?.label?.master || a.label.master || a.name;
       return {
@@ -668,13 +673,13 @@ export function globalActionItems({ language, translation, master, actions = new
  * out (that comment holds the label). A report type the file does not list has no rows. Each row carries
  * `reportType` { name, part, section, column } for Save.
  */
-export function reportTypeItems({ language, translation, names = [], masters = new Map() }) {
+export function reportTypeItems({ language, translation, names = [], masters = new Map(), own = null }) {
   if (!translation) return [];
   const byName = new Map((translation.reportTypes || []).filter((t) => t.name).map((t) => [t.name, t]));
   const rows = [];
   for (const api of names) {
     const tr = byName.get(api);
-    if (!tr || !isOwnItem(api)) continue;
+    if (!tr || !isOwnItem(api, own)) continue;
     const m = masters.get(api) || { label: tr.label?.master || null, description: null, sections: tr.sections.map((s) => ({ name: s.name, columns: s.columns.map((c) => c.name) })) };
     const label = m.label || api;
     const add = (part, name, master, found, goto, where = {}) => {
@@ -729,13 +734,13 @@ const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
  * (PromptVersionLocalization names no field). Row names: "<API name>: Title", a walkthrough's "<API name>: Step 2
  * Title". Each row carries `prompt` { name, version, step, tag } for Save. Package prompts are left out.
  */
-export function promptItems({ language, translation, prompts }) {
+export function promptItems({ language, translation, prompts, own = null }) {
   if (!translation) return [];
   const byName = new Map((translation.prompts || []).filter((p) => p.name).map((p) => [p.name, p]));
   const rows = [];
   for (const p of prompts || []) {
     const tr = byName.get(p?.DeveloperName);
-    if (!tr || p.NamespacePrefix || !isOwnItem(p.DeveloperName)) continue;
+    if (!tr || p.NamespacePrefix || !isOwnItem(p.DeveloperName, own)) continue;
     const label = p.MasterLabel || p.DeveloperName;
     for (const v of [...(p.versions || [])].sort((a, b) => (a.StepNumber ?? 0) - (b.StepNumber ?? 0))) {
       const step = v.StepNumber ?? null;

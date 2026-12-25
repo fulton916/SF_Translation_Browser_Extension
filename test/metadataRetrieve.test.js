@@ -314,6 +314,8 @@ test('loadReportChat: describeMetadata, four listMetadata calls, then one retrie
   globalThis.fetch = async (u, init = {}) => {
     if (init.method !== 'POST') {
       const url = decodeURIComponent(String(u));
+      // The org's own namespace, read because one template has a prefix (issue #116): none.
+      if (/FROM Organization$/.test(url)) return { ok: true, json: async () => ({ records: [{ NamespacePrefix: null }], done: true }) };
       queries.push(url);
       const records = /FROM BotVersion/.test(url)
         ? [{ Id: '0X9cf0000006CzNCAU', VersionNumber: 1, Status: 'Active', BotDefinitionId: '0Xxcf000000CLn3CAG' }]

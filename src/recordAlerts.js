@@ -11,7 +11,7 @@
 // (recordAlertCategories: label, description; recordAlertTemplates: label, description, subject), so the aspect of a
 // translation comes from a retrieve of that file.
 
-import { queryAll } from './sfApi.js';
+import { asOwn, queryAll } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -122,9 +122,10 @@ export function loadRecordAlerts(session, { refresh = false } = {}) {
     throw e;
   };
   return cached(setupCache, session.host, refresh, async () => {
+    // Own items keep the name without the org's own namespace: a retrieve is asked by it, and its files have it.
     const [categories, templates] = await Promise.all([
-      queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Description, NamespacePrefix FROM RecordAlertCategory').catch(none),
-      queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Subject, Description, RecordAlertCategoryId, NamespacePrefix FROM RecordAlertTemplate').catch(none),
+      asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Description, NamespacePrefix FROM RecordAlertCategory').catch(none)),
+      asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Subject, Description, RecordAlertCategoryId, NamespacePrefix FROM RecordAlertTemplate').catch(none)),
     ]);
     if (!categories.length && !templates.length) return groupRecordAlerts([], []);
     // Items read but their translations refused: an error (the caller warns), not every text untranslated.

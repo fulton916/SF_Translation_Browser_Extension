@@ -6,6 +6,9 @@
 // be unit tested in Node.
 
 import { flowTexts } from './reportFlows.js';
+import { namespaceOf, inNamespace, plainName, withPlainNames } from './ownNamespace.js';
+
+export { namespaceOf };
 
 export const SOURCE = {
   CUSTOM_LABEL: 'Custom Labels',
@@ -83,6 +86,17 @@ export function pageLinkText(r) {
 
 // ---------- "Go to translation" URLs ----------
 
+/**
+ * A Workbench target whose rows and tree node are also looked for without the org's own namespace (issue #116): the
+ * API name has it, a page may show the name without it. An org without a namespace: the target as it is.
+ */
+export function withOwnNames(goto) {
+  const { ownNamespace: own, ...rest } = goto;
+  if (!own) return rest;
+  const parents = rest.parents?.length ? rest.parents : rest.parent ? [rest.parent] : [];
+  return { ...rest, rows: withPlainNames(rest.rows || [], own), ...(parents.length ? { parents: withPlainNames(parents, own) } : {}) };
+}
+
 /** Page to open plus what content.js should auto-fill there. Pure, so it is unit tested. */
 export function buildGotoUrl(goto, lang, orgDefault) {
   if (goto.page === 'label') {
@@ -111,7 +125,7 @@ export function buildGotoUrl(goto, lang, orgDefault) {
     return { path: SETUP.renameTabs, autofill: { page: 'renameHome', lang: l, tabLabel: goto.tabLabel, fieldLabel: goto.fieldLabel || null, fieldName: goto.fieldName || null, plural: !!goto.plural, ...candidates, ...recordName } };
   }
   if (goto.page === 'workbench' || goto.page === 'override') {
-    return { path: goto.page === 'override' ? SETUP.override : SETUP.workbench, autofill: { ...goto, page: 'workbench', lang: lang || null } };
+    return { path: goto.page === 'override' ? SETUP.override : SETUP.workbench, autofill: { ...withOwnNames(goto), page: 'workbench', lang: lang || null } };
   }
   // A bot's text (#140): the dialog's Dialog Translations tab in the bot builder; content.js picks the language there.
   if (goto.page === 'botTranslations') {
@@ -587,19 +601,12 @@ const WB_ASPECT = {
 // Picklist Value, Layout Section and App are NOT overridable, so they stay on Translate.
 const OVERRIDE_COMPONENTS = new Set(['Action', 'Button and Link Label', 'Custom Field', 'Custom Label', 'Flow', 'Record Type', 'Validation Error Message', 'Web Tab']);
 
-/** Namespace of a packaged API name: "acme__Region__c" → "acme", "Region__c" and "Region__pc" (#136) → null. */
-export function namespaceOf(apiName) {
-  const parts = String(apiName || '').split('.').pop().split('__');
-  if (parts.length >= 3) return parts[0];
-  if (parts.length === 2 && parts[0] && !/^(c|pc|r|mdt|e|x|b|s|kav|share|history|feed|chn|dt)$/i.test(parts[1])) return parts[0];
-  return null;
-}
-
 /** WebLink.PageOrSobjectType of a Classic home page custom link: Translate's Object list names it "Home" (issue #23). */
 export const HOME_PAGE_OBJECT = 'CustomPageItem';
 
-/** Translate page steps, or Override steps when the item comes from a package. */
-export function workbench(org, { component, object, objectLabel, aspect, row, rows, pkg, parent, rowId }) {
+/** Translate page steps, or Override steps when the item comes from a package (`pkg`; the org's own namespace is none, #116). */
+export function workbench(org, { component, object, objectLabel, aspect, row, rows, pkg: prefix, parent, rowId }) {
+  const pkg = prefix && prefix !== org.namespace ? prefix : null;
   const override = pkg && OVERRIDE_COMPONENTS.has(component);
   const steps = override
     ? ['Setup → Translation Workbench → Override', `Package: the one with namespace "${pkg}"`, languageStep(org), `Setup Component: ${component}`]
@@ -620,6 +627,8 @@ export function workbench(org, { component, object, objectLabel, aspect, row, ro
     parent: parent || null,
     // The item's Salesforce Id: a report's row is found by it, since many reports can share one name (#138).
     ...(rowId ? { rowId } : {}),
+    // buildGotoUrl looks for own names without this prefix too.
+    ...(org.namespace ? { ownNamespace: org.namespace } : {}),
   };
   const out = { source: override ? SOURCE.OVERRIDE : SOURCE.WORKBENCH, steps, url: override ? SETUP.override : SETUP.workbench, goto };
   if (override) out.packageNote = `Comes from the "${pkg}" package. Package items are translated on the Override page, not Translate.`;
@@ -1208,7 +1217,9 @@ function quickActionResult(org, object, objectLabel, qa, confidence) {
 // (checked live, Object Global: every row is custom; none of these), and Salesforce translates their labels.
 const STANDARD_GLOBAL_ACTIONS = new Set(['NewTask', 'NewContact', 'NewCase', 'NewEvent', 'NewAccount', 'NewLead', 'NewOpportunity', 'LogACall', 'NewNote', 'NewGroup', 'SendEmail']);
 
-const isStandardGlobalAction = (name) => STANDARD_GLOBAL_ACTIONS.has(String(name || '').replace(/^Global\./, ''));
+// In an org with a namespace of its own they carry it too (acme__LogACall, Dec 2026).
+const globalActionName = (org, name) => plainName(String(name || '').replace(/^Global\./, ''), org.namespace);
+const isStandardGlobalAction = (org, name) => STANDARD_GLOBAL_ACTIONS.has(globalActionName(org, name));
 
 /** A Salesforce standard action (global or feed) that TW → Action does not list. */
 function standardActionResult(object, name, confidence, label) {
@@ -1241,7 +1252,7 @@ function validationResult(org, vr, confidence, objLabel) {
 function validationTranslation(org, vr) {
   const onObject = (org.validationTranslations || []).filter((t) => t.object === vr.EntityDefinition?.QualifiedApiName);
   const named = (name) => onObject.find((t) => t.name === name)?.errorMessage;
-  return (vr.NamespacePrefix && named(`${vr.NamespacePrefix}__${vr.ValidationName}`)) || named(vr.ValidationName) || null;
+  return (vr.NamespacePrefix && named(`${vr.NamespacePrefix}__${vr.ValidationName}`)) || named(vr.ValidationName) || named(plainName(vr.ValidationName, org.namespace)) || null;
 }
 
 /**
@@ -1808,9 +1819,9 @@ function hintResults(org, hints, describes, areas, text, pageHandled = false, pa
       // Salesforce's own feed actions (FeedItem.ContentNote "New Note"; also TextPost, LinkPost,
       // PollPost, QuestionPost). QuickActionDefinition has no row for them, so TW → Action does not list them.
       out.push(standardActionResult('FeedItem', sn.name, 'confirmed'));
-    } else if (sn.kind === 'QuickAction' && (!sn.object || sn.object === 'Global') && isStandardGlobalAction(sn.name)) {
+    } else if (sn.kind === 'QuickAction' && (!sn.object || sn.object === 'Global') && isStandardGlobalAction(org, sn.name)) {
       // Standard global actions (Global.NewContact, NewTask, NewCase, LogACall) are not in TW → Action.
-      out.push(standardActionResult('Global', sn.name, 'confirmed'));
+      out.push(standardActionResult('Global', globalActionName(org, sn.name), 'confirmed'));
     } else if (sn.kind === 'QuickAction') {
       const name = sn.object ? `${sn.object}.${sn.name}` : sn.name;
       const r = quickActionResult(org, sn.object || 'Global', sn.object ? objLabel(sn.object) : 'Global', { name, label: text }, 'confirmed');
@@ -1997,7 +2008,7 @@ function relatedListFallbackStep(org, pc) {
   if (c?.childSObject && c.field) {
     const { name: object, label: objectLabel } = relatedListObject(org, c);
     // A managed package's lookup field (acme__…) is translated in Workbench → Override.
-    const pkg = namespaceOf(c.field);
+    const pkg = namespaceOf(c.field, org.namespace);
     const tool = pkg ? `Translation Workbench → Override (package ${pkg})` : 'Translation Workbench';
     return [
       `Or clear the ${pcKind(pc).field} → Save: the list then shows the Related List Label of the lookup field ${c.fieldLabel || c.field} on ${objectLabel} (${object}.${c.field}), which is translated in ${tool} → Custom Field → ${objectLabel} → Related List Label.`,
@@ -2149,7 +2160,7 @@ function applyPageComponent(org, results, add, pc) {
     add(builderTextResult(org, pc));
     return true;
   }
-  const ns = m[1] && m[1] !== 'c' ? m[1] : null;
+  const ns = m[1] && m[1] !== 'c' && m[1] !== org.namespace ? m[1] : null;
   const label = (org.customLabels || []).find((l) => l.Name === m[2] && (l.NamespacePrefix || null) === ns);
   if (!label) {
     add({ ...builderTextResult(org, pc), title: `${kind.what} uses a custom label that was not found`, subtitle: `${pc.label} on ${pc.page}` });
@@ -4145,7 +4156,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
         const global = !String(qa.name || '').includes('.');
         if (!mt) continue;
         // Salesforce's standard global actions are not listed in TW → Action (SB-10 review).
-        if (global && isStandardGlobalAction(qa.name)) add(standardActionResult('Global', String(qa.name).replace(/^Global\./, ''), mt, qa.label));
+        if (global && isStandardGlobalAction(org, qa.name)) add(standardActionResult('Global', globalActionName(org, qa.name), mt, qa.label));
         // Feed actions in the describe (Contact: FeedItem.TextPost, ContentNote...): Salesforce's own (SB-04, R-20).
         else if (String(qa.name).startsWith('FeedItem.')) add(standardActionResult('FeedItem', String(qa.name).slice(9), mt, qa.label));
         // TW → Action has an Object option "Global" (value Global) for these.
@@ -4253,7 +4264,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     else if (CONFIDENCE_RANK[r.confidence] < CONFIDENCE_RANK[existing.confidence]) existing.confidence = r.confidence;
   }
   // 7b. Org-wide search (#24): page layout sections, buttons and screen flows of the whole org, not only this page's.
-  if (needle && org.orgIndex) addOrgWideResults(org, needle, String(text || ''), describes, results, add, pageComponent?.props?.flowName || null);
+  if (needle && org.orgIndex) addOrgWideResults(org, needle, String(text || ''), describes, results, add, inNamespace(pageComponent?.props?.flowName, org.namespace) || null);
   // A page layout section header is translated in TW → Layout Section; layouts cannot use custom labels.
   // Also a standard section name (sfsection:, Salesforce text): it is no custom label either.
   if (results.some((r) => (r.key === 'area:layoutSection' || r.key.startsWith('section:') || r.key.startsWith('sfsection:')) && r.confidence === 'confirmed')) {

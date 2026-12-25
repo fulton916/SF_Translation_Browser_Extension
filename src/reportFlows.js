@@ -201,14 +201,14 @@ export function parseFlowTranslations(body) {
  * FlowDefinition Id) whose Translations entry lists text (`listed`: Set of API names). Returns { check: [{ name, id,
  * label, version, processType }], newer:
  * [API name] }: `newer` are flows with a version newer than the active one, whose active text the Translations
- * file does not hold.
+ * file does not hold. `own`: the org's own namespace, or null.
  */
-export function flowsToCheck(definitions, listed) {
+export function flowsToCheck(definitions, listed, own = null) {
   const check = [];
   const newer = [];
   for (const d of definitions || []) {
     const name = d?.ApiName;
-    if (!name || !/^[A-Za-z0-9_]+$/.test(name) || !isOwnItem(name) || !d.ActiveVersionId || !Number.isInteger(d.VersionNumber) || !listed.has(name)) continue;
+    if (!name || !/^[A-Za-z0-9_]+$/.test(name) || !isOwnItem(name, own) || !d.ActiveVersionId || !Number.isInteger(d.VersionNumber) || !listed.has(name)) continue;
     if (d.LatestVersionId && d.LatestVersionId !== d.ActiveVersionId) newer.push(name);
     else check.push({ name, id: d.DurableId || null, label: d.Label || name, version: d.VersionNumber, processType: d.ProcessType || null });
   }

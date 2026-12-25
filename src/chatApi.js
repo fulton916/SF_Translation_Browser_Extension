@@ -9,7 +9,7 @@
 // supported"), so both come from one Metadata API retrieve: a Translations file holds only the parts of the
 // package asked for, so the bot (or the components) and every language's translations of them come together.
 
-import { metadataTypes, queryAll, soapCall, xmlBlocks, xmlValue } from './sfApi.js';
+import { loadOwnNamespace, metadataTypes, queryAll, soapCall, xmlBlocks, xmlValue } from './sfApi.js';
 import { childBlocks } from './orgIndex.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { plainReadError } from './readErrors.js';
@@ -546,7 +546,11 @@ export function buildReportChat({ files, bots = [], versions = [], templates = [
  */
 export async function loadReportChat(session, codes, { pollMs } = {}) {
   const none = () => [];
-  const own = (list) => list.filter((m) => !m.namespacePrefix);
+  // listMetadata names an own item without the org's own namespace, as the retrieved files do (issue #116).
+  const own = async (list) => {
+    const namespace = list.some((m) => m.namespacePrefix) ? await loadOwnNamespace(session) : null;
+    return list.filter((m) => !m.namespacePrefix || m.namespacePrefix === namespace);
+  };
   // An org without the feature does not know the type: no members. Any other failure is passed on, so the report
   // says what it did not check.
   const unknownType = (e) => {

@@ -6,13 +6,14 @@
 // Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
 // read access to the field (dev org test user, Dec 2026).
 
-import { SfError, askMetadataAgain, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
+import { SfError, askMetadataAgain, loadOwnNamespace, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
 import { forgetSectionTranslations, forgetFlowTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
 import { ITEM_TYPE, activeLanguages, parseObjectTranslation, renamedFieldKeys, renameKeyField, grammarLine } from './report.js';
 import { workbenchSaveTarget } from './reportSave.js';
 import { forgetChatCaches } from './chatApi.js';
+import { inNamespace, isPackaged, ownWhere, plainName } from './ownNamespace.js';
 
 const API = /^[A-Za-z][A-Za-z0-9_]*$/;
 const BOT_WHAT = { bot: 'bot', template: 'bot template', block: 'bot block' };
@@ -40,11 +41,12 @@ const LINK_PAGES_NOT_SAVED = new Set(['CustomPageItem', 'Activity', 'Task', 'Eve
  * flow:<flow>.<element path>: <kind> (a flow text, issue #12: the report's row name, saved as the report saves it),
  * msgcomp:<component>.name / msgcomp:<component>.<constant> (a messaging component's name or constant, issue #16: saved
  * from the card's `messaging`). A bot's, bot template's or bot block's text card (Bot Builder, issue #16): botTarget.
+ * `own`: the org's own namespace, or null (issue #116): an item with that prefix is the org's own, and is saved by it.
  */
-export function workbenchTarget(r) {
+export function workbenchTarget(r, own = null) {
   const g = r?.goto;
-  if (g?.page === 'rename' && r.source === SOURCE.RENAME_TABS) return renameTarget(r);
-  if (g?.page === 'botTranslations' && r.source === SOURCE.BOT_BUILDER) return botTarget(r);
+  if (g?.page === 'rename' && r.source === SOURCE.RENAME_TABS) return renameTarget(r, own);
+  if (g?.page === 'botTranslations' && r.source === SOURCE.BOT_BUILDER) return botTarget(r, own);
   if (!g || g.page !== 'workbench' || r.source !== SOURCE.WORKBENCH || typeof r.key !== 'string') return null;
   const [kind, rest = ''] = [r.key.slice(0, r.key.indexOf(':')), r.key.slice(r.key.indexOf(':') + 1)];
   const dot = rest.indexOf('.');
@@ -52,10 +54,10 @@ export function workbenchTarget(r) {
   let after = dot > 0 ? rest.slice(dot + 1) : '';
   // A person account's Contact field (Account.Color__pc) is saved on the Contact field Color__c (#136), where its
   // card points (goto.object Contact). Only field, help text and picklist keys name a field there.
-  const own = ['field', 'help', 'picklist'].includes(kind) ? personContactField(object, after.split('.')[0]) : null;
-  if (own) {
+  const onContact = ['field', 'help', 'picklist'].includes(kind) ? personContactField(object, after.split('.')[0]) : null;
+  if (onContact) {
     if (g.object !== 'Contact') return null;
-    [object, after] = ['Contact', own + after.slice(after.split('.')[0].length)];
+    [object, after] = ['Contact', onContact + after.slice(after.split('.')[0].length)];
   }
   const ok = (t) => (Object.entries(t).every(([k, v]) => k === 'kind' || k === 'value' || k === 'section' || (typeof v === 'string' && API.test(v))) ? t : null);
   switch (kind) {
@@ -72,7 +74,7 @@ export function workbenchTarget(r) {
       const value = g.rows?.[0];
       if (!value) return null;
       // A global value set's value (issue #103): `valueSet` is the set's API name; a package's set has a prefix.
-      if (g.componentLabel === 'Global Value Set') return typeof r.valueSet === 'string' && !r.valueSet.includes('__') ? ok({ kind: 'globalValueSetValue', valueSet: r.valueSet, value }) : null;
+      if (g.componentLabel === 'Global Value Set') return typeof r.valueSet === 'string' && !isPackaged(r.valueSet, own) ? ok({ kind: 'globalValueSetValue', valueSet: r.valueSet, value }) : null;
       if (g.componentLabel !== 'Picklist Value') return null;
       const field = after.slice(0, after.indexOf('.') > 0 ? after.indexOf('.') : undefined);
       if (CUSTOM_FIELD.test(field)) return ok({ kind: 'picklistValue', object, field, value });
@@ -85,7 +87,7 @@ export function workbenchTarget(r) {
       return field && !field.includes('__') && !object?.includes('__') ? ok({ kind: 'standardValueSetValue', object, field, value }) : null;
     }
     case 'rt':
-      return g.componentLabel === 'Record Type' ? ok({ kind: 'recordType', object, name: after }) : null;
+      return g.componentLabel === 'Record Type' ? ok({ kind: 'recordType', object, name: inNamespace(after, own) }) : null;
     case 'qa': {
       if (g.componentLabel !== 'Action') return null;
       const name = rest.split('.').pop();
@@ -101,38 +103,38 @@ export function workbenchTarget(r) {
     }
     case 'fs':
       // A field set label (issue #18). A package's field set keeps Go to translation only.
-      return g.componentLabel === 'Field Set' && g.object === object && !after.includes('__') ? ok({ kind: 'fieldSet', object, name: after }) : null;
+      return g.componentLabel === 'Field Set' && g.object === object && !isPackaged(after, own) ? ok({ kind: 'fieldSet', object, name: after }) : null;
     case 'sr':
       // An Apex sharing reason label (issue #19), named as its translation file names it (no "__c").
-      return g.componentLabel === 'Apex Sharing Reason' && g.object === object && !after.includes('__') ? ok({ kind: 'sharingReason', object, name: after }) : null;
+      return g.componentLabel === 'Apex Sharing Reason' && g.object === object && !isPackaged(after, own) ? ok({ kind: 'sharingReason', object, name: after }) : null;
     case 'wft':
       // A workflow task's subject (issue #20). A package's task keeps Go to translation only.
-      return g.componentLabel === 'Workflow Task' && g.object === object && !after.includes('__') ? ok({ kind: 'workflowTask', object, name: after }) : null;
+      return g.componentLabel === 'Workflow Task' && g.object === object && !isPackaged(after, own) ? ok({ kind: 'workflowTask', object, name: after }) : null;
     case 'flow': {
       // The Translations file holds a flow's newest version only: a card of an older version (a newer one is not
       // active yet) keeps Go to translation, so the save never lands on a version the card does not name.
       // `version`: the version the card names, checked against the org again before the editor reads and each save
       // (flowVersionProblem): what the card was read from can be kept for hours.
       if (g.componentLabel !== 'Flow' || r.flowNewest !== true) return null;
-      const t = workbenchSaveTarget({ type: ITEM_TYPE.FLOW, name: rest, goto: g });
+      const t = workbenchSaveTarget({ type: ITEM_TYPE.FLOW, name: rest, goto: g }, own);
       return t && Number.isInteger(r.flowVersion) ? { ...t, version: r.flowVersion } : t;
     }
     case 'btn':
       // A custom button or link label (issue #13): btn:Obj.Name, from page metadata or the org-wide search.
       // A package's button keeps Go to translation, and so do the WebLink pages that are not an object with its own
       // translation file (WebLink.PageOrSobjectType: home page links, activity buttons).
-      return g.componentLabel === 'Button and Link Label' && g.object === object && !after.includes('__') && !LINK_PAGES_NOT_SAVED.has(object) ? ok({ kind: 'webLink', object, name: after }) : null;
+      return g.componentLabel === 'Button and Link Label' && g.object === object && !isPackaged(after, own) && !LINK_PAGES_NOT_SAVED.has(object) ? ok({ kind: 'webLink', object, name: after }) : null;
     case 'reportType': {
       // A custom report type's name (issue #14): reportType:<type>, the analytics API's type ("Name__c"). Translations
       // names the report type without "__c" (report.js reportTypeItems). A package's report type keeps Go to translation.
       const name = rest.replace(/__c$/, '');
-      return g.componentLabel === 'Custom Report Type' && g.crtEntity === 'CustomReportType' && /__c$/.test(rest) && !name.includes('__') ? ok({ kind: 'reportType', name, part: 'label' }) : null;
+      return g.componentLabel === 'Custom Report Type' && g.crtEntity === 'CustomReportType' && /__c$/.test(rest) && !isPackaged(name, own) ? ok({ kind: 'reportType', name, part: 'label' }) : null;
     }
     case 'prompt': {
       // An In-App Guidance text (issue #15): locator.js promptResult's `prompt`, only for a known part of the org's own
       // prompt. The version's name is its label, not an API name; a walkthrough step is a whole number.
       const p = r.prompt;
-      if (!p || g.componentLabel !== 'Prompt Version' || typeof p.name !== 'string' || p.name.includes('__')) return null;
+      if (!p || g.componentLabel !== 'Prompt Version' || typeof p.name !== 'string' || isPackaged(p.name, own)) return null;
       if (typeof p.version !== 'string' || !p.version.trim() || !(p.step == null || (Number.isInteger(p.step) && p.step > 0))) return null;
       const t = ok({ kind: 'prompt', name: p.name, tag: p.tag });
       return t && PROMPT_TAGS.has(p.tag) ? { ...t, version: p.version, step: p.step ?? null } : null;
@@ -141,13 +143,13 @@ export function workbenchTarget(r) {
       // A messaging component's name or constant (issue #16): locator.js messagingComponentResult's `messaging`. A
       // package's component keeps Go to translation.
       const m = r.messaging;
-      if (!m || g.componentLabel !== 'Messaging Component' || !API.test(m.name || '') || m.name.includes('__') || typeof m.master !== 'string') return null;
-      const t = { kind: 'messagingComponent', name: m.name, master: m.master };
+      if (!m || g.componentLabel !== 'Messaging Component' || !API.test(m.name || '') || isPackaged(m.name, own) || typeof m.master !== 'string') return null;
+      const t = { kind: 'messagingComponent', name: inNamespace(m.name, own), master: m.master };
       if (m.part === 'label') return { ...t, part: 'label' };
       return m.part === 'constant' && /^Constants(\.[A-Za-z0-9_]+)+$/.test(m.constant || '') ? { ...t, part: 'constant', constant: m.constant } : null;
     }
     case 'tab':
-      return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: rest }) : null;
+      return g.componentLabel === 'Web Tab' ? ok({ kind: 'customTab', name: inNamespace(rest, own) }) : null;
     case 'app':
       // Standard and package apps carry a prefix in Translations that the key leaves out: only "App <Name>".
       return g.componentLabel === 'App' && r.title === `App ${rest}` ? ok({ kind: 'customApplication', name: rest }) : null;
@@ -171,14 +173,14 @@ const BOT_STEP_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
  * talks in, its primary one too (the file's order does not say which is primary; the editor leaves out the org default
  * language anyway); [] when the bot names none.
  */
-function botTarget(r) {
+function botTarget(r, own) {
   const c = r.chat;
-  const api = (v) => typeof v === 'string' && API.test(v) && !v.includes('__');
+  const api = (v) => typeof v === 'string' && API.test(v) && !isPackaged(v, own);
   if (!c || !['bot', 'template', 'block'].includes(c.kind) || !api(c.name) || !api(c.dialog)) return null;
   if (c.kind !== 'template' && !api(c.version)) return null;
   const langs = Array.isArray(c.languages) ? c.languages.filter((l) => typeof l === 'string') : [];
   if (langs.length === 1) return null;
-  const base = { kind: 'botText', botKind: c.kind, name: c.name, version: c.kind === 'template' ? null : c.version, dialog: c.dialog, languages: langs };
+  const base = { kind: 'botText', botKind: c.kind, name: inNamespace(c.name, own), version: c.kind === 'template' ? null : c.version, dialog: c.dialog, languages: langs };
   if (c.part === 'label') return { ...base, part: 'label' };
   const p = c.path;
   if (c.part !== 'message' || typeof c.messageId !== 'string' || !BOT_STEP_ID.test(c.messageId) || !p || !Array.isArray(p.steps) || !p.steps.length) return null;
@@ -195,9 +197,9 @@ function botTarget(r) {
  * found when the editor loads (renameKeyOf): only a field renamed in the org default language has one. A custom
  * object's record name and a label borrowed from another object (Account Name on a Contact) keep Go to translation.
  */
-function renameTarget(r) {
+function renameTarget(r, own) {
   const g = r.goto;
-  const api = (v) => typeof v === 'string' && API.test(v) && !/__/.test(v.replace(/__c$/, '')); // no package prefix
+  const api = (v) => typeof v === 'string' && API.test(v) && !isPackaged(v.replace(/__c$/, ''), own); // no package prefix
   if (typeof r.key !== 'string' || !api(g.object)) return null;
   if (r.key === `object:${g.object}`) return { kind: 'renamedObject', object: g.object, form: g.plural ? 'plural' : 'singular' };
   if (g.recordName || !g.fieldName || g.custom || /__/.test(g.object) || r.key !== `field:${g.object}.${g.fieldName}`) return null;
@@ -265,8 +267,9 @@ export function flowVersionProblem(def, target) {
 /** Reads the flow's versions again and refuses a flow text target whose version is no longer the newest. */
 async function checkFlowVersion(session, target) {
   if (target?.kind !== 'flowText') return;
-  if (!API.test(target.flow || '') || target.flow.includes('__')) throw new Error('Unexpected flow for a flow translation.');
-  const [def] = await queryAll(session, `SELECT ActiveVersionId, LatestVersionId, LatestVersion.VersionNumber FROM FlowDefinition WHERE DeveloperName = '${target.flow}' AND NamespacePrefix = null LIMIT 1`, { tooling: true }).catch((e) => {
+  const own = await loadOwnNamespace(session);
+  if (!API.test(target.flow || '') || isPackaged(target.flow, own)) throw new Error('Unexpected flow for a flow translation.');
+  const [def] = await queryAll(session, `SELECT ActiveVersionId, LatestVersionId, LatestVersion.VersionNumber FROM FlowDefinition WHERE DeveloperName = '${plainName(target.flow, own)}' AND ${ownWhere(own)} LIMIT 1`, { tooling: true }).catch((e) => {
     throw asPlain(e);
   });
   const problem = flowVersionProblem(def, target);

@@ -22,16 +22,16 @@ const CUSTOM_FIELD = /__c$/;
  * "<Object>.<API name>" (picklist values "<Object>.<Field>: <value>", layout sections "<Object>.<layout>: <section>").
  * A global value set's value is named "<value set>: <value>" (no object). Standard fields and their values are
  * Salesforce's text. Rename Tabs and Labels rows (issue #32): a custom object's tab (its plural name) and a renamed
- * standard object (its singular) or field (by its Rename Tabs key) save through renameSaveTarget.
+ * standard object (its singular) or field (by its Rename Tabs key) save through renameSaveTarget. `own`: see saveTarget.
  */
-export function workbenchSaveTarget(item) {
+export function workbenchSaveTarget(item, own = null) {
   const g = item.goto;
-  if (g?.page === 'rename') return renameSaveTarget(item);
+  if (g?.page === 'rename') return renameSaveTarget(item, own);
   if (g?.page !== 'workbench') return null;
   const object = item.object;
   const after = object && String(item.name).startsWith(`${object}.`) ? String(item.name).slice(object.length + 1) : null;
   // Package items are not in the report (report.js isOwnItem); one here still keeps Go to translation only.
-  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name', 'valueSet'].includes(k) || isOwnItem(v)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section', 'part', 'column'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
+  const ok = (t) => (Object.entries(t).every(([k, v]) => !['object', 'field', 'name', 'valueSet'].includes(k) || isOwnItem(v, own)) && Object.entries(t).every(([k, v]) => ['kind', 'value', 'layout', 'section', 'part', 'column'].includes(k) ? typeof v === 'string' && v.trim() !== '' : typeof v === 'string' && API.test(v)) ? t : null);
   switch (item.type) {
     case ITEM_TYPE.REPORT_TYPE: {
       // report.js reportTypeItems: `reportType` { name, part, section, column }; a section's or column's master text is the row's.
@@ -102,7 +102,7 @@ export function workbenchSaveTarget(item) {
       return !object && g.componentLabel === 'App' ? ok({ kind: 'customApplication', name: item.name }) : null;
     case ITEM_TYPE.FLOW: {
       const t = flowSaveTarget(item);
-      return t && ['flow', 'screen', 'field', 'name'].every((k) => t[k] === undefined || (API.test(t[k]) && isOwnItem(t[k]))) ? t : null;
+      return t && ['flow', 'screen', 'field', 'name'].every((k) => t[k] === undefined || (API.test(t[k]) && isOwnItem(t[k], own))) ? t : null;
     }
     default:
       return null;
@@ -114,10 +114,10 @@ export function workbenchSaveTarget(item) {
  * are a custom object's tab: its plural. Renamed rows (report.js renamedItems) are a standard object, named by
  * the object (its singular), or a field "<Object>.<Field>" with its Rename Tabs key in goto.renameKey.
  */
-export function renameSaveTarget(item) {
+export function renameSaveTarget(item, own = null) {
   const g = item.goto;
   const object = item.object;
-  if (typeof object !== 'string' || !API.test(object) || !isOwnItem(object) || g?.object !== object) return null;
+  if (typeof object !== 'string' || !API.test(object) || !isOwnItem(object, own) || g?.object !== object) return null;
   if (item.type === ITEM_TYPE.TAB) return g.custom && g.plural && item.name === object ? { kind: 'renamedObject', object, form: 'plural' } : null;
   if (item.type !== ITEM_TYPE.RENAMED || g.custom) return null;
   if (!g.renameKey) return item.name === object ? { kind: 'renamedObject', object, form: 'singular' } : null;
@@ -174,9 +174,10 @@ export function flowSaveTarget(item) {
  * What Save on a report row writes, or null when the row keeps Go to translation only (a translated row, the org
  * default's master rows, package items, Salesforce's own text, and types the report cannot save).
  * Custom label: { kind: 'label', labelId, language, max }. Workbench: { kind: 'workbench', target, language, max,
- * tooLong }, `target` as workbenchSaveTarget gives it, `max` and `tooLong` (the message) its kind's limit.
+ * tooLong }, `own`: the org's own namespace (report.namespace), or null: its items are no package items (issue #116).
+ * `target` as workbenchSaveTarget gives it, `max` and `tooLong` (the message) its kind's limit.
  */
-export function saveTarget(item) {
+export function saveTarget(item, own = null) {
   // A row that says why it has no Save (report.js NO_SAVE: Pipeline Inspection metric names, Forecast Category, issue #8).
   if (!item || item.translated !== false || !item.language || !item.goto || item.noSave) return null;
   const g = item.goto;
@@ -185,7 +186,7 @@ export function saveTarget(item) {
     if (!ID.test(g.labelId || '') || g.namespace || g.masterLanguage === item.language) return null;
     return { kind: SAVE_KIND.LABEL, labelId: g.labelId, language: item.language, max: MAX_LABEL_VALUE };
   }
-  const target = workbenchSaveTarget(item);
+  const target = workbenchSaveTarget(item, own);
   const limit = target && workbenchLimit(target);
   return limit ? { kind: SAVE_KIND.WORKBENCH, target, language: item.language, max: limit.max, tooLong: limit.message } : null;
 }

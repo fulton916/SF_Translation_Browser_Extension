@@ -10,7 +10,7 @@
 //   Language Settings; issue #81, dev org: a French translator with View Setup saves French, and German is refused
 //   with INSUFFICIENT_ACCESS_OR_READONLY). View Setup and Configuration alone allows only reading.
 
-import { API_VERSION, SfError, queryAll, sfWrite } from './sfApi.js';
+import { API_VERSION, SfError, loadOwnNamespace, queryAll, sfWrite } from './sfApi.js';
 import { activeLanguages } from './report.js';
 
 export const MAX_VALUE = 1000;
@@ -95,8 +95,9 @@ export async function loadLabelEditor(session, labelId) {
     throw new SfError(rows.failed.status || 400, rows.failed.code === 'INVALID_TYPE' ? MESSAGES.noWorkbench : plainError(rows.failed, 'read'), rows.failed.code || null);
   }
   if (!label) throw new SfError(404, MESSAGES.noLabel);
+  const own = label.NamespacePrefix ? await loadOwnNamespace(session) : null;
   return {
-    label: { id: label.Id, name: label.Name, namespace: label.NamespacePrefix || null, language: label.Language, value: label.Value },
+    label: { id: label.Id, name: label.Name, namespace: label.NamespacePrefix && label.NamespacePrefix !== own ? label.NamespacePrefix : null, language: label.Language, value: label.Value },
     languages: editorLanguages(label.Language, translations, rows),
   };
 }

@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, askMetadataAgain, queryAll, soapCall, loadOrgData, loadDescribe, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, askMetadataAgain, queryAll, soapCall, loadOrgData, loadOwnNamespace, loadDescribe, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -51,6 +51,7 @@ import {
 import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
 import { loadReportChat } from './chatApi.js';
 import { plainReadError } from './readErrors.js';
+import { ownColumn, ownRows, ownWhere, plainName, qualify } from './ownNamespace.js';
 
 /**
  * The org default language and the active Translation Workbench languages besides it.
@@ -115,23 +116,25 @@ export async function listMetadataNames(session, type) {
  * Custom report types of the org's own (issue #7), from a listMetadata answer: { names, salesforce }. Package ones are
  * left out. `salesforce`: the ones Salesforce made and no one changed since, created and last changed by an Automated
  * Process user (`automated`: their Ids). Dev org, Dec 2026: 16 of 17 (flow orchestration, Program_*, AP_* activity
- * report types), made when the org was set up. Pure.
+ * report types), made when the org was set up. `own`: the org's own namespace, or null; listMetadata names its items
+ * without it, the answer has it (issue #116). Pure.
  */
-export function ownReportTypes(listXml, automated = new Set()) {
+export function ownReportTypes(listXml, automated = new Set(), own = null) {
   const names = [];
   const salesforce = [];
   for (const b of xmlBlocks(listXml, 'result')) {
     const name = xmlValue(b, 'fullName');
-    if (!name || !isOwnItem(name) || xmlValue(b, 'namespacePrefix') || /^(installed|deprecated|deleted)/.test(xmlValue(b, 'manageableState') || '')) continue;
+    const isOwn = !!own && xmlValue(b, 'namespacePrefix') === own;
+    if (!name || !isOwnItem(name, own) || (xmlValue(b, 'namespacePrefix') && !isOwn) || /^(installed|deprecated|deleted)/.test(xmlValue(b, 'manageableState') || '')) continue;
     const id15 = (id) => String(id || '').slice(0, 15);
     const byAutomated = [xmlValue(b, 'createdById'), xmlValue(b, 'lastModifiedById')].every((id) => automated.has(id15(id)));
-    (byAutomated ? salesforce : names).push(name);
+    (byAutomated ? salesforce : names).push(isOwn ? qualify(name, own) : name);
   }
   return { names: names.sort(), salesforce: salesforce.sort() };
 }
 
 /** The org's own custom report types (ownReportTypes): listMetadata, and the Automated Process users that made Salesforce's. */
-async function loadOwnReportTypes(session) {
+async function loadOwnReportTypes(session, own) {
   const v = API_VERSION_NUMBER;
   const [xml, automated] = await Promise.all([
     soapCall(session, 'metadata', '', `<s:listMetadata><s:queries><s:type>ReportType</s:type></s:queries><s:asOfVersion>${v}</s:asOfVersion></s:listMetadata>`),
@@ -143,7 +146,7 @@ async function loadOwnReportTypes(session) {
         return new Set();
       }),
   ]);
-  return ownReportTypes(xml, automated);
+  return ownReportTypes(xml, automated, own);
 }
 
 /**
@@ -168,11 +171,16 @@ export function renameCandidates(objects, listed, orgDefault, skip = []) {
  * object names per item type (package items are left out, see isOwnItem).
  */
 export function reportObjects(objects, ...itemObjects) {
+  return objectsToCheck(null, objects, itemObjects);
+}
+
+/** reportObjects of an org whose own namespace is `own` (issue #116): objects with that prefix are its own. */
+export function objectsToCheck(own, objects, itemObjects) {
   const known = new Set((objects || []).map((o) => o.name));
   const out = new Set();
-  for (const o of objects || []) if (/__c$/.test(o.name) && isOwnItem(o.name)) out.add(o.name);
+  for (const o of objects || []) if (/__c$/.test(o.name) && isOwnItem(o.name, own)) out.add(o.name);
   for (const n of itemObjects.flatMap((list) => list || [])) {
-    if (n && known.has(n) && API_NAME.test(n) && isOwnItem(n) && !/__(mdt|e|b|x|kav|share|history|feed)$/i.test(n)) out.add(n);
+    if (n && known.has(n) && API_NAME.test(n) && isOwnItem(n, own) && !/__(mdt|e|b|x|kav|share|history|feed)$/i.test(n)) out.add(n);
   }
   return [...out].sort();
 }
@@ -183,9 +191,9 @@ export function reportObjects(objects, ...itemObjects) {
  * CustomObjectTranslation files can still be read by name. A field without an object name has the table's API name,
  * or an Id (it starts with a digit: Data Cloud objects, which Translation Workbench does not hold).
  */
-export function unlistedObjects(objects, fieldObjects) {
+export function unlistedObjects(objects, fieldObjects, own = null) {
   const known = new Set((objects || []).map((o) => o.name));
-  return reportObjects((fieldObjects || []).filter((n) => n && !known.has(n) && !/^\d/.test(n)).map((name) => ({ name })), fieldObjects);
+  return objectsToCheck(own, (fieldObjects || []).filter((n) => n && !known.has(n) && !/^\d/.test(n)).map((name) => ({ name })), [fieldObjects]);
 }
 
 /**
@@ -202,19 +210,20 @@ export function editedLayoutObjects(layouts) {
  * `only`: the language codes to check (issue #119); null checks every active language.
  * `onProgress(text)`: a short status line while it reads. Read-only. `pollMs`: how often a retrieve is asked for.
  * A session with `signal` can be cancelled: the promise then rejects.
- * Returns { orgId, orgDefault, active, languages, items, missing, warnings, notes }; `active`: every active language,
- * chosen or not; `notes`: what the log should say and the user need not know.
+ * Returns { orgId, orgDefault, namespace, active, languages, items, missing, warnings, notes }; `namespace`: the org's
+ * own, or null; `active`: every active language, chosen or not; `notes`: what the log should say and the user need not know.
  */
 export async function loadMissingTranslations(session, { only = null, onProgress, pollMs } = {}) {
   const say = (t) => onProgress?.(t);
   const notes = [];
   askMetadataAgain(session);
   say('Reading the active languages…');
-  const { orgId, orgDefault, languages: active } = await loadActiveLanguages(session);
+  // The org's own namespace (issue #116): items with it are the org's own, not a package's.
+  const [{ orgId, orgDefault, languages: active }, own] = await Promise.all([loadActiveLanguages(session), loadOwnNamespace(session, { refresh: true })]);
   const languages = only ? active.filter((l) => only.includes(l.code)) : active;
   const inactive = (only || []).filter((c) => !active.some((l) => l.code === c));
   const warnings = inactive.length ? [`Languages no longer active, left out: ${inactive.join(', ')}.`] : [];
-  if (!languages.length) return { orgId, orgDefault, active, ...summarize([], []), warnings, notes };
+  if (!languages.length) return { orgId, orgDefault, namespace: own, active, ...summarize([], []), warnings, notes };
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
   const soft = (what) => (e) => {
@@ -223,6 +232,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     return null;
   };
 
+  // Own rows are named with the org's namespace, as the translation files name them.
+  const named = (column) => (rows) => ownRows(rows, own, column);
   let listsRead = 0;
   const lists = (reads) => {
     const sayLists = () => say(`Reading custom labels, objects, tabs and apps… ${listsRead} of ${reads.length}`);
@@ -233,22 +244,22 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     // Read again, not from the 5-minute cache: "Run again" shows what changed, and a read that timed out is tried again.
     loadOrgData(session, { refresh: true }),
     // The org's own labels only: a large org can hold 100 times as many translations of package labels, which labelItems leaves out.
-    queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ExternalString.NamespacePrefix = null AND Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
-    queryAll(session, 'SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE NamespacePrefix = null', { tooling: true })
+    queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ${ownWhere(own, 'ExternalString.NamespacePrefix')} AND Language IN ('${codes.join("','")}')`, { tooling: true }).catch(soft('Custom labels')),
+    queryAll(session, `SELECT TableEnumOrId, EntityDefinition.QualifiedApiName FROM CustomField WHERE ${ownWhere(own)}`, { tooling: true })
       .then((r) => r.map((f) => f.EntityDefinition?.QualifiedApiName || f.TableEnumOrId))
       .catch(soft('Field labels on standard objects')),
-    queryAll(session, 'SELECT SobjectType FROM RecordType WHERE NamespacePrefix = null')
+    queryAll(session, `SELECT SobjectType FROM RecordType WHERE ${ownWhere(own)}`)
       .then((r) => r.map((x) => x.SobjectType))
       .catch(soft('Record types on standard objects')),
-    queryAll(session, 'SELECT DeveloperName, MasterLabel FROM GlobalValueSet WHERE NamespacePrefix = null', { tooling: true }).catch(soft('Global value sets')),
+    queryAll(session, `SELECT DeveloperName, MasterLabel${ownColumn(own)} FROM GlobalValueSet WHERE ${ownWhere(own)}`, { tooling: true }).then(named('DeveloperName')).catch(soft('Global value sets')),
     // StandardLabel: the action shows a Salesforce label (LogACall, NewChild…), which Translation Workbench does not list.
-    queryAll(session, 'SELECT DeveloperName, MasterLabel, SobjectType FROM QuickActionDefinition WHERE NamespacePrefix = null AND StandardLabel = null', { tooling: true }).catch(soft('Quick actions')),
+    queryAll(session, `SELECT DeveloperName, MasterLabel, SobjectType${ownColumn(own)} FROM QuickActionDefinition WHERE ${ownWhere(own)} AND StandardLabel = null`, { tooling: true }).then(named('DeveloperName')).catch(soft('Quick actions')),
     loadButtons(session).catch(soft(`Buttons and links ${NO_FIELDS}`)),
-    queryAll(session, 'SELECT Name, TableEnumOrId, EntityDefinition.QualifiedApiName, CreatedDate, LastModifiedDate FROM Layout WHERE NamespacePrefix = null', { tooling: true }).catch(
+    queryAll(session, `SELECT Name, TableEnumOrId, EntityDefinition.QualifiedApiName, CreatedDate, LastModifiedDate FROM Layout WHERE ${ownWhere(own)}`, { tooling: true }).catch(
       soft(`Layout sections ${NO_FIELDS}`)
     ),
     // Flows of the org's own; VersionNumber is the active version's (dev org, Dec 2026). Inactive flows are left out later.
-    queryAll(session, 'SELECT ApiName, DurableId, Label, ActiveVersionId, LatestVersionId, ProcessType, VersionNumber FROM FlowDefinitionView WHERE NamespacePrefix = null').catch(soft('Flow text')),
+    queryAll(session, `SELECT ApiName, DurableId, Label, ActiveVersionId, LatestVersionId, ProcessType, VersionNumber${ownColumn(own)} FROM FlowDefinitionView WHERE ${ownWhere(own)}`).then(named('ApiName')).catch(soft('Flow text')),
     listMetadataNames(session, 'CustomObjectTranslation').catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`)),
     // Every tab of no object, hidden ones too: TabDefinition lists only the tabs the user can see (dev org, Dec 2026,
     // issue #2). Null when not read: the web tabs are then taken from TabDefinition.
@@ -260,7 +271,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
       }),
     // The org's own Lightning and Classic apps (issue #4): their names are in the Translations file, and a retrieve
     // holds only the apps it names. Salesforce's standard apps have the namespace "standard".
-    queryAll(session, 'SELECT DeveloperName FROM CustomApplication WHERE NamespacePrefix = null', { tooling: true })
+    queryAll(session, `SELECT DeveloperName${ownColumn(own)} FROM CustomApplication WHERE ${ownWhere(own)}`, { tooling: true })
+      .then(named('DeveloperName'))
       .then((r) => r.map((a) => a.DeveloperName))
       .catch(soft('App names')),
     // Industries Timeline setup names (issue #31). An org without an Industries cloud has none: an empty list, no warning.
@@ -282,7 +294,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     // Record alert categories and templates (issue #28). An org without Record Alerts has none: empty lists, no warning.
     loadRecordAlerts(session, { refresh: true }).catch(soft('Record alert categories and templates')),
     // Workflow tasks (issue #20): their objects. A custom object's file is read anyway; a standard object's only with one.
-    queryAll(session, 'SELECT EntityDefinition.QualifiedApiName FROM WorkflowTask WHERE NamespacePrefix = null', { tooling: true })
+    queryAll(session, `SELECT EntityDefinition.QualifiedApiName FROM WorkflowTask WHERE ${ownWhere(own)}`, { tooling: true })
       .then((r) => r.map((t) => t.EntityDefinition?.QualifiedApiName))
       .catch(soft(`Workflow task subjects ${NO_FIELDS}`)),
     // Data Cloud data connectors (issue #24). An org without them has none: an empty list, no warning.
@@ -292,7 +304,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     // Renamed Pipeline Inspection metrics (issue #8). An org without Pipeline Inspection has none: an empty list, no warning.
     loadPipelineMetrics(session, { refresh: true }).catch(soft('Pipeline Inspection metric names')),
     // Custom report types of the org's own (issue #7): their texts are in the Translations files.
-    loadOwnReportTypes(session).catch(soft('Report type texts')),
+    loadOwnReportTypes(session, own).catch(soft('Report type texts')),
     // In-App Guidance prompts and walkthroughs (issue #9): master texts here, translations in the Translations files.
     // An org without In-App Guidance has none: an empty list, no warning.
     loadPrompts(session, { refresh: true }).catch(soft('In-App Guidance texts')),
@@ -307,7 +319,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
-  const stages = { session, org, codes, orgDefault, soft, warnings, notes, part, pollMs };
+  const stages = { session, org, own, codes, orgDefault, soft, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
     flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null, prompts),
@@ -325,28 +337,31 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
   if (reportTypes?.salesforce.length) notes.push(`Report types Salesforce made and no one changed, left out: ${reportTypes.salesforce.length} (${reportTypes.salesforce.join(', ')}).`);
   const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, fileRows.prompts, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
-  return { orgId, orgDefault, active, ...summarize(languages, items), warnings, notes };
+  // Go to translation then looks for an own name without the namespace too (locator.js withOwnNames).
+  const shown = own ? items.map((i) => (i.goto?.page === 'workbench' ? { ...i, goto: { ...i.goto, ownNamespace: own } } : i)) : items;
+  return { orgId, orgDefault, namespace: own, active, ...summarize(languages, shown), warnings, notes };
 }
 
 /** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
-async function objectStage({ session, org, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }) {
+async function objectStage({ session, org, own, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }) {
   const items = [];
   part('objects', 'the list of objects to check');
   // Objects: "<object>-<language>" per language, and "<object>-<org default>" for the master texts.
   const ownButtons = (buttons || []).filter((b) => !b.namespace);
   const rules = (org.validationRules || []).filter((v) => !v.NamespacePrefix); // active ones only
   const ruleObjects = rules.map((v) => v.EntityDefinition?.QualifiedApiName);
-  const activeRules = org.validationRules ? new Set(rules.map((v) => `${v.EntityDefinition?.QualifiedApiName}.${v.ValidationName}`)) : null;
+  // An own rule's name with the org's namespace, and without it.
+  const activeRules = org.validationRules ? new Set(rules.flatMap((v) => [v.ValidationName, plainName(v.ValidationName, own)].map((n) => `${v.EntityDefinition?.QualifiedApiName}.${n}`))) : null;
   const actions = new Map((quickActions || []).map((a) => [`${a.SobjectType}.${a.DeveloperName}`, a.MasterLabel]));
   const buttonLabels = new Map(ownButtons.map((b) => [`${b.object}.${b.name}`, b.label]));
   const ownLayouts = new Set((layouts || []).map((l) => l.Name));
-  const withItems = reportObjects(org.objects, fieldObjects, rtObjects, ruleObjects, (quickActions || []).map((a) => a.SobjectType), ownButtons.map((b) => b.object), (fieldSets || []).filter((f) => !f.namespace).map((f) => f.object), workflowTaskObjects);
+  const withItems = objectsToCheck(own, org.objects, [fieldObjects, rtObjects, ruleObjects, (quickActions || []).map((a) => a.SobjectType), ownButtons.map((b) => b.object), (fieldSets || []).filter((f) => !f.namespace).map((f) => f.object), workflowTaskObjects]);
   // Objects that can only have a layout section: the org default file first, so each language is read only for
   // those that have one (few objects, even in a large org).
-  const layoutOnly = reportObjects(org.objects, editedLayoutObjects(layouts)).filter((o) => !withItems.includes(o));
+  const layoutOnly = objectsToCheck(own, org.objects, [editedLayoutObjects(layouts)]).filter((o) => !withItems.includes(o));
   const probe = await readMetadata(session, 'CustomObjectTranslation', layoutOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Layout sections ${NO_FIELDS}`));
   // A switched-off feature leaves fields on an object the org does not have: its file is empty.
-  const unlisted = org.objects ? unlistedObjects(org.objects, fieldObjects) : [];
+  const unlisted = org.objects ? unlistedObjects(org.objects, fieldObjects, own) : [];
   const unlistedXml = await readMetadata(session, 'CustomObjectTranslation', unlisted.map((o) => `${o}-${orgDefault}`)).catch(soft(unlisted.join(', ')));
   // Standard objects with a renamed name or field and nothing else of the org's own (issue #83): the org default
   // file first, as for layout sections.
@@ -392,7 +407,7 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
       const nameLabel = recordNameMaster([...translations.values()]);
       for (const c of codes) {
         const translation = translations.get(c);
-        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, inactiveFilters, ownLayouts, nameLabel, labelPlural: pluralOf.get(o) }));
+        items.push(...objectItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, hasTab: withTab.has(o), actions, buttonLabels, activeRules, inactiveFilters, ownLayouts, nameLabel, labelPlural: pluralOf.get(o), own }));
         items.push(...renamedItems({ object: o, objectLabel: labelOf.get(o), language: c, translation, master, fieldNames: fieldNames.get(o) }));
       }
     }
@@ -400,6 +415,19 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
 
   part('objects', '');
   return items;
+}
+
+/**
+ * A parsed Translations file (parseTranslations) with own items named with the org's namespace `own` (issue #116).
+ * `names`: the own items' names, with it. A retrieved file (`plainFile`) names them without it; a file read with
+ * readMetadata has it. Renamed metrics stay without it, as loadPipelineMetrics names them. Pure.
+ */
+export function withOwnNamespace(translation, own, names, plainFile) {
+  if (!translation || !own) return translation;
+  const rename = (list) => (list || []).map((x) => (names.has(qualify(x.name, own)) ? { ...x, name: qualify(x.name, own) } : x));
+  const out = { ...translation, pipelineInspMetricConfigs: (translation.pipelineInspMetricConfigs || []).map((x) => ({ ...x, name: plainName(x.name, own) })) };
+  if (plainFile) for (const k of ['customTabs', 'customApplications', 'customPageWebLinks', 'quickActions', 'reportTypes', 'prompts']) out[k] = rename(translation[k]);
+  return out;
 }
 
 /**
@@ -411,24 +439,24 @@ async function objectStage({ session, org, codes, orgDefault, soft, part }, { fi
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
-  const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t));
-  const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a));
+async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
+  const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t, own));
+  const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a, own));
   // Home page custom links (loadButtons: WebLink rows of the page CustomPageItem), package ones left out.
-  const homeLinks = (buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace && API_NAME.test(b.name || '') && isOwnItem(b.name)).map((b) => b.name);
+  const homeLinks = (buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace && API_NAME.test(b.name || '') && isOwnItem(b.name, own)).map((b) => b.name);
   const activeFlows = (flowDefs || []).filter((d) => d?.ActiveVersionId);
   // Renamed Pipeline Inspection metrics (issue #8): their master text is MasterLabel, so only the languages' files.
   // A retrieve puts a metric in the Translations files only when it names the metric too.
   const metrics = (pipelineMetrics || []).filter((m) => API_NAME.test(m?.DeveloperName || '') && m.MasterLabel);
   // Global quick actions (issue #5): their labels are in the Translations files, their master text is MasterLabel.
   const globalActions = new Map(
-    (quickActions || []).filter((a) => a?.SobjectType === GLOBAL_ACTION_OBJECT && API_NAME.test(a.DeveloperName || '') && isOwnItem(a.DeveloperName)).map((a) => [a.DeveloperName, a.MasterLabel])
+    (quickActions || []).filter((a) => a?.SobjectType === GLOBAL_ACTION_OBJECT && API_NAME.test(a.DeveloperName || '') && isOwnItem(a.DeveloperName, own)).map((a) => [a.DeveloperName, a.MasterLabel])
   );
   // Custom report types (issue #7): a retrieve puts them in the Translations files only when it names them too, and
   // sends each ReportType file, which holds the master texts.
-  const ownReportTypes = (reportTypeNames || []).filter((n) => API_NAME.test(n || '') && isOwnItem(n));
+  const ownReportTypes = (reportTypeNames || []).filter((n) => API_NAME.test(n || '') && isOwnItem(n, own));
   // In-App Guidance prompts (issue #9): as report types, in the Translations files only when the retrieve names them.
-  const ownPrompts = (prompts || []).filter((p) => API_NAME.test(p?.DeveloperName || '') && !p.NamespacePrefix && isOwnItem(p.DeveloperName));
+  const ownPrompts = (prompts || []).filter((p) => API_NAME.test(p?.DeveloperName || '') && !p.NamespacePrefix && isOwnItem(p.DeveloperName, own));
   const none = { tabs: [], apps: [], homeLinks: [], metrics: [], globalActions: [], reportTypes: [], prompts: [], flows: [] };
   const withMaster = webTabs.length || ownApps.length || homeLinks.length;
   const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length || metrics.length || globalActions.size || ownReportTypes.length || ownPrompts.length ? codes : [];
@@ -437,10 +465,12 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
   if (!trNames.length) return none;
   const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', metrics.length && 'metric', globalActions.size && 'global action', ownReportTypes.length && 'report type', ownPrompts.length && 'prompt', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   part('files', `${label} translations`);
-  const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f));
+  const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f, own));
+  // A retrieve names an own item without the org's namespace, in its files too; readMetadata names it with it.
+  const plain = (names) => names.map((n) => plainName(n, own));
   const files = await retrieveFiles(
     session,
-    { CustomTab: webTabs.filter((t) => API_NAME.test(t)), CustomApplication: ownApps, CustomPageWebLink: homeLinks, PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: [...globalActions.keys()], ReportType: ownReportTypes, Prompt: ownPrompts.map((p) => p.DeveloperName), Flow: flowNames, Translations: trNames },
+    { CustomTab: plain(webTabs.filter((t) => API_NAME.test(t))), CustomApplication: plain(ownApps), CustomPageWebLink: plain(homeLinks), PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: plain([...globalActions.keys()]), ReportType: plain(ownReportTypes), Prompt: plain(ownPrompts.map((p) => p.DeveloperName)), Flow: plain(flowNames), Translations: trNames },
     { pollMs }
   ).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -454,52 +484,59 @@ async function flowAndTabStage({ session, org, codes, orgDefault, soft, warnings
     if (!read) return (part('files', ''), none);
     Object.assign(xml, read);
   }
+  const fromZip = new Set(trNames.filter((c) => files.has(`translations/${c}.translation`)));
+  const ownNames = new Set([...webTabs, ...ownApps, ...homeLinks, ...globalActions.keys(), ...ownReportTypes, ...ownPrompts.map((p) => p.DeveloperName)]);
+  const parsed = new Map();
+  const parse = (c) => {
+    if (!parsed.has(c)) parsed.set(c, own ? withOwnNamespace(parseTranslations(xml[c]), own, ownNames, fromZip.has(c)) : parseTranslations(xml[c]));
+    return parsed.get(c);
+  };
   // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
-  const absent = files.size ? flowNames.filter((f) => !files.has(`flows/${f}.flow`) && !Object.values(xml).some((x) => x.includes(`<fullName>${f}</fullName>`))) : [];
+  const absent = files.size ? flowNames.filter((f) => !files.has(`flows/${plainName(f, own)}.flow`) && !Object.values(xml).some((x) => [f, plainName(f, own)].some((n) => x.includes(`<fullName>${n}</fullName>`)))) : [];
   if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
   const tabs = [];
   const appRows = [];
   const homeLinkRows = [];
-  const metricRows = metrics.length ? codes.flatMap((c) => pipelineMetricItems({ language: c, translation: parseTranslations(xml[c]), metrics })) : [];
+  const metricRows = metrics.length ? codes.flatMap((c) => pipelineMetricItems({ language: c, translation: parse(c), metrics })) : [];
   // Each language's file only: the master text is MasterLabel. A file read with readMetadata lists every action; the
   // rows keep only the org's own (globalActions).
-  const globalActionRows = globalActions.size ? codes.flatMap((c) => globalActionItems({ language: c, translation: parseTranslations(xml[c]), actions: globalActions })) : [];
+  const globalActionRows = globalActions.size ? codes.flatMap((c) => globalActionItems({ language: c, translation: parse(c), actions: globalActions, own })) : [];
   // A report type's master texts are in its ReportType file; without it (Translations read with readMetadata), in each
   // language's file, without the description.
-  const reportTypeMasters = new Map(ownReportTypes.map((n) => [n, parseReportType(files.get(`reportTypes/${n}.reportType`))]).filter(([, m]) => m));
-  const reportTypeRows = ownReportTypes.length ? codes.flatMap((c) => reportTypeItems({ language: c, translation: parseTranslations(xml[c]), names: ownReportTypes, masters: reportTypeMasters })) : [];
-  const promptRows = ownPrompts.length ? codes.flatMap((c) => promptItems({ language: c, translation: parseTranslations(xml[c]), prompts: ownPrompts })) : [];
-  const master = withMaster ? parseTranslations(xml[orgDefault]) : null;
+  const reportTypeMasters = new Map(ownReportTypes.map((n) => [n, parseReportType(files.get(`reportTypes/${plainName(n, own)}.reportType`))]).filter(([, m]) => m));
+  const reportTypeRows = ownReportTypes.length ? codes.flatMap((c) => reportTypeItems({ language: c, translation: parse(c), names: ownReportTypes, masters: reportTypeMasters, own })) : [];
+  const promptRows = ownPrompts.length ? codes.flatMap((c) => promptItems({ language: c, translation: parse(c), prompts: ownPrompts, own })) : [];
+  const master = withMaster ? parse(orgDefault) : null;
   for (const c of withMaster ? codes : []) {
-    const translation = parseTranslations(xml[c]);
-    if (webTabs.length) tabs.push(...tabItems({ language: c, translation, master }));
+    const translation = parse(c);
+    if (webTabs.length) tabs.push(...tabItems({ language: c, translation, master, own }));
     // Only the apps the org has now: a Translations file read with readMetadata lists them all anyway.
-    if (ownApps.length) appRows.push(...appItems({ language: c, translation, master }).filter((r) => ownApps.includes(r.name)));
+    if (ownApps.length) appRows.push(...appItems({ language: c, translation, master, own }).filter((r) => ownApps.includes(r.name)));
     // Only the links the org has now, as for apps.
-    if (homeLinks.length) homeLinkRows.push(...homeLinkItems({ language: c, translation, master }).filter((r) => homeLinks.includes(r.name)));
+    if (homeLinks.length) homeLinkRows.push(...homeLinkItems({ language: c, translation, master, own }).filter((r) => homeLinks.includes(r.name)));
   }
   // An app the org has that a language's file leaves out has no row: name it, as flows left out are named.
   const appsIn = (t) => new Set((t?.customApplications || []).map((a) => a.name));
-  const filesRead = codes.filter((c) => xml[c] != null).map((c) => appsIn(parseTranslations(xml[c])));
+  const filesRead = codes.filter((c) => xml[c] != null).map((c) => appsIn(parse(c)));
   const appsAbsent = filesRead.length ? ownApps.filter((a) => filesRead.some((names) => !names.has(a))) : [];
   if (appsAbsent.length) warnings.push(`App names of ${appsAbsent.join(', ')} not checked: Salesforce left ${appsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const linksIn = (t) => new Set((t?.customPageWebLinks || []).map((l) => l.name));
-  const linkFiles = codes.filter((c) => xml[c] != null).map((c) => linksIn(parseTranslations(xml[c])));
+  const linkFiles = codes.filter((c) => xml[c] != null).map((c) => linksIn(parse(c)));
   const linksAbsent = linkFiles.length ? homeLinks.filter((l) => linkFiles.some((names) => !names.has(l))) : [];
   if (linksAbsent.length) warnings.push(`Home page custom links ${linksAbsent.join(', ')} not checked: Salesforce left ${linksAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const actionsIn = (t) => new Set((t?.quickActions || []).map((a) => a.name));
-  const actionFiles = codes.filter((c) => xml[c] != null).map((c) => actionsIn(parseTranslations(xml[c])));
+  const actionFiles = codes.filter((c) => xml[c] != null).map((c) => actionsIn(parse(c)));
   const actionsAbsent = actionFiles.length ? [...globalActions.keys()].filter((a) => actionFiles.some((names) => !names.has(a))) : [];
   if (actionsAbsent.length) warnings.push(`Global quick actions ${actionsAbsent.join(', ')} not checked: Salesforce left ${actionsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   const typesIn = (t) => new Set((t?.reportTypes || []).map((r) => r.name));
-  const typeFiles = codes.filter((c) => xml[c] != null).map((c) => typesIn(parseTranslations(xml[c])));
+  const typeFiles = codes.filter((c) => xml[c] != null).map((c) => typesIn(parse(c)));
   const typesAbsent = typeFiles.length ? ownReportTypes.filter((n) => typeFiles.some((names) => !names.has(n))) : [];
   const promptsIn = (t) => new Set((t?.prompts || []).map((p) => p.name));
-  const promptFiles = codes.filter((c) => xml[c] != null).map((c) => promptsIn(parseTranslations(xml[c])));
+  const promptFiles = codes.filter((c) => xml[c] != null).map((c) => promptsIn(parse(c)));
   const promptsAbsent = promptFiles.length ? ownPrompts.map((p) => p.DeveloperName).filter((n) => promptFiles.some((names) => !names.has(n))) : [];
   if (promptsAbsent.length) warnings.push(`In-App Guidance prompts ${promptsAbsent.join(', ')} not checked: Salesforce left ${promptsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   if (typesAbsent.length) warnings.push(`Report types ${typesAbsent.join(', ')} not checked: Salesforce left ${typesAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
-  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings }) : [];
+  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings, own }) : [];
   part('files', '');
   return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, globalActions: globalActionRows, reportTypes: reportTypeRows, prompts: promptRows, flows };
 }
@@ -619,22 +656,25 @@ async function standardValueSetStage({ session, org, codes, soft, notes, part },
  * `translations`: { language → Translations XML }; `definitions`: FlowDefinitionView rows of active flows; `files`: the
  * retrieved files. A retrieve gives a flow's active version, the one to check; a flow not in it is read by version.
  */
-async function flowTextItems(session, { codes, translations, definitions, files, part, soft, warnings }) {
-  const byLanguage = new Map(codes.filter((c) => translations[c] != null).map((c) => [c, parseFlowTranslations(translations[c])]));
+async function flowTextItems(session, { codes, translations, definitions, files, part, soft, warnings, own }) {
+  // An own flow is named with the org's namespace; a retrieved file names it without (issue #116).
+  const ownFlows = new Set((own ? definitions : []).map((d) => d.ApiName));
+  const entriesOf = (c) => new Map([...parseFlowTranslations(translations[c])].map(([n, entry]) => [ownFlows.has(qualify(n, own)) ? qualify(n, own) : n, entry]));
+  const byLanguage = new Map(codes.filter((c) => translations[c] != null).map((c) => [c, entriesOf(c)]));
   const listed = new Set([...byLanguage.values()].flatMap((m) => [...m.keys()]));
-  const { check, newer } = flowsToCheck(definitions, listed);
+  const { check, newer } = flowsToCheck(definitions, listed, own);
   if (newer.length) {
     warnings.push(
       `Flow text of ${newer.join(', ')} not checked: each has a version newer than its active one, and Salesforce's Translations metadata holds only a flow's newest version. Check ${newer.length > 1 ? 'them' : 'it'} in Translation Workbench (Flow Version: the active one), or activate or delete the newer version.`
     );
   }
-  const retrieved = (f) => files.get(`flows/${f.name}.flow`);
+  const retrieved = (f) => files.get(`flows/${plainName(f.name, own)}.flow`);
   const toRead = check.filter((f) => !retrieved(f));
   const xml = toRead.length ? await readMetadata(session, 'Flow', toRead.map((f) => `${f.name}-${f.version}`), (d, n) => part('files', `flow text ${d} of ${n}`)).catch(soft('Flow text')) : {};
   const items = [];
   const unread = [];
   for (const f of check) {
-    const body = retrieved(f) || xml?.[`${f.name}-${f.version}`];
+    const body = retrieved(f) || xml?.[`${f.name}-${f.version}`] || xml?.[`${plainName(f.name, own)}-${f.version}`];
     const master = parseFlowVersion(body);
     if (!master && xml) unread.push(f.name);
     for (const [c, entries] of byLanguage) items.push(...flowItems({ language: c, flow: f, master, translation: entries.get(f.name) }));

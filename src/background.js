@@ -1103,7 +1103,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     ...located,
     // Translation Workbench cards the panel can save (issue #29): the item to save, for the edit box.
     results: (located.results || []).map((r) => {
-      const edit = workbenchTarget(r);
+      const edit = workbenchTarget(r, org.namespace);
       return edit ? { ...r, edit } : r;
     }),
     orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows, fieldSets: !!orgIndex.fieldSets, sharingReasons: !!orgIndex.sharingReasons, workflowTasks: !!orgIndex.workflowTasks } : null,
