@@ -46,6 +46,8 @@ const QUERIES = [
 function org({ failQuery = null, failSoap = null, failure = null } = {}) {
   const calls = [];
   globalThis.fetch = async (u, opts = {}) => {
+    // The org's own namespace (issue #116): none.
+    if (/NamespacePrefix FROM Organization$/.test(decodeURIComponent(u))) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     if (opts.method === 'POST') {
       const type = /<s:type>(\w+)<\/s:type>/.exec(opts.body)[1];
       const list = /listMetadata/.test(opts.body);

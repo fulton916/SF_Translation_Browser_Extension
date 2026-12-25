@@ -200,6 +200,8 @@ test('#28: loadRecordAlerts reads both lists and their Localization rows; an org
   const urls = [];
   globalThis.fetch = async (u) => {
     const url = decodeURIComponent(u);
+    // The org's own namespace, read because a row has a prefix (issue #116): none.
+    if (/FROM Organization$/.test(url)) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     urls.push(url);
     const records = url.includes('FROM RecordAlertCategoryLocalization') ? CAT_LOCAL : url.includes('FROM RecordAlertTemplateLocalization') ? TPL_LOCAL : url.includes('FROM RecordAlertCategory') ? CATEGORIES : TEMPLATES;
     return { ok: true, json: async () => ({ done: true, records }) };

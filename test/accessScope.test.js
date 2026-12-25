@@ -169,6 +169,8 @@ const GERMAN_SET = '0PS000000000003AAA';
 function org({ users, groupStatus = 'Updated', failOn = null } = {}) {
   const urls = [];
   globalThis.fetch = async (u) => {
+    // The org's own namespace (issue #116): none.
+    if (/NamespacePrefix FROM Organization$/.test(decodeURIComponent(u))) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     const q = decodeURIComponent(u);
     urls.push(q);
     if (failOn && failOn.test(q)) return fail(403, 'insufficient access rights on cross-reference id');
@@ -392,6 +394,8 @@ function layoutOrg({ failOn = null, failSoap = null, replies = [], soap = {} } =
   const queries = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (u, opts = {}) => {
+    // The org's own namespace (issue #116): none.
+    if (/NamespacePrefix FROM Organization$/.test(decodeURIComponent(u))) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     const q = decodeURIComponent(u);
     if (opts.method === 'POST') {
       const type = /<s:type>(\w+)<\/s:type>/.exec(opts.body)[1];

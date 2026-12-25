@@ -308,6 +308,8 @@ test('loadFlowScreens: the org\'s own flow without a namespace, every text Trans
   const urls = [];
   globalThis.fetch = async (u) => {
     const url = decodeURIComponent(u);
+    // The org's own namespace (issue #116): none.
+    if (/FROM Organization$/.test(url)) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     urls.push(url);
     if (url.includes('FROM FlowDefinition')) return { ok: true, json: async () => ({ done: true, records: [{ Id: '300000000000001AAA', MasterLabel: 'Demo Intake Flow', ActiveVersionId: '301000000000001AAA', LatestVersionId: '301000000000002AAA' }] }) };
     return {

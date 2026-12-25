@@ -16,7 +16,7 @@
 // - Only connectors that override a Salesforce connector can be made (Override feature), so an attribute, option or
 //   error re-labels the parent connector's.
 
-import { queryAll } from './sfApi.js';
+import { asOwn, queryAll } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { DATA_CONNECTOR_TEXTS, DATA_CONNECTOR_COMPONENT } from './locator.js';
 
@@ -158,7 +158,8 @@ export function loadDataConnectors(session, { refresh = false, localized = true 
     if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
     throw e;
   };
-  const q = (soql) => queryAll(session, soql, { tooling: true }).catch(none);
+  // Own items keep the name without the org's own namespace: a retrieve is asked by it, and its files have it.
+  const q = (soql) => asOwn(session, queryAll(session, soql, { tooling: true }).catch(none));
   return cached(setupCache, localized ? session.host : `${session.host}|nolocal`, refresh, async () => {
     const connectors = await q('SELECT Id, DeveloperName, MasterLabel, Description, SupportMessage, NamespacePrefix FROM DataConnector');
     if (!connectors.length) return groupDataConnectors({});

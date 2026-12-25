@@ -307,6 +307,8 @@ test('#24: loadDataConnectors reads the four lists and their LocalizedValue rows
   const urls = [];
   globalThis.fetch = async (u) => {
     const url = decodeURIComponent(u);
+    // The org's own namespace, read because a row has a prefix (issue #116): none.
+    if (/FROM Organization$/.test(url)) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     urls.push(url);
     const records = url.includes('FROM LocalizedValue')
       ? LOCALIZED

@@ -134,6 +134,8 @@ function fakeOrg() {
   const layoutNames = Array.from({ length: 12 }, (_, i) => `Obj${i}__c-Obj${i} Layout`);
   globalThis.fetch = async (url, opts = {}) => {
     const u = decodeURIComponent(url);
+    // The org's own namespace (issue #116): none.
+    if (/NamespacePrefix FROM Organization$/.test(u)) return { ok: true, json: async () => ({ done: true, records: [{ NamespacePrefix: null }] }) };
     if (opts.method === 'POST') {
       const soap = String(opts.body);
       if (soap.includes('<s:listMetadata>') && soap.includes('<s:type>SharingReason</s:type>')) {

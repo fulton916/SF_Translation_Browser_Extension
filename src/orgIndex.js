@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { askMetadataAgain, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
+import { askMetadataAgain, asOwn, loadOwnNamespace, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 import { parseTranslations } from './report.js';
 import { isMetadataRefusal, plainReadError } from './readErrors.js';
+import { ownColumn, ownRows, ownWhere, qualify, qualifyFullName } from './ownNamespace.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
 // org, not only the object on the current page. Metadata API listMetadata + readMetadata, 10 names per call,
@@ -17,8 +18,9 @@ export const ORG_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 5 * 60 * 1000;
 // The shape of the stored copy: 2 = sections split from standardSections, flow versions and footer buttons;
 // 3 = each flow's active version with every text Translation Workbench translates (reportFlows.js), and its Id;
-// 4 = field sets (issue #18); 5 = Apex sharing reasons (issue #19); 6 = workflow task subjects (issue #20).
-const INDEX_VERSION = 6;
+// 4 = field sets (issue #18); 5 = Apex sharing reasons (issue #19); 6 = workflow task subjects (issue #20);
+// 7 = own items of an org with a namespace, named with it (issue #116).
+const INDEX_VERSION = 7;
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 6;
 const STORAGE_PREFIX = 'sftl:orgIndex:';
@@ -126,12 +128,14 @@ export function readMetadataRecords(xml) {
  * Metadata API listMetadata: the fullNames of one metadata type. Managed-package items are left out:
  * readMetadata returns them empty (checked live: their layouts come back as <records xsi:nil="true"/>).
  * Their states: installed, installedEditable, deprecated, deprecatedEditable, deleted.
+ * An own item of an org with a namespace is listed without it, and readMetadata takes the name with it (issue #116).
  */
 export async function listMetadataNames(session, type) {
   const xml = await soapCall(session, 'metadata', '', `<s:listMetadata><s:queries><s:type>${type}</s:type></s:queries></s:listMetadata>`);
+  const own = /namespacePrefix>[^<]/.test(xml) ? await loadOwnNamespace(session) : null;
   return xmlBlocks(xml, 'result')
     .filter((b) => !/^(installed|deprecated|deleted)/.test(xmlValue(b, 'manageableState') || ''))
-    .map((b) => xmlValue(b, 'fullName'))
+    .map((b) => (own && xmlValue(b, 'namespacePrefix') === own ? qualifyFullName(type, xmlValue(b, 'fullName'), own) : xmlValue(b, 'fullName')))
     .filter(Boolean);
 }
 
@@ -189,7 +193,8 @@ export async function loadLayoutSections(session, warn) {
  * language holds a flow's newest version only).
  */
 export async function loadScreenFlows(session, warn) {
-  const rows = await queryAll(session, "SELECT ApiName, Label, DurableId, ActiveVersionId, LatestVersionId, VersionNumber FROM FlowDefinitionView WHERE ProcessType = 'Flow' AND NamespacePrefix = null");
+  const own = await loadOwnNamespace(session);
+  const rows = ownRows(await queryAll(session, `SELECT ApiName, Label, DurableId, ActiveVersionId, LatestVersionId, VersionNumber${ownColumn(own)} FROM FlowDefinitionView WHERE ProcessType = 'Flow' AND ${ownWhere(own)}`), own, 'ApiName');
   const byRead = new Map();
   for (const r of rows) {
     if (!/^[A-Za-z0-9_]+$/.test(r.ApiName || '')) continue;
@@ -199,9 +204,10 @@ export async function loadScreenFlows(session, warn) {
   const records = await readMetadataAll(session, 'Flow', [...byRead.keys()], warn);
   return records
     .map((rec) => {
-      const r = byRead.get(rec.fullName);
+      const fullName = byRead.has(rec.fullName) ? rec.fullName : qualify(rec.fullName, own);
+      const r = byRead.get(fullName);
       if (!r) return null;
-      const active = !!r.ActiveVersionId && rec.fullName !== r.ApiName;
+      const active = !!r.ActiveVersionId && fullName !== r.ApiName;
       const extra = { id: r.DurableId || null, processType: 'Flow', active, newest: !active || !r.LatestVersionId || r.LatestVersionId === r.ActiveVersionId };
       return parseFlow(r.ApiName, rec.xml, r.Label, active ? r.VersionNumber : null, extra);
     })
@@ -210,7 +216,7 @@ export async function loadScreenFlows(session, warn) {
 
 /** Custom buttons and links (Translation Workbench → Button and Link Label), every object. */
 export async function loadButtons(session) {
-  const rows = await queryAll(session, 'SELECT Name, MasterLabel, NamespacePrefix, PageOrSobjectType FROM WebLink');
+  const rows = await asOwn(session, queryAll(session, 'SELECT Name, MasterLabel, NamespacePrefix, PageOrSobjectType FROM WebLink'), 'Name');
   return rows.filter((r) => r.MasterLabel && r.PageOrSobjectType).map((r) => ({ name: r.Name, label: r.MasterLabel, object: r.PageOrSobjectType, namespace: r.NamespacePrefix || null }));
 }
 
@@ -220,7 +226,7 @@ export async function loadButtons(session) {
  * a standard object, an Id for a custom one). [{ object, name, label, namespace }].
  */
 export async function loadFieldSets(session) {
-  const rows = await queryAll(session, 'SELECT DeveloperName, MasterLabel, NamespacePrefix, EntityDefinitionId, EntityDefinition.QualifiedApiName FROM FieldSet', { tooling: true });
+  const rows = await asOwn(session, queryAll(session, 'SELECT DeveloperName, MasterLabel, NamespacePrefix, EntityDefinitionId, EntityDefinition.QualifiedApiName FROM FieldSet', { tooling: true }), 'DeveloperName');
   return rows
     .map((r) => ({ name: r.DeveloperName, label: r.MasterLabel, object: r.EntityDefinition?.QualifiedApiName || (/^[A-Za-z][A-Za-z0-9_]*$/.test(r.EntityDefinitionId || '') && !/^01I/.test(r.EntityDefinitionId) ? r.EntityDefinitionId : null), namespace: r.NamespacePrefix || null }))
     .filter((f) => f.name && f.label && f.object);

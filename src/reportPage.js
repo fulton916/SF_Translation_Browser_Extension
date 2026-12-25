@@ -569,7 +569,7 @@ function translationCell(i, names) {
     return td;
   }
   if (i.translated !== false) return el('td');
-  const target = saveTarget(i);
+  const target = saveTarget(i, report?.namespace);
   if (!target) {
     const td = el('td', 'missing', 'Missing');
     td.append(...grammarBadge(i));
