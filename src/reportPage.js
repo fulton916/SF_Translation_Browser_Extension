@@ -887,6 +887,9 @@ function showImport() {
     return !show || (show === 'failed' ? res && !res.ok : r.status === show);
   });
   const page = rows.slice(0, importShown);
+  // A save redraws the list: keyboard focus on a row or on Show more stays in the preview.
+  const heldRow = [...$('import-rows').children].indexOf(document.activeElement);
+  const held = heldRow >= 0 || $('import-more').contains(document.activeElement);
   $('import-rows').replaceChildren(
     ...page.map((r) => {
       const tr = el('tr');
@@ -920,6 +923,11 @@ function showImport() {
       }
     });
     more.append(b);
+  }
+  if (held) {
+    const tr = $('import-rows').children[heldRow];
+    if (tr) tr.tabIndex = -1;
+    (tr || more.firstElementChild || $('import-close')).focus({ preventScroll: true });
   }
 }
 
