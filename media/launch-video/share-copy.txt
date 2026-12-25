@@ -1,0 +1,3 @@
+The page is in French. One label isn't. And Salesforce keeps translations in 5 places.
+SF Translation Locator: point at the text, press Alt+Shift+T, and it shows which place, with the exact steps. For custom field labels, you can type the translation right there.
+Chrome extension: https://github.com/fulton916/SF_Translation_Browser_Extension
