@@ -181,6 +181,7 @@ async function run() {
       ...(report.notes.length ? { notes: report.notes } : {}),
     });
     showChoices(report.active, only); // a language activated or deactivated since the page opened
+    for (const i of report.items) if (i.translated) drafts.delete(rowKey(i)); // translated elsewhere: its box is gone
     render();
     await readKept(report, started);
     await compareAndKeep(report, false);
@@ -938,6 +939,12 @@ function saveImported() {
     });
 }
 
+// Closing or reloading the tab loses typed text and stops saves part-way (issue #110): Chrome asks first.
+addEventListener('beforeunload', (e) => {
+  if (!importing && !saves.size && ![...drafts.values()].some((v) => v.trim())) return;
+  e.preventDefault();
+  e.returnValue = true; // Chrome before 119 asks only with this
+});
 $('run').addEventListener('click', run);
 $('cancel').addEventListener('click', () => {
   $('cancel').disabled = true;
