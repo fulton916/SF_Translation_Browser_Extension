@@ -165,8 +165,9 @@ export function matchType(needle, candidate) {
   if (c === needle) return 'exact';
   // A short highlight ("old") only matches whole words: inside other words ("gold") it is noise (R-02).
   if (needle.length >= 3 && (needle.length >= 5 ? c.includes(needle) : wordContains(c, needle))) return 'partial';
-  // Selected text contains the candidate, e.g. "Edit Industry" contains "Industry".
-  if (c.length >= 4 && c.length / needle.length >= 0.4 && wordContains(needle, c)) return 'partial';
+  // Selected text contains the candidate, e.g. "Edit Industry" contains "Industry". 4 characters or more, so "New"
+  // is not found; Chinese and Japanese words are often 2 or 3 characters (客户, 取引先), so 2 there (issue #115).
+  if (c.length >= (HAN_KANA.test(c) ? 2 : 4) && c.length / needle.length >= 0.4 && wordContains(needle, c)) return 'partial';
   return null;
 }
 
@@ -178,7 +179,12 @@ function labelMatch(needle, value) {
   return mt === 'partial' && URL_VALUE.test(String(value ?? '').trim()) ? null : mt;
 }
 
+// Chinese, Japanese and Thai are written with no spaces between words, so a label there matches anywhere in a text.
+const HAN_KANA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
 function wordContains(haystack, word) {
+  if (NO_SPACES.test(word)) return haystack.includes(word);
   // Every occurrence: "gold old" holds the word "old" at its second one.
   for (let i = haystack.indexOf(word); i >= 0; i = haystack.indexOf(word, i + 1)) {
     const before = i === 0 ? ' ' : haystack[i - 1];
@@ -232,14 +238,13 @@ export function contextObjects(urls, hints = {}) {
  * A New form for a record type ends with the record type after a colon ("New Lead: Account Lead"; French
  * "Créer : Piste : Account Lead", checked live): a label found only in that last part is skipped first,
  * so a record type name never names the object (issue #93: "Account" there picked an object labeled Account).
- * Chinese and Japanese titles have no spaces between words, so their labels match anywhere in the title.
+ * Chinese, Japanese and Thai titles have no spaces between words, so their labels match anywhere in the title.
  * On a tie the standard or custom object wins over a Data Cloud object with the same label (one can be
  * labeled "Account").
  */
-const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const DATA_CLOUD = /__(dlm|dll|dmo)$/;
 export function objectFromTitle(title, objects = []) {
-  const words = (s) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const words = (s) => normalize(s).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
   const has = (text, n) => (NO_SPACES.test(n) ? text.includes(n) : text.includes(` ${n} `));
   const parts = String(title ?? '').normalize('NFKC').split(':');
   const whole = ` ${words(parts.join(' '))} `;
