@@ -219,10 +219,17 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   askMetadataAgain(session);
   say('Reading the active languages…');
   // The org's own namespace (issue #116): items with it are the org's own, not a package's.
-  const [{ orgId, orgDefault, languages: active }, own] = await Promise.all([loadActiveLanguages(session), loadOwnNamespace(session, { refresh: true })]);
+  let unread = null;
+  const namespace = loadOwnNamespace(session, { refresh: true }).catch((e) => {
+    if (e?.status === 401 || session.signal?.aborted) throw e;
+    unread = e;
+    return null;
+  });
+  const [{ orgId, orgDefault, languages: active }, own] = await Promise.all([loadActiveLanguages(session), namespace]);
   const languages = only ? active.filter((l) => only.includes(l.code)) : active;
   const inactive = (only || []).filter((c) => !active.some((l) => l.code === c));
   const warnings = inactive.length ? [`Languages no longer active, left out: ${inactive.join(', ')}.`] : [];
+  if (unread) warnings.push(`Items with your org's own namespace not checked: ${plainReadError(unread)}`);
   if (!languages.length) return { orgId, orgDefault, namespace: own, active, ...summarize([], []), warnings, notes };
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);

@@ -167,12 +167,15 @@ export function stripAttributes(r) {
   return rest;
 }
 
+// An API name with or without a namespace, which can have single underscores (my_ns__Intake).
+const NAMESPACED = /^(?:([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)__)?([A-Za-z0-9_]+)$/;
+
 const namespaceCache = new Map();
 
 /**
  * The org's own namespace (Setup → Package Manager), or null: most orgs have none. Items with this prefix are the
  * org's own, not a package's (issue #116, ownNamespace.js). Read once per org and kept 5 minutes, as other org data. A
- * failed read gives null and is not kept: the org default language, of the same object, then has its own warning.
+ * failed read throws and is not kept: taken for "no namespace", it would hide the org's own items without a word.
  */
 export function loadOwnNamespace(session, { refresh = false } = {}) {
   const hit = namespaceCache.get(session.host);
@@ -181,8 +184,7 @@ export function loadOwnNamespace(session, { refresh = false } = {}) {
     (r) => (/^[A-Za-z][A-Za-z0-9_]*$/.test(r[0]?.NamespacePrefix || '') ? r[0].NamespacePrefix : null),
     (e) => {
       if (namespaceCache.get(session.host)?.promise === promise) namespaceCache.delete(session.host);
-      if (e?.status === 401 || session.signal?.aborted) throw e;
-      return null;
+      throw e;
     }
   );
   namespaceCache.set(session.host, { at: Date.now(), promise });
@@ -198,12 +200,31 @@ export async function asOwn(session, rows, name = null) {
   return list?.some((r) => r?.NamespacePrefix) ? ownRows(list, await loadOwnNamespace(session), name) : list;
 }
 
+/** asOwn for the org data: when the namespace cannot be read, the rows stay as they are (ORG_SOURCES.namespace warns). */
+async function asOwnOrRead(session, rows, name = null) {
+  const list = await rows;
+  return asOwn(session, list, name).catch((e) => {
+    if (e?.status === 401 || session.signal?.aborted) throw e;
+    return list;
+  });
+}
+
 // Each source loads independently; one failure (e.g. no Tooling access) only adds a warning.
 const ORG_SOURCES = {
-  namespace: { what: 'Org namespace', load: (s) => loadOwnNamespace(s) },
+  namespace: { what: "Items with your org's own namespace", load: (s) => loadOwnNamespace(s) },
+  // In an org with a namespace: the packages' record types. A describe names a record type by its DeveloperName only,
+  // so a package's and the org's own can look the same. Not read in an org without one.
+  packageRecordTypes: {
+    what: 'Record types of packages',
+    load: (s) =>
+      loadOwnNamespace(s).then(
+        (own) => (own ? queryAll(s, `SELECT Id, NamespacePrefix FROM RecordType WHERE NamespacePrefix != null AND NamespacePrefix != '${own}'`) : []),
+        (e) => (e?.status === 401 ? Promise.reject(e) : null) // the namespace source has the warning
+      ),
+  },
   customLabels: {
     what: 'Custom labels',
-    load: (s) => asOwn(s, queryAll(s, 'SELECT Id, Name, MasterLabel, NamespacePrefix, Value, Language FROM ExternalString', { tooling: true })),
+    load: (s) => asOwnOrRead(s, queryAll(s, 'SELECT Id, Name, MasterLabel, NamespacePrefix, Value, Language FROM ExternalString', { tooling: true })),
   },
   objects: {
     what: 'Object names',
@@ -218,7 +239,7 @@ const ORG_SOURCES = {
   },
   apps: {
     what: 'Apps',
-    load: (s) => asOwn(s, queryAll(s, 'SELECT Label, Name, NamespacePrefix, Type FROM AppMenuItem'), 'Name'),
+    load: (s) => asOwnOrRead(s, queryAll(s, 'SELECT Label, Name, NamespacePrefix, Type FROM AppMenuItem'), 'Name'),
   },
   validationRules: {
     what: 'Validation messages',
@@ -227,7 +248,7 @@ const ORG_SOURCES = {
     // Without that column (older API, other access): the rules without it.
     load: (s) => {
       const q = (cols) => queryAll(s, `SELECT Id, ValidationName, ErrorMessage, ${cols}NamespacePrefix, EntityDefinition.QualifiedApiName FROM ValidationRule WHERE Active = true`, { tooling: true });
-      return asOwn(s, q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : q(''))), 'ValidationName');
+      return asOwnOrRead(s, q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : q(''))), 'ValidationName');
     },
   },
   // Path "Guidance for Success" (rich text HTML, one row per step) and the paths they belong to.
@@ -307,6 +328,8 @@ export function loadOrgData(session, { refresh = false, language = null } = {}) 
       return promise;
     });
   }
+  // Every source below, and what is read after it (the org-wide search), then uses the namespace read now.
+  if (refresh) loadOwnNamespace(session, { refresh: true }).catch(() => {});
   const promise = loadSources(session, Object.keys(ORG_SOURCES), { warnings: [] });
   orgCache.set(session.host, { at: Date.now(), promise });
   promise.catch(() => orgCache.delete(session.host));
@@ -555,7 +578,7 @@ export function loadUtilityApps(session, { refresh = false } = {}) {
 
 /** One app's utility bar: { app, page, current, items: [{ id, component, label }] } or null. One Tooling query, cached. */
 export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
-  const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+)$/.exec(appEntry?.bar || '');
+  const m = NAMESPACED.exec(appEntry?.bar || '');
   if (!m) return Promise.resolve(null);
   const [, ns, name] = m;
   return cached(utilityBarCache, `${session.host}|${appEntry.bar}`, refresh, async () => {
@@ -896,7 +919,7 @@ const flowCache = new Map();
  * Workbench lists flows by it); `newest`: no newer version than the one read.
  */
 export function loadFlowScreens(session, flowName) {
-  const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+)$/.exec(flowName || '');
+  const m = NAMESPACED.exec(flowName || '');
   if (!m) return Promise.resolve(null);
   const key = `${session.host}|${flowName}`;
   const hit = flowCache.get(key);
@@ -904,7 +927,7 @@ export function loadFlowScreens(session, flowName) {
   const [, ns, dev] = m;
   const promise = (async () => {
     // No namespace: the org's own flow, not a packaged flow with the same DeveloperName.
-    const own = await loadOwnNamespace(session);
+    const own = ns ? null : await loadOwnNamespace(session);
     const def = (await queryAll(session, `SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND ${ns ? `NamespacePrefix = '${ns}'` : ownWhere(own)} LIMIT 1`, { tooling: true }))[0];
     const id = def?.ActiveVersionId || def?.LatestVersionId;
     if (!/^[a-zA-Z0-9]{15,18}$/.test(id || '')) return null;
@@ -992,7 +1015,7 @@ export function loadValueSet(session, objectName, fieldName) {
   // A person account's Contact field (Account.Color__pc) is defined on Contact as Color__c (#136).
   const own = personContactField(objectName, fieldName);
   if (own) return loadValueSet(session, 'Contact', own);
-  const m = /^(?:([A-Za-z0-9]+)__)?([A-Za-z0-9_]+?)__c$/.exec(fieldName);
+  const m = /^(?:([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)__)?([A-Za-z0-9_]+?)__c$/.exec(fieldName);
   const key = `${session.host}|${objectName}.${fieldName}`;
   const hit = valueSetCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;

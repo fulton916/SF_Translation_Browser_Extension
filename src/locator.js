@@ -1189,12 +1189,16 @@ function recordTypeResult(org, d, rt, confidence) {
   // Another language: the Workbench row is the master name (master describe), with the API name.
   const master = isDefaultLanguage(org) ? null : masterObject(org, d.name)?.recordTypeInfos?.find((x) => x.developerName === rt.developerName)?.name || null;
   const row = isDefaultLanguage(org) ? { row: rt.name } : { row: labelAndApi(master || rt.name, rt.developerName), rows: [master, rt.developerName, rt.name] };
+  // In an org with a namespace (issue #116) the name alone does not say whose it is: the org data lists the packages'.
+  const packages = org.namespace && rt.recordTypeId ? org.packageRecordTypes : null;
+  const pkg = packages?.find((x) => id15(x.Id) === id15(rt.recordTypeId))?.NamespacePrefix || null;
   return {
+    ...(packages && !pkg ? { ownRecordType: true } : {}),
     key: `rt:${d.name}.${rt.developerName}`,
     confidence,
     title: `Record type ${d.name}.${rt.developerName}`,
     subtitle: `"${rt.name}"`,
-    ...workbench(org, { component: 'Record Type', object: d.name, objectLabel: d.label, aspect: 'Field Label', ...row }),
+    ...workbench(org, { component: 'Record Type', object: d.name, objectLabel: d.label, aspect: 'Field Label', ...row, ...(pkg ? { pkg } : {}) }),
     copy: rt.developerName,
     notes: [],
   };

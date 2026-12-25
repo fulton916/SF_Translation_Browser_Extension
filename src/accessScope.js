@@ -485,7 +485,8 @@ export async function loadLanguageAccess(session, codes, { objects = [], tabs = 
   const userIds = users.map((u) => u.Id).filter((id) => ID.test(id));
   if (!userIds.length) return out;
 
-  const own = await loadOwnNamespace(session);
+  const own = await loadOwnNamespace(session).catch(failed('Org namespace'));
+  if (own?.failed) return allUnchecked(own.failed);
   say('Reading their profiles, permission sets and permission set groups…');
   const assignments = await queryIn(
     session,

@@ -11,11 +11,12 @@ import { buildGotoUrl, locate, namespaceOf, SOURCE } from '../src/locator.js';
 import { inNamespace, isPackaged, ownRows, ownWhere, plainName, qualify, qualifyFullName, withPlainNames } from '../src/ownNamespace.js';
 import { loadMissingTranslations, objectsToCheck, ownReportTypes, reportObjects, withOwnNamespace } from '../src/reportApi.js';
 import { saveTarget } from '../src/reportSave.js';
-import { loadWorkbenchEditor, workbenchTarget } from '../src/workbenchEdit.js';
+import { loadWorkbenchEditor, workbenchRemoveLink, workbenchTarget } from '../src/workbenchEdit.js';
 import { loadFlowScreens, loadOrgData, loadOwnNamespace, loadValueSet } from '../src/sfApi.js';
 import { itemScope } from '../src/accessScope.js';
 import { listMetadataNames, loadButtons, loadFieldSets, loadScreenFlows } from '../src/orgIndex.js';
 import { loadLabelEditor } from '../src/labelEdit.js';
+import { loadOrgIndex } from '../src/orgIndex.js';
 
 // ---------- a fake org ----------
 
@@ -66,6 +67,7 @@ const ROWS = [
   [/FROM Layout WHERE/, [own({ Name: 'My__Odd Layout', TableEnumOrId: 'Account', EntityDefinition: ACCOUNT, CreatedDate: 'a', LastModifiedDate: 'b' })]],
   [/FROM FieldSet$/, [own({ DeveloperName: 'Basics', MasterLabel: 'The basics', EntityDefinition: ACCOUNT }), pkg({ DeveloperName: 'Extras', MasterLabel: 'Their extras', EntityDefinition: ACCOUNT })]],
   [/FROM GlobalValueSet /, [own({ DeveloperName: 'Region', MasterLabel: 'Region' }), pkg({ DeveloperName: 'Zone', MasterLabel: 'Zone' })]],
+  [/FROM RecordType WHERE NamespacePrefix != null/, [{ Id: '012000000000002AAA', NamespacePrefix: 'pkg' }]],
   [/FROM Prompt$/, [own({ Id: '0qX000000000001AAA', DeveloperName: 'Tour', MasterLabel: 'Tour' })]],
   [/FROM PromptVersion$/, [{ Id: '0qY000000000001AAA', ParentId: '0qX000000000001AAA', MasterLabel: 'Tour', Title: 'Welcome', StepNumber: null, VersionNumber: 1 }]],
   [/FROM FlowDefinitionView /, [
@@ -110,7 +112,7 @@ const listed = (type) => (LISTED[type] || []).map(([n, ns, state = 'unmanaged'])
 
 let count = 0;
 /** Points fetch at the fake org; `retrieve` false: every retrieve fails. Returns { session, urls, bodies }. */
-function fakeOrg({ namespace = 'acme', retrieve = true } = {}) {
+function fakeOrg({ namespace = 'acme', retrieve = true, unread = false } = {}) {
   const urls = [];
   const bodies = [];
   const json = (records) => ({ ok: true, json: async () => ({ done: true, records }) });
@@ -135,6 +137,7 @@ function fakeOrg({ namespace = 'acme', retrieve = true } = {}) {
     urls.push(url);
     if (/\/sobjects$/.test(url)) return { ok: true, json: async () => ({ sobjects: [{ name: 'Account', label: 'Account' }, { name: 'Contact', label: 'Contact' }] }) };
     if (/userinfo/.test(url)) return { ok: true, json: async () => ({ language: 'en_US' }) };
+    if (unread && /NamespacePrefix FROM Organization$/.test(url)) return { ok: false, status: 503, text: async () => '[{"message":"busy","errorCode":"SERVER_UNAVAILABLE"}]' };
     if (/FROM Organization/.test(url)) return json([{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US', NamespacePrefix: namespace }]);
     const rows = ROWS.find(([re]) => re.test(url))?.[1] || [];
     // The rows Salesforce would give for the query's NamespacePrefix filter.
@@ -169,14 +172,14 @@ test('#116: names with and without the org\'s own namespace; without one, nothin
   assert.equal(ownRows(rows, null, 'Name'), rows);
 });
 
-test('#116: Organization.NamespacePrefix is read once per org; a failed read is no namespace and is not kept', async () => {
+test('#116: Organization.NamespacePrefix is read once per org; a failed read is an error and is not kept', async () => {
   const { session, urls } = fakeOrg();
   assert.deepEqual(await Promise.all([loadOwnNamespace(session), loadOwnNamespace(session)]), ['acme', 'acme']);
   assert.equal(await loadOwnNamespace(session), 'acme');
   assert.equal(urls.length, 1);
   globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"no","errorCode":"X"}]' });
   const failing = { host: 'acme-fail.my.salesforce.com', sid: 's' };
-  assert.equal(await loadOwnNamespace(failing), null);
+  await assert.rejects(loadOwnNamespace(failing), (e) => e.status === 400);
   globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => '[{"message":"no","errorCode":"INVALID_SESSION_ID"}]' });
   await assert.rejects(loadOwnNamespace(failing), (e) => e.status === 401);
   assert.equal(await loadOwnNamespace(fakeOrg({ namespace: null }).session), null);
@@ -251,6 +254,10 @@ test('#116: Go to translation looks for an own name with and without the prefix'
   assert.ok(!('ownNamespace' in autofill));
   const section = buildGotoUrl({ page: 'workbench', rows: ['Paint'], parent: 'acme__My Layout', ownNamespace: 'acme' }, 'fr').autofill;
   assert.deepEqual(section.parents, ['acme__My Layout', 'My Layout']);
+  // Remove opens one layout's row: that layout, in both forms, also when the card names another.
+  const card = { page: 'workbench', component: 'LayoutSection', rows: ['Paint'], parent: 'acme__Other', parents: ['acme__Other'], ownNamespace: 'acme' };
+  const remove = workbenchRemoveLink(card, 'fr', 'acme__My Layout').autofill;
+  assert.deepEqual([remove.parents, remove.remove], [['acme__My Layout', 'My Layout'], true]);
 });
 
 test('#116 Edit translations: own items of each kind whose card names them, and no package item', () => {
@@ -302,6 +309,57 @@ test('#116: the label editor, a flow on the page and a global value set know an 
   const valueSet = (ns) => answer([organization, [/SELECT Id FROM CustomField/, [{ Id: '00N000000000001AAA' }]], [/SELECT Metadata FROM CustomField/, [{ Metadata: { valueSet: { valueSetName: 'Region' } } }]], [/FROM GlobalValueSet/, [{ MasterLabel: 'Region', NamespacePrefix: ns }]]]);
   assert.deepEqual(await loadValueSet(valueSet('acme'), 'Account', 'acme__Region__c'), { name: 'acme__Region', label: 'Region', namespace: null });
   assert.equal((await loadValueSet(valueSet('pkg'), 'Account', 'pkg__Region__c')).namespace, 'pkg');
+});
+
+test('#116: a package\'s record type with the name of an own one is not saved as the org\'s', async () => {
+  const { session, urls } = fakeOrg();
+  const org = await loadOrgData(session);
+  const types = [['012000000000001', 'Retail'], ['012000000000002', 'Retail sale']].map(([recordTypeId, name]) => ({ recordTypeId, name, developerName: 'Retail', master: false }));
+  const cards = (o) => types.map((rt) => locate({ text: rt.name, hints: {}, org: o, describes: [{ ...describes[0], fields: [], recordTypeInfos: [rt] }], labelTranslations: [], dataTranslations: [] }).results.find((r) => r.key === 'rt:Account.Retail'));
+  const [mine, theirs] = cards(org);
+  assert.deepEqual(workbenchTarget(mine, 'acme'), { kind: 'recordType', object: 'Account', name: 'acme__Retail' });
+  assert.equal(theirs.source, SOURCE.OVERRIDE);
+  assert.equal(theirs.goto.package, 'pkg');
+  assert.equal(workbenchTarget(theirs, 'acme'), null);
+  // The packages' record types could not be read: no save that could be the wrong one.
+  for (const r of cards({ ...org, packageRecordTypes: null })) assert.equal(workbenchTarget(r, 'acme'), null);
+  assert.equal(urls.filter((u) => /FROM RecordType/.test(u)).length, 1);
+  // An org without a namespace: not read, and the card as before.
+  const plain = fakeOrg({ namespace: null });
+  const plainOrg = await loadOrgData(plain.session);
+  assert.ok(!plain.urls.some((u) => /FROM RecordType/.test(u)));
+  assert.deepEqual(workbenchTarget(cards(plainOrg)[0], null), { kind: 'recordType', object: 'Account', name: 'Retail' });
+});
+
+test('#116: a namespace with an underscore, for a flow and a value set', async () => {
+  const urls = [];
+  globalThis.fetch = async (u) => (urls.push(decodeURIComponent(String(u))), { ok: true, json: async () => ({ done: true, records: [] }) });
+  const session = { host: 'acme-underscore.my.salesforce.com', sid: 's' };
+  await loadFlowScreens(session, 'my_ns__Intake_Form');
+  assert.ok(urls.some((u) => u.includes("DeveloperName = 'Intake_Form' AND NamespacePrefix = 'my_ns'")), urls.join('\n'));
+  await loadValueSet(session, 'Account', 'my_ns__Region_Two__c');
+  await loadValueSet(session, 'Account', 'Region_Two__c');
+  assert.ok(urls.some((u) => u.includes("DeveloperName = 'Region_Two' AND NamespacePrefix = 'my_ns'")));
+  assert.ok(urls.some((u) => u.includes("DeveloperName = 'Region_Two' AND NamespacePrefix = null")));
+});
+
+test('#116: a namespace that could not be read is said, and the org-wide data read without it is not kept', async () => {
+  const { session } = fakeOrg({ unread: true });
+  const org = await loadOrgData(session);
+  assert.ok(org.warnings.some((w) => /^Items with your org's own namespace not searched/.test(w)), org.warnings.join('\n'));
+  assert.equal(org.customLabels.length, 2);
+  assert.ok((await loadOrgIndex(session)).warnings.length);
+  const report = await loadMissingTranslations(fakeOrg({ unread: true }).session, { pollMs: 1 });
+  assert.ok(report.warnings.some((w) => /^Items with your org's own namespace not checked/.test(w)), report.warnings.join('\n'));
+});
+
+test('#116: Refresh org data reads the namespace again, once, for everything read after it', async () => {
+  const before = fakeOrg({ namespace: null });
+  assert.equal((await loadOrgData(before.session)).namespace, null);
+  const now = fakeOrg();
+  assert.equal((await loadOrgData(before.session, { refresh: true })).namespace, 'acme');
+  assert.deepEqual((await loadScreenFlows(before.session)).map((f) => f.name), ['acme__Intake']);
+  assert.equal(now.urls.filter((u) => /SELECT NamespacePrefix FROM Organization/.test(u)).length, 1);
 });
 
 // ---------- the org-wide search ----------

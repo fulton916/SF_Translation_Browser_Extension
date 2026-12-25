@@ -87,6 +87,9 @@ export function workbenchTarget(r, own = null) {
       return field && !field.includes('__') && !object?.includes('__') ? ok({ kind: 'standardValueSetValue', object, field, value }) : null;
     }
     case 'rt':
+      // In an org with a namespace, only a record type known to be the org's own (locator.js recordTypeResult): a
+      // package's can have the same name, and the save would change the org's.
+      if (own && !r.ownRecordType) return null;
       return g.componentLabel === 'Record Type' ? ok({ kind: 'recordType', object, name: inNamespace(after, own) }) : null;
     case 'qa': {
       if (g.componentLabel !== 'Action') return null;
@@ -267,7 +270,9 @@ export function flowVersionProblem(def, target) {
 /** Reads the flow's versions again and refuses a flow text target whose version is no longer the newest. */
 async function checkFlowVersion(session, target) {
   if (target?.kind !== 'flowText') return;
-  const own = await loadOwnNamespace(session);
+  const own = await loadOwnNamespace(session).catch((e) => {
+    throw asPlain(e);
+  });
   if (!API.test(target.flow || '') || isPackaged(target.flow, own)) throw new Error('Unexpected flow for a flow translation.');
   const [def] = await queryAll(session, `SELECT ActiveVersionId, LatestVersionId, LatestVersion.VersionNumber FROM FlowDefinition WHERE DeveloperName = '${plainName(target.flow, own)}' AND ${ownWhere(own)} LIMIT 1`, { tooling: true }).catch((e) => {
     throw asPlain(e);
@@ -380,9 +385,11 @@ const LANGUAGE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
  */
 export function workbenchRemoveLink(goto, language, layout = null) {
   if (goto?.page !== 'workbench' || !LANGUAGE.test(language || '')) return null;
-  const built = buildGotoUrl(goto, language);
+  // The layout goes in before buildGotoUrl, which adds its name without the org's own namespace (issue #116).
+  const { parents, ...single } = goto;
+  const built = buildGotoUrl(layout ? { ...single, parent: layout } : goto, language);
   if (!built?.autofill) return null;
-  return { path: built.path, autofill: { ...built.autofill, remove: true, ...(layout ? { parent: layout } : {}) } };
+  return { path: built.path, autofill: { ...built.autofill, remove: true } };
 }
 
 /** After a guided Remove: forgets what was read of the org's texts, then reads the editor again. */
