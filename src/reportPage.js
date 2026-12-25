@@ -19,7 +19,7 @@ import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
 import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows, withSavedMany } from './reportImport.js';
-import { SAVE_KIND, checkValue, recount, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength, withSaved } from './reportSave.js';
+import { SAVE_KIND, checkValue, hasTypedText, recount, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength, withSaved } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
@@ -938,6 +938,12 @@ function saveImported() {
     });
 }
 
+// Closing or reloading the tab loses typed text and stops saves part-way (issue #110): Chrome asks first.
+addEventListener('beforeunload', (e) => {
+  if (!importing && !saves.size && !hasTypedText(drafts, report?.items)) return;
+  e.preventDefault();
+  e.returnValue = true; // Chrome before 119 asks only with this
+});
 $('run').addEventListener('click', run);
 $('cancel').addEventListener('click', () => {
   $('cancel').disabled = true;

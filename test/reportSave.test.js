@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { labelItems, summarize, ITEM_TYPE, objectItems, parseObjectTranslation, parseTranslations, tabItems, appItems, valueSetItems, renamedItems } from '../src/report.js';
-import { SAVE_KIND, saveTarget, checkValue, rowKey, withSaved, recount, saveQueue, tooLongMessage, typedLength } from '../src/reportSave.js';
+import { SAVE_KIND, saveTarget, checkValue, rowKey, hasTypedText, withSaved, recount, saveQueue, tooLongMessage, typedLength } from '../src/reportSave.js';
 import { workbenchEntry } from '../src/sfApi.js';
 
 const LABEL = '101000000000001AAA';
@@ -269,4 +269,15 @@ test('a flow text entry is written in schema order and read back from the flow e
   assert.equal(entry.read(record), 'Numéro');
   assert.equal(e({ part: 'screenField', tag: 'helpText', screen: 'Ask', field: 'Serial' }).read(record), null, 'listed, not translated');
   assert.equal(entry.read('<fullName>fr</fullName>'), undefined, 'the flow is not in the file');
+});
+
+test('hasTypedText: typed text of a row without a translation counts (#110)', () => {
+  const row = { language: 'fr', type: 'Field label', object: 'Account', name: 'Tier__c', translated: false };
+  const drafts = new Map([[rowKey(row), 'Niveau']]);
+  assert.equal(hasTypedText(drafts, [row]), true);
+  assert.equal(hasTypedText(drafts, undefined), true, 'while a run reads');
+  assert.equal(hasTypedText(drafts, []), true, 'its language is not in this run');
+  assert.equal(hasTypedText(drafts, [{ ...row, translated: true }]), false, 'translated elsewhere');
+  assert.equal(hasTypedText(new Map([[rowKey(row), '  ']]), [row]), false);
+  assert.equal(hasTypedText(new Map(), [row]), false);
 });

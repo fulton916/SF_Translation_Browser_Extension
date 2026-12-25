@@ -266,3 +266,12 @@ export function saveQueue() {
     },
   };
 }
+
+/**
+ * True when `drafts` (rowKey → typed text) holds text that leaving the page would lose (issue #110). Spaces only and
+ * rows that `items` shows as translated (no text box any more) don't count; `items` is missing while a run reads.
+ */
+export function hasTypedText(drafts, items = []) {
+  const done = new Set(items.filter((i) => i.translated).map(rowKey));
+  return [...drafts].some(([key, text]) => text.trim() && !done.has(key));
+}
