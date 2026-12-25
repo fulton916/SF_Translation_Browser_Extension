@@ -232,7 +232,7 @@ sections, quick actions, buttons and links, field set labels, Apex sharing reaso
 Modify All Data), reads it back, shows it in the Translation column with a **Saved** mark, and counts the row as translated, without
 running the report again. A flow text save adds that one text to the flow's translations; the flow's other translations stay. A standard picklist value saved
 this way is stored, but users see it only after the next translation changed and saved on the Translation Workbench page; then
-the values of that picklist saved from the report show too. The row says so: save the last one there with **Go to translation**. Saves run one at a time (Ctrl+Enter in the box also
+the values of that picklist saved from the report show too. The row says so: save the last one there with **Go to translation**. Saves run one at a time, and the cursor moves to the next open box (Ctrl+Enter in the box also
 saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
 editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
 **Go to translation**. Custom object tabs and renamed standard objects and fields save their Rename Tabs and Labels name (#32);

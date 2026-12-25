@@ -522,9 +522,12 @@ function renderRows() {
   if (!items.length) more.append(el('div', 'empty', $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
   else if (items.length > page.length) {
     const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, items.length - page.length)} more (${items.length - page.length} not shown)`);
-    b.addEventListener('click', () => {
+    b.addEventListener('click', (e) => {
       shownCount += PAGE_SIZE;
       renderRows();
+      // From the keyboard (detail 0) go on in the first new box; a mouse click leaves the page where it is.
+      const box = !e.detail && [...$('rows').children].slice(page.length).map(openBox).find(Boolean);
+      if (box) focusBox(box);
     });
     more.append(b);
   }
@@ -615,7 +618,12 @@ function translationCell(i, names) {
   update(false);
   save.addEventListener('click', () => saveRow(i, target, box.value));
   box.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveRow(i, target, box.value);
+    // Enter still held on Save repeats into the box the focus moved to: no blank lines in an empty box.
+    if (e.key === 'Enter' && e.repeat && !box.value) return e.preventDefault();
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    // Held keys repeat into the box the focus moved to: one press saves one row.
+    if (!e.repeat) saveRow(i, target, box.value);
   });
   const line = el('div', 'edit-line');
   line.append(box, save);
@@ -648,6 +656,26 @@ function redrawRow(key) {
   tr.lastElementChild.replaceWith(goCell(item));
 }
 
+/** Focuses a row's text box, scrolling only as far as needed to show the whole row, so the rows above stay. */
+function focusBox(box) {
+  box.focus({ preventScroll: true });
+  box.closest('tr').scrollIntoView({ block: 'nearest' });
+}
+
+const openBox = (tr) => tr.querySelector('textarea:not(:disabled)');
+
+/**
+ * Focuses the first open text box below the row `tr`. After the last one: the "Show more" button, or with every row
+ * on the page the nearest open box above.
+ */
+function focusNextBox(tr) {
+  if (!tr) return;
+  for (let r = tr.nextElementSibling; r; r = r.nextElementSibling) if (openBox(r)) return focusBox(openBox(r));
+  const more = $('more-wrap').querySelector('button');
+  if (more) return more.focus();
+  for (let r = tr.previousElementSibling; r; r = r.previousElementSibling) if (openBox(r)) return focusBox(openBox(r));
+}
+
 /** The row of `key` as the table shows it (scoped copy, change mark), or null. */
 const filteredRow = (key) => {
   const base = scopeOn() ? scoped.items : report.items;
@@ -670,10 +698,18 @@ function saveRow(item, target, value) {
     else rowStates.delete(key);
     redrawRow(key);
   };
-  if (bad) return setState('error', bad);
+  const rowOnPage = () => [...$('rows').children].find((r) => r.dataset.key === key);
+  if (bad) {
+    setState('error', bad);
+    // The redraw replaced the box: the keyboard stays on this row.
+    const box = rowOnPage()?.querySelector('textarea');
+    if (box) focusBox(box);
+    return;
+  }
   drafts.set(key, value);
   $('run').disabled = true;
   setState('waiting', saves.size ? 'Waiting for the saves before it…' : 'Saving…');
+  focusNextBox(rowOnPage());
   const forReport = report;
   saves
     .add(async () => {
