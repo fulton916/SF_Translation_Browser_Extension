@@ -525,6 +525,7 @@ function renderRows() {
     b.addEventListener('click', () => {
       shownCount += PAGE_SIZE;
       renderRows();
+      focusNextBox($('rows').children[page.length - 1]);
     });
     more.append(b);
   }
@@ -615,7 +616,10 @@ function translationCell(i, names) {
   update(false);
   save.addEventListener('click', () => saveRow(i, target, box.value));
   box.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveRow(i, target, box.value);
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    // Held keys repeat into the box the focus moved to: one press saves one row.
+    if (!e.repeat) saveRow(i, target, box.value);
   });
   const line = el('div', 'edit-line');
   line.append(box, save);
@@ -648,6 +652,21 @@ function redrawRow(key) {
   tr.lastElementChild.replaceWith(goCell(item));
 }
 
+/** Focuses a row's text box, scrolling only as far as needed to show the whole row, so the rows above stay. */
+function focusBox(box) {
+  box.focus({ preventScroll: true });
+  box.closest('tr').scrollIntoView({ block: 'nearest' });
+}
+
+/** Focuses the first open text box below the row `tr`; after the last one, the "Show more" button if there is one. */
+function focusNextBox(tr) {
+  for (let r = tr?.nextElementSibling; r; r = r.nextElementSibling) {
+    const box = r.querySelector('textarea:not(:disabled)');
+    if (box) return focusBox(box);
+  }
+  $('more-wrap').querySelector('button')?.focus();
+}
+
 /** The row of `key` as the table shows it (scoped copy, change mark), or null. */
 const filteredRow = (key) => {
   const base = scopeOn() ? scoped.items : report.items;
@@ -670,10 +689,18 @@ function saveRow(item, target, value) {
     else rowStates.delete(key);
     redrawRow(key);
   };
-  if (bad) return setState('error', bad);
+  const rowOnPage = () => [...$('rows').children].find((r) => r.dataset.key === key);
+  if (bad) {
+    setState('error', bad);
+    // The redraw replaced the box: the keyboard stays on this row.
+    const box = rowOnPage()?.querySelector('textarea');
+    if (box) focusBox(box);
+    return;
+  }
   drafts.set(key, value);
   $('run').disabled = true;
   setState('waiting', saves.size ? 'Waiting for the saves before it…' : 'Saving…');
+  focusNextBox(rowOnPage());
   const forReport = report;
   saves
     .add(async () => {
