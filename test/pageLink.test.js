@@ -25,7 +25,7 @@ test('every url written out in locator.js has a named button', () => {
   const urls = [...src('locator.js').matchAll(/\burl(?::| =)[^\n]*?['`](\/lightning\/[^'`]+)['`]/g)].map((m) => m[1]);
   assert.ok(urls.length >= 2);
   for (const url of urls) assert.ok(pageLinkText({ url: url.replace(/\$\{[^}]+\}/g, 'x') }), url);
-  assert.doesNotMatch(src('content.js'), /'Open page'/);
+  assert.doesNotMatch(src('content.js'), /["'`]Open page["'`]/);
 });
 
 test('no page link next to Go to translation, except on a custom label', () => {

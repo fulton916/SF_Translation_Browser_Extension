@@ -179,7 +179,10 @@ test('save errors in plain words', () => {
 
 test('no page or message can name the user: the background reads op, language and the name to compare', () => {
   const src = readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
-  const listener = src.slice(src.indexOf("'sftl:myLanguage'"), src.indexOf('async function openTranslation'));
+  const start = src.indexOf("'sftl:myLanguage'");
+  const end = src.indexOf('async function openTranslation');
+  assert.ok(start >= 0 && end >= 0, 'background.js no longer has the text this test slices between');
+  const listener = src.slice(start, end);
   assert.match(listener, /const \{ op, language, username \} = msg;/);
   assert.doesNotMatch(listener, /msg\./);
 });
