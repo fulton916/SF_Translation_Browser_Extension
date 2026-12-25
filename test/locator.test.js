@@ -195,7 +195,7 @@ test('contextObjects reads URL and hints, ignores record Ids', () => {
 });
 
 test('contextObjects keeps object names of 15 to 18 characters (issue #103)', () => {
-  const names = ['ServiceAppointment', 'ServiceContract', 'ContractLineItem', 'MessagingSession', 'ServiceResource', 'OpportunityHistory', 'ProductCategory'];
+  const names = ['ServiceAppointment', 'ServiceContract', 'ContractLineItem', 'MessagingSession', 'ServiceResource', 'OpportunityHistory', 'ProductCategory', 'Product2History'];
   for (const n of names) {
     assert.deepEqual(contextObjects([`https://x.lightning.force.com/lightning/r/${n}/001xx0000000001AAA/view`]), [n]);
   }
