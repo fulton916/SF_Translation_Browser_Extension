@@ -645,7 +645,7 @@ Bugs and test findings: open a [new issue](https://github.com/fulton916/SF_Trans
 (**Bug report** or **Test finding**) and paste the test log. Labels: `bug`, `test-finding`, `enhancement`.
 The repository is public, and test logs contain org details (field names, page addresses): remove those before you paste.
 
-Needs Node.js 20 or newer. No dependencies to install.
+Needs Node.js 22 or newer (the version CI uses). No dependencies to install.
 
 ```bash
 npm test
