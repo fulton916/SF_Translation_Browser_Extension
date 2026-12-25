@@ -522,10 +522,12 @@ function renderRows() {
   if (!items.length) more.append(el('div', 'empty', $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
   else if (items.length > page.length) {
     const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, items.length - page.length)} more (${items.length - page.length} not shown)`);
-    b.addEventListener('click', () => {
+    b.addEventListener('click', (e) => {
       shownCount += PAGE_SIZE;
       renderRows();
-      focusNextBox($('rows').children[page.length - 1]);
+      // From the keyboard (detail 0) go on in the first new box; a mouse click leaves the page where it is.
+      const box = !e.detail && [...$('rows').children].slice(page.length).map(openBox).find(Boolean);
+      if (box) focusBox(box);
     });
     more.append(b);
   }
@@ -616,6 +618,8 @@ function translationCell(i, names) {
   update(false);
   save.addEventListener('click', () => saveRow(i, target, box.value));
   box.addEventListener('keydown', (e) => {
+    // Enter still held on Save repeats into the box the focus moved to: no blank lines in an empty box.
+    if (e.key === 'Enter' && e.repeat && !box.value) return e.preventDefault();
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     // Held keys repeat into the box the focus moved to: one press saves one row.
@@ -658,13 +662,18 @@ function focusBox(box) {
   box.closest('tr').scrollIntoView({ block: 'nearest' });
 }
 
-/** Focuses the first open text box below the row `tr`; after the last one, the "Show more" button if there is one. */
+const openBox = (tr) => tr.querySelector('textarea:not(:disabled)');
+
+/**
+ * Focuses the first open text box below the row `tr`. After the last one: the "Show more" button, or with every row
+ * on the page the nearest open box above.
+ */
 function focusNextBox(tr) {
-  for (let r = tr?.nextElementSibling; r; r = r.nextElementSibling) {
-    const box = r.querySelector('textarea:not(:disabled)');
-    if (box) return focusBox(box);
-  }
-  $('more-wrap').querySelector('button')?.focus();
+  if (!tr) return;
+  for (let r = tr.nextElementSibling; r; r = r.nextElementSibling) if (openBox(r)) return focusBox(openBox(r));
+  const more = $('more-wrap').querySelector('button');
+  if (more) return more.focus();
+  for (let r = tr.previousElementSibling; r; r = r.previousElementSibling) if (openBox(r)) return focusBox(openBox(r));
 }
 
 /** The row of `key` as the table shows it (scoped copy, change mark), or null. */
