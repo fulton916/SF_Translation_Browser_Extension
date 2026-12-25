@@ -241,7 +241,7 @@ standard fields have **Go to translation** only. Running the report itself chang
 **Import CSV (many translations at once):** click **Export CSV**, fill in the **Translation** column (in Excel: save as
 "CSV UTF-8"; plain "CSV" and files with `;` between cells also work), then click **Import CSV** next to it. The file is read
 on this computer only. Each row with a translation is matched to a report row by language code, type, object and API name,
-and a preview lists them all before anything is saved: **New**, **Changed** (the old text struck through), **Same**, and
+and a preview lists them, 500 at a time (**Show more** adds the next 500; the counts are for the whole file), before anything is saved: **New**, **Changed** (the old text struck through), **Same**, and
 **Skipped** with the reason (no matching row, a language not in this run, the master text changed since the export, over the
 length limit, a type the report cannot save, or a Rename Tabs and Labels name whose language has no gender, article or other
 number saved yet). **Save N translations** saves them with the same saves as the row Save: Workbench items in groups (one
