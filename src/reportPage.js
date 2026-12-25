@@ -823,6 +823,7 @@ function exportCsv() {
 let imported = null;
 let importing = false; // its saves are going on
 let importStop = false; // Cancel was clicked during them
+let importShown = PAGE_SIZE; // preview rows drawn (issue #112)
 
 const STATUS_WORDS = { [STATUS.NEW]: 'New', [STATUS.CHANGED]: 'Changed', [STATUS.SAME]: 'Same', [STATUS.SKIPPED]: 'Skipped' };
 
@@ -846,6 +847,7 @@ async function readImport(file) {
     }
     imported = { file: file.name, encoding, ...read, rows: matchImport(read.records, report, { encoding }), results: null, rowSaved: new Set() };
     $('import-show').value = '';
+    importShown = PAGE_SIZE;
     $('import-status').textContent = '';
     showImport();
     $('import').hidden = false;
@@ -884,8 +886,12 @@ function showImport() {
     const res = imported.results?.get(r.row);
     return !show || (show === 'failed' ? res && !res.ok : r.status === show);
   });
+  const page = rows.slice(0, importShown);
+  // A save redraws the list: keyboard focus on a row or on Show more stays in the preview.
+  const heldRow = [...$('import-rows').children].indexOf(document.activeElement);
+  const held = heldRow >= 0 || $('import-more').contains(document.activeElement);
   $('import-rows').replaceChildren(
-    ...rows.map((r) => {
+    ...page.map((r) => {
       const tr = el('tr');
       const res = imported.results?.get(r.row);
       const tl = el('td', 'master');
@@ -901,6 +907,27 @@ function showImport() {
     td.colSpan = 7;
     $('import-rows').append(el('tr'));
     $('import-rows').lastElementChild.append(td);
+  }
+  const more = $('import-more');
+  more.replaceChildren();
+  if (rows.length > page.length) {
+    const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, rows.length - page.length)} more (${rows.length - page.length} not shown)`);
+    b.addEventListener('click', (e) => {
+      importShown += PAGE_SIZE;
+      showImport();
+      // From the keyboard (detail 0) go on at the first new row; a mouse click leaves the list where it is.
+      const tr = !e.detail && $('import-rows').children[page.length];
+      if (tr) {
+        tr.tabIndex = -1;
+        tr.focus();
+      }
+    });
+    more.append(b);
+  }
+  if (held) {
+    const tr = $('import-rows').children[heldRow];
+    if (tr) tr.tabIndex = -1;
+    (tr || more.firstElementChild || $('import-close')).focus({ preventScroll: true });
   }
 }
 
@@ -941,7 +968,10 @@ function saveImported() {
       const cancelledCount = rows.filter((r) => results.get(r.row)?.cancelled).length;
       const failed = rows.length - ok.length - cancelledCount;
       $('import-status').textContent = `Saved ${ok.length} of ${rows.length}${failed ? `; ${failed} not saved (see Result)` : ''}${cancelledCount ? `; ${cancelledCount} not saved because Cancel was clicked` : ''}. ${duration(Date.now() - started)}.`;
-      if (failed) $('import-show').value = 'failed';
+      if (failed) {
+        $('import-show').value = 'failed';
+        importShown = PAGE_SIZE;
+      }
       if (ok.length && forReport === report && report) {
         const saved = new Map(ok.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: results.get(r.row).existing }]));
         for (const k of saved.keys()) {
@@ -1006,7 +1036,7 @@ $('import-stop').addEventListener('click', () => {
   $('import-status').textContent += ' Cancel: stops before the next group.';
 });
 $('import-close').addEventListener('click', closeImport);
-$('import-show').addEventListener('change', () => imported && showImport());
+$('import-show').addEventListener('change', () => imported && ((importShown = PAGE_SIZE), showImport()));
 $('forget').addEventListener('click', () => {
   if (confirm('Forget the runs of this org kept on this computer? The next run then has nothing to compare with.')) forgetRuns();
 });

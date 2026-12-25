@@ -159,6 +159,7 @@
           <thead><tr><th>Row</th><th>Status</th><th>Language</th><th>Type</th><th>API name</th><th>Translation</th><th>Result</th></tr></thead>
           <tbody id="import-rows"></tbody>
         </table>
+        <div id="import-more"></div>
       </div>
     </section>
     <div class="table-wrap" id="table-wrap" hidden>
@@ -214,7 +215,7 @@
         <ul>
           <li><b>The row has a text box:</b> type the translation and click Save. Only that one translation is written to the org. If the save fails, the row says why.</li>
           <li><b>The row has no text box:</b> click Go to translation and add it in Salesforce. This is the way for standard fields and Salesforce's own texts.</li>
-          <li><b>Many at once:</b> click Export CSV, fill in the Translation column in Excel, save the file (CSV UTF-8 keeps every character), then click Import CSV. The import lists every row first: New, Changed, Same, and Skipped with the reason. Nothing is saved until you click Save. The file is read on your computer only.</li>
+          <li><b>Many at once:</b> click Export CSV, fill in the Translation column in Excel, save the file (CSV UTF-8 keeps every character), then click Import CSV. The import first lists the rows as New, Changed, Same, or Skipped with the reason (500 at a time; the counts are for the whole file). Nothing is saved until you click Save. The file is read on your computer only.</li>
         </ul>
         <p>To save custom labels you need the Manage Translation permission, or your user set up as a translator for that language. To save anything else you need "Modify Metadata Through Metadata API Functions" or Modify All Data.</p>
       </details>
