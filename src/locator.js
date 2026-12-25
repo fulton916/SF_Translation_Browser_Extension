@@ -160,8 +160,8 @@ export function renameFieldCandidates(fieldLabel, fieldName, renameKey = null, s
 
 // ---------- text matching ----------
 
-export function normalize(s) {
-  return String(s ?? '')
+function normalizeText(s) {
+  return s
     .normalize('NFKC')
     .replace(/[\u200B-\u200D\uFEFF]/g, '') // zero-width spaces (seen in real Path guidance)
     .replace(/[\s ]+/g, ' ')
@@ -170,6 +170,32 @@ export function normalize(s) {
     .replace(/[\s:*]+$/, '') // trailing colon / asterisk
     .replace(/\s*\(\d+\+?\)$/, '') // record count on a card title: "Demo Gadgets (0)", "Cases (10+)"
     .toLowerCase();
+}
+
+// One lookup compares its text with every text of the org, and "Check this page" runs up to 500 lookups, so each
+// text's normalised form is kept (issue #117). It depends on the text alone: org data read again needs no reset.
+// Two maps bound the memory: when the first is full it becomes the second, and what the old second held goes.
+const KEEP_CHARS = 16_000_000; // per map; 50,000 labels of 150 characters take about that much
+const ENTRY_CHARS = 16; // what an entry takes besides its texts, about
+let kept = new Map();
+let keptBefore = new Map();
+let keptChars = 0;
+
+/** A text as it is compared: one form for case, width, spaces, and the marks and counts a page puts around a label. */
+export function normalize(s) {
+  const text = String(s ?? '');
+  const known = kept.get(text) ?? keptBefore.get(text);
+  if (known !== undefined) return known;
+  const out = normalizeText(text);
+  const chars = 2 * text.length + ENTRY_CHARS;
+  if (keptChars + chars > KEEP_CHARS) {
+    keptBefore = kept;
+    kept = new Map();
+    keptChars = 0;
+  }
+  kept.set(text, out);
+  keptChars += chars;
+  return out;
 }
 
 /** Returns 'exact', 'partial' or null. `needle` must already be normalized. */
@@ -181,7 +207,8 @@ export function matchType(needle, candidate) {
   if (needle.length >= 3 && (needle.length >= 5 ? c.includes(needle) : wordContains(c, needle))) return 'partial';
   // Selected text contains the candidate, e.g. "Edit Industry" contains "Industry". 4 characters or more, so "New"
   // is not found; Chinese and Japanese words are often 2 or 3 characters (客户, 取引先), so 2 there (issue #115).
-  if (c.length >= (HAN_KANA.test(c) ? 2 : 4) && c.length / needle.length >= 0.4 && wordContains(needle, c)) return 'partial';
+  // includes() first: it is quick, and nearly every candidate stops there.
+  if (c.length / needle.length >= 0.4 && needle.includes(c) && c.length >= (HAN_KANA.test(c) ? 2 : 4) && wordContains(needle, c)) return 'partial';
   return null;
 }
 
