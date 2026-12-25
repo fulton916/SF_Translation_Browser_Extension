@@ -100,6 +100,13 @@ test('#13: the step button is Salesforce text in French and Polish and names the
   assert.ok(!noPath.some((r) => r.key === 'field:Opportunity.StageName' && r.confidence === 'context'));
 });
 
+test('#115: a Chinese step button names a field with a 2-character label', () => {
+  const d = { name: 'Opportunity', label: '业务机会', labelPlural: '业务机会', custom: false, quickActions: [], recordTypeInfos: [],
+    fields: [{ name: 'StageName', label: '阶段', custom: false, type: 'picklist', picklistValues: [] }] };
+  const out = locate({ text: '将阶段标记为完成', org: org(), describes: [d], hints: stepButton }).results;
+  assert.ok(out.some((r) => r.key === 'field:Opportunity.StageName' && r.confidence === 'context'));
+});
+
 test('#13: the Guidance for Success and Key Fields headings are Salesforce text in French and Polish', () => {
   for (const [o, text, block] of [
     [org(), 'Guide de réussite', 'Info'],

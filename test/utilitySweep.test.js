@@ -30,6 +30,10 @@ test('objectFromTitle: a Thai title names its object, tone marks count (issue #1
   assert.equal(objectFromTitle('สร้างผู้ติดต่อใหม่', th), 'Contact');
   assert.equal(objectFromTitle('ม้าใหม่', th), 'Horse__c');
   assert.equal(objectFromTitle('ม่าใหม่', th), null);
+  const task = [{ name: 'Task', label: 'งาน', labelPlural: 'งาน' }];
+  assert.equal(objectFromTitle('แก้ไขรายงาน', task), null);
+  assert.equal(objectFromTitle('สร้างงานใหม่', task), 'Task');
+  assert.equal(objectFromTitle('Accountの編集', [{ name: 'Account', label: 'Account' }]), 'Account');
 });
 
 test('objectFromTitle: a record type after the colon never names the object (issue #93)', () => {
