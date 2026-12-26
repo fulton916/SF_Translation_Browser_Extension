@@ -3047,18 +3047,22 @@ function explanationResult(org, t, { language, how }, confidence) {
 
 /**
  * Decision Explainer message templates whose message, or a translation of it, is the text: as typed (Setup →
- * Explainability Message Template, the Workbench grid) or with its tokens filled in (an explanation). Returns
- * whether one matched.
+ * Explainability Message Template, the Workbench grid) or with its tokens filled in (an explanation). A translation
+ * in another language than the user's is a coincidence: a similar text. Returns whether a match other than such a
+ * coincidence was found.
  */
 function addExplanationResults(org, text, results, add) {
   const hits = [];
+  const coincidence = ({ language }) => !!(language && org.userLanguage && language !== org.userLanguage);
   for (const t of org.explanationTemplates || []) {
     const how = explanationMatch(t.Message, text);
     if (how) {
       hits.push([t, { language: null, how }]);
       continue;
     }
-    for (const tr of t.translations || []) {
+    // The user's language first: another language can hold the same words.
+    const translations = [...(t.translations || [])].sort((a, b) => (b.Language === org.userLanguage) - (a.Language === org.userLanguage));
+    for (const tr of translations) {
       const trHow = tr.Value && explanationMatch(tr.Value, text);
       if (trHow) {
         hits.push([t, { language: tr.Language, how: trHow }]);
@@ -3067,11 +3071,13 @@ function addExplanationResults(org, text, results, add) {
     }
   }
   if (!hits.length) return false;
-  demoteLabelsToPartial(results, 'explanation messages come from Decision Explainer message templates, not custom labels.');
+  const own = hits.filter(([, m]) => !coincidence(m));
+  if (own.length) demoteLabelsToPartial(results, 'explanation messages come from Decision Explainer message templates, not custom labels.');
   // The message as typed first: a filled-in match of another template is the less sure one.
-  hits.sort((a, b) => (a[1].how === 'filled') - (b[1].how === 'filled'));
-  for (const [t, m] of hits) add(explanationResult(org, t, m, hits.length === 1 || (m.how === 'typed' && hits[1]?.[1].how === 'filled') ? 'confirmed' : 'exact'));
-  return true;
+  own.sort((a, b) => (a[1].how === 'filled') - (b[1].how === 'filled'));
+  for (const [t, m] of own) add(explanationResult(org, t, m, own.length === 1 || (m.how === 'typed' && own[1]?.[1].how === 'filled') ? 'confirmed' : 'exact'));
+  for (const [t, m] of hits) if (coincidence(m)) add(explanationResult(org, t, m, 'partial'));
+  return own.length > 0;
 }
 
 // ---------- In-App Guidance (issue #139) ----------

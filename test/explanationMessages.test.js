@@ -98,6 +98,23 @@ test('#25: a French explanation finds the template by its translation', () => {
   assert.ok(!inc.notes.some((n) => /Keep/.test(n)));
 });
 
+test('#126: a match through another language is a similar text, not Confirmed', () => {
+  const french = 'Vérification du revenu réussie.';
+  assert.deepEqual(cards(run(french)).map((c) => c.confidence), ['partial']);
+  assert.deepEqual(cards(run("Le demandeur a 16 ans, en dessous de l'âge minimum de 18.")).map((c) => c.confidence), ['partial']);
+  // It neither demotes a custom label with the same words nor takes Confirmed from the user's own match.
+  const label = { Id: '101000000000002', Name: 'Revenu', MasterLabel: 'Revenu', NamespacePrefix: null, Value: french, Language: 'en_US' };
+  assert.notEqual(run(french, { customLabels: [label] }).find((r) => r.source === SOURCE.CUSTOM_LABEL).confidence, 'partial');
+  // (The similar text is then dropped, as every partial match beside a confirmed one is.)
+  const own = tpl('8U8000000000007AAA', 'Example_Typed_French', french);
+  assert.deepEqual(cards(run(french, { explanationTemplates: [...templates, own] })).map((c) => [c.key, c.confidence]), [['emt:8U8000000000007AAA', 'confirmed']]);
+  // The same words in two languages: the user's own counts.
+  const both = tpl('8U8000000000008AAA', 'Example_Both', 'Payment check passed.', [{ Language: 'es', Value: 'Pago verificado.' }, { Language: 'es_MX', Value: 'Pago verificado.' }]);
+  const [c] = cards(run('Pago verificado.', { userLanguage: 'es_MX', explanationTemplates: [both] }));
+  assert.equal(c.confidence, 'confirmed');
+  assert.equal(c.notes[0], "The text is this row's Mexican Spanish translation.");
+});
+
 test('#25: a custom label with the same words is demoted; no templates read: no card', () => {
   const rs = run('Income check passed.');
   assert.equal(cards(rs)[0].confidence, 'confirmed');
