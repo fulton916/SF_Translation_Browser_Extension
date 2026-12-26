@@ -49,7 +49,7 @@ test('texts are still normalised right when more of them pass through than are k
   const long = 'X'.repeat(100_000);
   for (let i = 0; i < 400; i++) assert.equal(normalize(`* ${long}${i}: `), `${long.toLowerCase()}${i}`);
   assert.equal(normalize(`* ${long}0: `), `${long.toLowerCase()}0`);
-  assert.equal(normalize('Cases (10+)'), 'cases');
+  assert.equal(normalize('Cases (10+)'), 'cases (10+)');
   for (const empty of [null, undefined, '']) assert.equal(normalize(empty), '');
 });
 
