@@ -84,7 +84,8 @@ test('record data values are skipped; a record field value is kept with its fiel
     E('tr', { class: 'dataRow' }, E('th', {}, 'Row record')),
     E('td', { class: 'labelCol' }, 'Classic Label'),
     E('td', { class: 'dataCol' }, 'Classic value'),
-    E('div', { id: 'sftl-panel-host' }, E('div', {}, 'Where to translate'))
+    E('div', { id: 'sftl-panel-host' }, E('div', {}, 'Where to translate')),
+    E('div', { id: 'sftl-toast' }, E('span', { role: 'status' }, 'Change the translation, then Save.'), E('button', {}, 'Close'))
   );
   assert.deepEqual(texts(d), ['label:Industry@Account.Industry', 'value:Banking@Account.Industry', 'label:Phone', 'label:Opportunity Name', 'label:Classic Label']);
 });

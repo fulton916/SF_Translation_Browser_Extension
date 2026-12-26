@@ -6,7 +6,7 @@
 //
 // Kept: labels, headers, buttons, tabs, section names, picklist options and path steps. Skipped: record data
 // (field values, record names, table cells, links to records, feed posts, input boxes), screen-reader-only
-// text and this extension's own panel. A field value is kept as kind 'value' with its field (Account.Industry)
+// text and this extension's own panel and message. A field value is kept as kind 'value' with its field (Account.Industry)
 // only inside a record field: background.js keeps it only when that field is a picklist.
 globalThis.sftlPageTexts = (() => {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'svg', 'IFRAME', 'TEXTAREA', 'SELECT', 'CANVAS', 'VIDEO', 'AUDIO']);
@@ -91,7 +91,7 @@ globalThis.sftlPageTexts = (() => {
       const { el, ctx: parent } = stack.pop();
       if (!el || el.nodeType !== 1) continue;
       const tag = el.tagName || '';
-      if (SKIP_TAGS.has(tag) || el.id === skipId) continue;
+      if (SKIP_TAGS.has(tag) || el.id === skipId || el.id === 'sftl-toast') continue;
       const cls = clsOf(el);
       const role = el.getAttribute?.('role') || null;
       if (DATA_TAGS.test(tag) || DATA_CLASS.test(cls) || el.getAttribute?.('slot') === 'primaryField' || el.isContentEditable) continue;
