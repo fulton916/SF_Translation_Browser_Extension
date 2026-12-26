@@ -528,7 +528,7 @@ test('#119: bot list not read: the card names it and the permission, and says no
   assert.equal(r.subtitle, 'Not a messaging component');
   assert.equal(r.notes[0], `The bots were not read: ${NO_BOTS}`);
   assert.match(said(r), /SFTL Helper is not a user of this org\./);
-  assert.doesNotMatch(said(r), /dialog name or message of the bot|not a bot/);
+  assert.doesNotMatch(said(r), /dialog name or message of the bot|not a bot|Messaging Settings/);
 });
 
 test("#119: the sender's bot not read: nothing is said about its dialogs", () => {
@@ -550,14 +550,21 @@ test('#119: components not read: the card names them, and says nothing about the
   assert.doesNotMatch(said(auto), /not a messaging component/i);
 });
 
-test('#119: a user is not said to have typed the text when the bots or the components were not read', () => {
-  for (const o of [{ chatBots, messagingComponents: null }, { chatBots: null }]) {
-    const r = card('Ana Agent', { bot: null, chatSenderIsUser: true, ...o });
+test('#119: a user is not said to have typed the text when the components were not read', () => {
+  for (const bots of [chatBots, null]) {
+    const r = card('Ana Agent', { bot: null, chatBots: bots, chatSenderIsUser: true, messagingComponents: null });
     assert.equal(r.key, 'area:conversation');
     assert.equal(r.confidence, 'context');
-    assert.match(said(r), /were not read\./);
-    assert.match(said(r), /Ana Agent is a user of this org, so an agent may have typed/);
+    assert.match(said(r), /The messaging components were not read\./);
+    assert.match(said(r), /Ana Agent is a user of this org\. Translation tools/);
+    assert.doesNotMatch(said(r), /may have|the agent typed/);
   }
+});
+
+test('#119: bot list not read, components read: the agent still typed it, and the card names the bots as not read', () => {
+  const r = card('Ana Agent', { bot: null, chatBots: null, botListUnread: NO_BOTS, chatSenderIsUser: true });
+  assert.equal(r.title, 'Record data: a message the agent typed');
+  assert.deepEqual(r.notes, [`The bots were not read: ${NO_BOTS}`]);
 });
 
 test('#119: user lookup failed: the card says so, and not that the sender is no user', () => {

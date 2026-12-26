@@ -3591,34 +3591,40 @@ function addConversationResults(org, needle, hints, results, add) {
   if (botHits.length || compFound) return;
   // Not the bot's and not a component's, sent by a Salesforce user (org.chatSenderIsUser): the agent typed it.
   // An automatic message (a channel's auto-response) has a sender that is no user. An agent can send a messaging
-  // component too, so "typed" is said only once the bots and the components were read (issue #119).
+  // component too, so "typed" is said only once the components were read (issue #119). An unread bot list does not
+  // change who the user is (an org without Einstein Bots never answers it): the card names it.
   const isUser = org.chatSenderIsUser === true && !fromBot;
-  if (isUser && botsRead && compsRead) {
-    add(personMessageResult('the agent'));
+  if (isUser && compsRead) {
+    const typed = personMessageResult('the agent');
+    if (!botsRead) typed.notes.push(notRead('The bots were', org.botListUnread));
+    add(typed);
     return;
   }
   add(conversationContextResult(org, { sender, fromBot, botRead: fromBot && Boolean(bot), botsRead, compsRead, isUser }));
 }
+
+const notRead = (what, reason) => `${what} not read${reason ? `: ${reason}` : '.'}`;
 
 /**
  * A message of a conversation that no bot or messaging component text matched: what was checked, and what was not
  * read. Nothing is said about a source that was not read (issue #119).
  */
 function conversationContextResult(org, { sender, fromBot, botRead, botsRead, compsRead, isUser }) {
-  const why = (reason) => (reason ? `: ${reason}` : '.');
   const notes = [];
-  if (!botsRead) notes.push(`The bots were not read${why(org.botListUnread)}`);
-  else if (fromBot && !botRead) notes.push(`The bot ${sender} was not read${why(org.botUnread)}`);
-  if (!compsRead) notes.push(`The messaging components were not read${why(org.messagingUnread)}`);
-  if (org.usersUnread) notes.push(`The users were not read${why(org.usersUnread)}`);
+  if (!botsRead) notes.push(notRead('The bots were', org.botListUnread));
+  else if (fromBot && !botRead) notes.push(notRead(`The bot ${sender} was`, org.botUnread));
+  if (!compsRead) notes.push(notRead('The messaging components were', org.messagingUnread));
+  if (org.usersUnread) notes.push(notRead('The users were', org.usersUnread));
   const channel = 'An automatic message of the channel is set up in Setup → Messaging Settings → the channel.';
   if (botRead) notes.push('A text the bot puts together when it runs (a variable, a record field) is not in its dialogs.');
-  else if (isUser) notes.push(`${sender} is a user of this org, so an agent may have typed this message. Translation tools do not change messages people type in a conversation.`);
+  else if (isUser) notes.push(`${sender} is a user of this org. Translation tools do not change messages people type in a conversation.`);
   else if (!fromBot) {
     const userChecked = org.chatSenderIsUser === false;
-    if (sender && botsRead && userChecked) notes.push(`The sender ${sender} is not a bot or a user of this org: an automatic message of the channel is set up in Setup → Messaging Settings → the channel.`);
-    else if (sender && botsRead) notes.push(`The sender ${sender} is not a bot of this org.`, channel);
-    else if (sender && userChecked) notes.push(`The sender ${sender} is not a user of this org.`, channel);
+    // Bots not read: the sender can be one, so nothing sends the reader to the channel's settings.
+    if (!botsRead) {
+      if (sender && userChecked) notes.push(`The sender ${sender} is not a user of this org.`);
+    } else if (sender && userChecked) notes.push(`The sender ${sender} is not a bot or a user of this org: an automatic message of the channel is set up in Setup → Messaging Settings → the channel.`);
+    else if (sender) notes.push(`The sender ${sender} is not a bot of this org.`, channel);
     else notes.push(channel);
   }
   const checked = [botRead && 'not a dialog name or message of the bot as saved', compsRead && 'not a messaging component'].filter(Boolean).join(', and ');
