@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, askMetadataAgain, queryAll, soapCall, loadOrgData, loadOwnNamespace, loadDescribe, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, askMetadataAgain, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -80,25 +80,51 @@ const PARALLEL = 3;
 
 /**
  * readMetadata of `type` for many names: { fullName → record XML }, `batch` names per call (at most 10),
- * 3 calls at a time.
+ * 3 calls at a time. With `onUnread`, a call that fails leaves its names out and the other calls are kept (issue
+ * #105): onUnread([{ names, error }]) is then told once. Throws when every call failed or there is no `onUnread`,
+ * and when the session ended or the read was cancelled.
  */
-export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH } = {}) {
+export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH, onUnread } = {}) {
   const size = Math.max(1, Math.min(batch, READ_BATCH));
   const chunks = [];
   for (let i = 0; i < fullNames.length; i += size) chunks.push(fullNames.slice(i, i + size));
   const out = {};
+  const failed = [];
   let next = 0;
   let done = 0;
   const worker = async () => {
     while (next < chunks.length) {
       const chunk = chunks[next++];
       const body = `<s:readMetadata><s:type>${type}</s:type>${chunk.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`;
-      Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
+      try {
+        Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
+      } catch (e) {
+        if (sessionEnded(e) || session.signal?.aborted) throw e;
+        failed.push({ names: chunk, error: e });
+      }
       onProgress?.(++done, chunks.length);
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, chunks.length) }, worker));
+  if (failed.length && (!onUnread || failed.length === chunks.length)) throw failed[0].error;
+  if (failed.length) onUnread(failed);
   return out;
+}
+
+/**
+ * Names readMetadata did not read, by item: "Account (de, fr), Case" from "<item>-<language or version>". An item is
+ * named alone when its `master` file or every one of the `codes` is among them. A name without "-" stays. Pure.
+ */
+export function unreadNames(names, { codes = [], master = null } = {}) {
+  const items = new Map();
+  for (const n of names) {
+    const [, item, key] = /^(.*)-([^-]+)$/.exec(n) || [null, n, null];
+    items.set(item, [...(items.get(item) || []), ...(key ? [key] : [])]);
+  }
+  return [...items]
+    .map(([item, keys]) => (keys.includes(master) || codes.every((c) => keys.includes(c)) ? item : `${item} (${keys.sort().join(', ')})`))
+    .sort()
+    .join(', ');
 }
 
 /**
@@ -234,9 +260,18 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const codes = languages.map((l) => l.code).filter((c) => LANGUAGE.test(c));
   if (!LANGUAGE.test(orgDefault || '')) throw new SfError(400, `Org default language not read (${orgDefault || 'empty'}).`);
   const soft = (what) => (e) => {
-    if (e?.status === 401 || session.signal?.aborted) throw e;
+    if (sessionEnded(e) || session.signal?.aborted) throw e;
     warnings.push(`${what} not checked: ${plainReadError(e)}`);
     return null;
+  };
+  // Some calls of a read failed and the others answered (issue #105): a warning per reason names what was not read.
+  const partly = (what, how) => (failed) => {
+    const reasons = new Map();
+    for (const { names, error } of failed) {
+      const reason = plainReadError(error);
+      reasons.set(reason, [...(reasons.get(reason) || []), ...names]);
+    }
+    for (const [reason, names] of reasons) warnings.push(`${what(unreadNames(names, how))} not checked: ${reason}`);
   };
 
   // Own rows are named with the org's namespace, as the translation files name them.
@@ -326,7 +361,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
-  const stages = { session, org, own, codes, orgDefault, soft, warnings, notes, part, pollMs };
+  const stages = { session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs };
   const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
     flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null, prompts),
@@ -350,7 +385,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
 }
 
 /** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
-async function objectStage({ session, org, own, codes, orgDefault, soft, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }) {
+async function objectStage({ session, org, own, codes, orgDefault, soft, partly, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }) {
   const items = [];
   part('objects', 'the list of objects to check');
   // Objects: "<object>-<language>" per language, and "<object>-<org default>" for the master texts.
@@ -366,14 +401,15 @@ async function objectStage({ session, org, own, codes, orgDefault, soft, part },
   // Objects that can only have a layout section: the org default file first, so each language is read only for
   // those that have one (few objects, even in a large org).
   const layoutOnly = objectsToCheck(own, org.objects, [editedLayoutObjects(layouts)]).filter((o) => !withItems.includes(o));
-  const probe = await readMetadata(session, 'CustomObjectTranslation', layoutOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Layout sections ${NO_FIELDS}`));
+  const probeObjects = (names, what) => readMetadata(session, 'CustomObjectTranslation', names.map((o) => `${o}-${orgDefault}`), undefined, { onUnread: partly(what, { master: orgDefault }) });
+  const probe = await probeObjects(layoutOnly, (n) => `Layout sections of ${n}`).catch(soft(`Layout sections ${NO_FIELDS}`));
   // A switched-off feature leaves fields on an object the org does not have: its file is empty.
   const unlisted = org.objects ? unlistedObjects(org.objects, fieldObjects, own) : [];
-  const unlistedXml = await readMetadata(session, 'CustomObjectTranslation', unlisted.map((o) => `${o}-${orgDefault}`)).catch(soft(unlisted.join(', ')));
+  const unlistedXml = await probeObjects(unlisted, (n) => `Field labels of ${n}`).catch(soft(unlisted.join(', ')));
   // Standard objects with a renamed name or field and nothing else of the org's own (issue #83): the org default
   // file first, as for layout sections.
   const renameOnly = renameCandidates(org.objects, objectFiles, orgDefault, [...withItems, ...layoutOnly]);
-  const renameProbe = await readMetadata(session, 'CustomObjectTranslation', renameOnly.map((o) => `${o}-${orgDefault}`)).catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`));
+  const renameProbe = await probeObjects(renameOnly, (n) => `Renamed names and fields of ${n}`).catch(soft(`Renamed standard objects and fields ${NO_FIELDS}`));
   // Renamed by the same rule as the rows: a name saved unchanged is no rename.
   const isRenamed = (o, t) => renamedItems({ object: o, language: orgDefault, translation: t, master: t }).length > 0;
   const renamedOnly = new Set(renameOnly.filter((o) => isRenamed(o, parseObjectTranslation(renameProbe?.[`${o}-${orgDefault}`]))));
@@ -388,7 +424,14 @@ async function objectStage({ session, org, own, codes, orgDefault, soft, part },
   const pluralOf = new Map((org.objects || []).map((o) => [o.name, o.labelPlural]));
   // The org default file of a rename-only object was read by the probe already.
   const objectNames = objects.flatMap((o) => [...(renamedOnly.has(o) ? [] : [orgDefault]), ...codes].map((c) => `${o}-${c}`));
-  const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => part('objects', `object translations ${d} of ${n}`)).catch(
+  // An object whose org default file was not read has no rows: its master texts and lookup filters are not known.
+  const noMaster = new Set();
+  const objectsUnread = partly((n) => `Field labels, picklist values and other texts of ${n}`, { codes, master: orgDefault });
+  const onUnread = (failed) => {
+    for (const n of failed.flatMap((f) => f.names)) if (n.endsWith(`-${orgDefault}`)) noMaster.add(n.slice(0, -orgDefault.length - 1));
+    objectsUnread(failed);
+  };
+  const objectXml = await readMetadata(session, 'CustomObjectTranslation', objectNames, (d, n) => part('objects', `object translations ${d} of ${n}`), { onUnread }).catch(
     soft('Field labels, help texts, picklist values, related list labels, record types, validation messages, layout sections, quick actions, buttons and links, field sets, workflow task subjects, object tabs, and renamed standard objects and fields')
   );
   if (objectXml) {
@@ -404,11 +447,14 @@ async function objectStage({ session, org, own, codes, orgDefault, soft, part },
       objects
         .filter((o) => !/__/.test(o) && renamedFieldKeys(masters.get(o)).length)
         .map(async (o) => {
-          const names = ((await loadDescribe(session, o))?.fields || []).map((f) => f.name);
+          // Not read: the rows keep the Rename Tabs and Labels key, and the object is named (issue #105).
+          const describe = await sfFetch(session, `/services/data/${API_VERSION}/sobjects/${o}/describe`).catch(soft(`API names of renamed fields on ${o}`));
+          const names = (describe?.fields || []).map((f) => f.name);
           fieldNames.set(o, new Map(renamedFieldKeys(masters.get(o)).map((k) => [k, renameKeyField(k, names)]).filter(([, api]) => api)));
         })
     );
     for (const o of objects) {
+      if (noMaster.has(o)) continue;
       const master = masters.get(o);
       const translations = new Map(codes.map((c) => [c, parseObjectTranslation(objectXml[`${o}-${c}`])]));
       const nameLabel = recordNameMaster([...translations.values()]);
@@ -446,7 +492,7 @@ export function withOwnNamespace(translation, own, names, plainFile) {
  * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
-async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
+async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
   const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t, own));
   const ownApps = (apps || []).filter((a) => API_NAME.test(a || '') && isOwnItem(a, own));
   // Home page custom links (loadButtons: WebLink rows of the page CustomPageItem), package ones left out.
@@ -487,7 +533,19 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, war
   const xml = Object.fromEntries(trNames.filter((c) => files.has(`translations/${c}.translation`)).map((c) => [c, files.get(`translations/${c}.translation`)]));
   const left = trNames.filter((c) => !(c in xml));
   if (left.length) {
-    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1 }).catch(soft(trWhat));
+    const inLanguages = partly((n) => `${trWhat} in ${n}`);
+    const onUnread = (failed) => {
+      // The org default file holds master texts only: every language is still checked, so this is not "not checked".
+      const masterTexts = [webTabs.length && 'web tabs', ownApps.length && 'apps', homeLinks.length && 'home page custom links'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+      for (const f of failed) if (f.names.includes(orgDefault)) warnings.push(`Master texts of ${masterTexts} not read: ${plainReadError(f.error)}`);
+      inLanguages(failed.filter((f) => !f.names.includes(orgDefault)));
+    };
+    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, onUnread }).catch((e) => {
+      // Every language left failed: the ones the retrieve gave are kept (issue #105).
+      if (sessionEnded(e) || session.signal?.aborted || !Object.keys(xml).length) return soft(trWhat)(e);
+      onUnread(left.map((c) => ({ names: [c], error: e })));
+      return {};
+    });
     if (!read) return (part('files', ''), none);
     Object.assign(xml, read);
   }
@@ -543,7 +601,7 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, war
   const promptsAbsent = promptFiles.length ? ownPrompts.map((p) => p.DeveloperName).filter((n) => promptFiles.some((names) => !names.has(n))) : [];
   if (promptsAbsent.length) warnings.push(`In-App Guidance prompts ${promptsAbsent.join(', ')} not checked: Salesforce left ${promptsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   if (typesAbsent.length) warnings.push(`Report types ${typesAbsent.join(', ')} not checked: Salesforce left ${typesAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
-  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, warnings, own }) : [];
+  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, partly, warnings, own }) : [];
   part('files', '');
   return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, globalActions: globalActionRows, reportTypes: reportTypeRows, prompts: promptRows, flows };
 }
@@ -594,11 +652,12 @@ async function dataConnectorStage({ session, codes, soft, part, pollMs }, setup)
 }
 
 /** The rows of the org's own global value sets. */
-async function valueSetStage({ session, codes, soft, part }, valueSets) {
+async function valueSetStage({ session, codes, soft, partly, part }, valueSets) {
   const sets = (valueSets || []).filter((v) => API_NAME.test(v.DeveloperName || ''));
   if (!sets.length) return [];
   const names = sets.flatMap((v) => codes.map((c) => `${v.DeveloperName}-${c}`));
-  const setXml = await readMetadata(session, 'GlobalValueSetTranslation', names, (d, n) => part('sets', `global value sets ${d} of ${n}`)).catch(soft('Global value set values'));
+  const onUnread = partly((n) => `Values of global value sets ${n}`, { codes });
+  const setXml = await readMetadata(session, 'GlobalValueSetTranslation', names, (d, n) => part('sets', `global value sets ${d} of ${n}`), { onUnread }).catch(soft('Global value set values'));
   part('sets', '');
   if (!setXml) return [];
   return sets.flatMap((v) =>
@@ -612,7 +671,7 @@ async function valueSetStage({ session, codes, soft, part }, valueSets) {
  * State and country picklists (AddressCountryCode, AddressStateCode) are not standard value sets: Salesforce ships
  * their translations, and Workbench lists them under Address Country and Address State.
  */
-async function standardValueSetStage({ session, org, codes, soft, notes, part }, files) {
+async function standardValueSetStage({ session, org, codes, soft, partly, notes, part }, files) {
   const objects = (org.objects || []).map((o) => o.name);
   const labelOf = new Map((org.objects || []).map((o) => [o.name, o.label]));
   const translated = new Set((files || []).map((f) => String(f).replace(/-[^-]+$/, '')));
@@ -645,7 +704,8 @@ async function standardValueSetStage({ session, org, codes, soft, notes, part },
   if (dropped.length) notes.push(`Standard value sets not checked, their field was not found: ${dropped.join(', ')}.`);
   if (!checked.length) return part('standard', ''), [];
   const names = checked.flatMap((s) => codes.map((c) => `${s.name}-${c}`));
-  const xml = await readMetadata(session, 'StandardValueSetTranslation', names, (d, n) => part('standard', `standard picklist values ${d} of ${n}`)).catch(soft('Standard picklist values'));
+  const onUnread = partly((n) => `Values of standard value sets ${n}`, { codes });
+  const xml = await readMetadata(session, 'StandardValueSetTranslation', names, (d, n) => part('standard', `standard picklist values ${d} of ${n}`), { onUnread }).catch(soft('Standard picklist values'));
   part('standard', '');
   if (!xml) return [];
   return checked.flatMap((s) => {
@@ -663,7 +723,7 @@ async function standardValueSetStage({ session, org, codes, soft, notes, part },
  * `translations`: { language → Translations XML }; `definitions`: FlowDefinitionView rows of active flows; `files`: the
  * retrieved files. A retrieve gives a flow's active version, the one to check; a flow not in it is read by version.
  */
-async function flowTextItems(session, { codes, translations, definitions, files, part, soft, warnings, own }) {
+async function flowTextItems(session, { codes, translations, definitions, files, part, soft, partly, warnings, own }) {
   // An own flow is named with the org's namespace; a retrieved file names it without (issue #116).
   const ownFlows = new Set((own ? definitions : []).map((d) => d.ApiName));
   const entriesOf = (c) => new Map([...parseFlowTranslations(translations[c])].map(([n, entry]) => [ownFlows.has(qualify(n, own)) ? qualify(n, own) : n, entry]));
@@ -677,13 +737,18 @@ async function flowTextItems(session, { codes, translations, definitions, files,
   }
   const retrieved = (f) => files.get(`flows/${plainName(f.name, own)}.flow`);
   const toRead = check.filter((f) => !retrieved(f));
-  const xml = toRead.length ? await readMetadata(session, 'Flow', toRead.map((f) => `${f.name}-${f.version}`), (d, n) => part('files', `flow text ${d} of ${n}`)).catch(soft('Flow text')) : {};
+  const failedVersions = new Set(); // named with their reason already
+  const onUnread = (failed) => {
+    for (const n of failed.flatMap((f) => f.names)) failedVersions.add(n);
+    partly((n) => `Flow text of ${n}`)(failed);
+  };
+  const xml = toRead.length ? await readMetadata(session, 'Flow', toRead.map((f) => `${f.name}-${f.version}`), (d, n) => part('files', `flow text ${d} of ${n}`), { onUnread }).catch(soft('Flow text')) : {};
   const items = [];
   const unread = [];
   for (const f of check) {
     const body = retrieved(f) || xml?.[`${f.name}-${f.version}`] || xml?.[`${plainName(f.name, own)}-${f.version}`];
     const master = parseFlowVersion(body);
-    if (!master && xml) unread.push(f.name);
+    if (!master && xml && !failedVersions.has(`${f.name}-${f.version}`)) unread.push(f.name);
     for (const [c, entries] of byLanguage) items.push(...flowItems({ language: c, flow: f, master, translation: entries.get(f.name) }));
   }
   // readMetadata leaves out a name it cannot read (a version deleted while the report ran).
