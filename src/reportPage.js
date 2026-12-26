@@ -13,7 +13,7 @@ import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { plainReadError } from './readErrors.js';
-import { ITEM_TYPES, masterItems, toCsv } from './report.js';
+import { ITEM_TYPES, cardHeadline, masterItems, toCsv } from './report.js';
 import { ReportRows, reportTexts } from './reportRows.js';
 import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
@@ -260,11 +260,13 @@ function render() {
 
 /** One card per language: how many items are missing, by type. Its change line is filled by showChanges. */
 function renderCards() {
+  const partial = notCheckedParts(report.warnings).length > 0;
   $('langs').replaceChildren(
     ...report.languages.map((l) => {
       const card = el('div', 'lang');
       card.append(el('h2', null, `${l.name} (${l.code})`));
-      const big = el('div', `big${l.missing ? '' : ' done'}`, l.missing ? `${l.missing} missing` : 'All translated');
+      const { text, done } = cardHeadline(l, partial);
+      const big = el('div', `big${done ? ' done' : ''}`, text);
       card.append(big, el('div', 'status', `${l.checked - l.missing} of ${l.checked} items translated`));
       const ul = el('ul');
       for (const t of ITEM_TYPES) if (l.byType[t]) ul.append(el('li', null, `${t}: ${l.byType[t]}`));

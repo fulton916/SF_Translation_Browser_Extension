@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLanguages, reportPath } from '../src/report.js';
+import { activeLanguages, cardHeadline, reportPath } from '../src/report.js';
 import { loadActiveLanguages } from '../src/reportApi.js';
 
 const session = { host: 'x.my.salesforce.com', sid: 's' };
@@ -56,4 +56,13 @@ test('report page path: the Salesforce origin of the tab, or null for another pa
   assert.equal(reportPath('http://x.my.salesforce.com/'), null);
   assert.equal(reportPath(''), null);
   assert.equal(reportPath(undefined), null);
+});
+
+test('a language card says "All translated" only when everything was checked (#125)', () => {
+  assert.deepEqual(cardHeadline({ checked: 0, missing: 0 }), { text: 'Nothing checked', done: false });
+  assert.deepEqual(cardHeadline({ checked: 0, missing: 0 }, true), { text: 'Nothing checked', done: false });
+  assert.deepEqual(cardHeadline({ checked: 5, missing: 0 }, true), { text: '0 missing in the parts checked', done: false });
+  assert.deepEqual(cardHeadline({ checked: 5, missing: 2 }, true), { text: '2 missing in the parts checked', done: false });
+  assert.deepEqual(cardHeadline({ checked: 5, missing: 2 }), { text: '2 missing', done: false });
+  assert.deepEqual(cardHeadline({ checked: 5, missing: 0 }), { text: 'All translated', done: true });
 });

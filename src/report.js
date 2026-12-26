@@ -1191,6 +1191,16 @@ export function standardValueSetItems({ language, valueSet, values }) {
 }
 
 /**
+ * A language card's headline: "All translated" only when items were checked, none is missing and `partial` is false
+ * (`partial`: a part of the org was not checked, so the count holds for the other parts only).
+ */
+export function cardHeadline({ checked, missing }, partial = false) {
+  if (!checked) return { text: 'Nothing checked', done: false };
+  if (partial) return { text: `${missing} missing in the parts checked`, done: false };
+  return missing ? { text: `${missing} missing`, done: false } : { text: 'All translated', done: true };
+}
+
+/**
  * The report: per language, how many items were checked and which have no translation.
  * Returns { languages: [{ code, name, checked, missing, byType: { type → missing count } }], items, missing }:
  * every checked item and the missing ones, sorted by language, type (ITEM_TYPES order), object and name.
