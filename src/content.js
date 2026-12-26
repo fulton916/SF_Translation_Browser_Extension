@@ -536,7 +536,7 @@
     }
     loadFonts();
     root.replaceChildren(style(), p.state === 'pageCheck' ? buildCheck(p) : build(p));
-    if (p.state === 'results') lastRequest = { text: p.text, hints: p.hints };
+    if (p.state === 'results' || p.state === 'error') lastRequest = { text: p.text, hints: p.hints };
     if (p.state !== 'loading' && p.state !== 'pageCheck') lastPayload = p;
   }
 
@@ -552,7 +552,7 @@
       return panel;
     }
     if (p.state === 'error') {
-      panel.append(el('div', 'error', p.message), myLanguage(), checkPageRow());
+      panel.append(el('div', 'error', p.message), myLanguage(), checkPageRow(), panelFoot(p));
       return panel;
     }
 
@@ -592,13 +592,23 @@
     if (p.orgIndex?.at && searched) panel.append(el('div', 'muted', `Searched the ${searched} of the whole org (org data read ${ageText(p.orgIndex.at)}).`));
     for (const w of p.warnings || []) panel.append(el('div', 'warn', w));
 
+    panel.append(panelFoot(p));
+    return panel;
+  }
+
+  // Under the results and under an error: a lookup that failed is the one to try again or report.
+  function panelFoot(p) {
     const foot = el('div', 'foot');
+    if (p.text) {
+      foot.append(
+        button('Refresh org data', 'link', 'Reload metadata from Salesforce', (ev) => {
+          const b = ev.currentTarget;
+          ask({ type: 'sftl:refresh', text: p.text, hints: lastRequest?.hints }).catch((e) => b.after(el('div', 'error', e.message)));
+        }),
+        document.createTextNode(' · ')
+      );
+    }
     foot.append(
-      button('Refresh org data', 'link', 'Reload metadata from Salesforce', (ev) => {
-        const b = ev.currentTarget;
-        ask({ type: 'sftl:refresh', text: p.text, hints: lastRequest?.hints }).catch((e) => b.after(el('div', 'error', e.message)));
-      }),
-      document.createTextNode(' · '),
       button('Test log', 'link', 'Open the log of lookups and errors', (ev) => {
         const b = ev.currentTarget;
         ask({ type: 'sftl:openLog' }, 3000).catch(() => {});
@@ -615,8 +625,7 @@
       // Version shows whether the extension was reloaded after an update.
       el('span', 'muted version', ` · v${chrome.runtime.getManifest?.().version || '?'}`)
     );
-    panel.append(foot);
-    return panel;
+    return foot;
   }
 
   function card(r) {
@@ -1492,7 +1501,7 @@
       .title { font-weight: 700; font-size: 15px; }
       .query { margin: 6px 0; font-style: italic; word-break: break-word; }
       .muted { color: var(--muted); font-size: 12px; margin: 2px 0; word-break: break-word; }
-      .error { color: var(--risk); margin-top: 8px; }
+      .error { color: var(--risk); margin-top: 8px; word-break: break-word; }
       .warn { color: var(--warn); background: var(--warn-bg); border-radius: 4px; padding: 4px 6px; font-size: 12px; margin-top: 6px; }
       .list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
       .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
