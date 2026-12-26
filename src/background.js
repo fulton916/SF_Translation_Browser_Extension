@@ -177,6 +177,7 @@ async function findTranslation(tab, frameId, selectionText, frameUrl) {
     await sendToFrame(tab.id, frameId, { type: 'sftl:notice', text: 'This Salesforce page is inside another website. Open it in its own tab, then try again.' });
     return;
   }
+  stopPageCheck(tab.id);
   await markFields(tab.url, { tabId: tab.id, frameIds: [frameId] });
   const target = (await sendToFrame(tab.id, frameId, { type: 'sftl:getTarget' })) || {};
   const text = (selectionText || target.text || '').trim();
@@ -447,6 +448,7 @@ async function openBuilt(built, fromTab, details) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type !== 'sftl:refresh' || !sender.tab?.id) return;
   const tabId = sender.tab.id;
+  stopPageCheck(tabId);
   showPanel(tabId, { state: 'loading', text: msg.text });
   lookup({ text: msg.text, hints: msg.hints || {}, urls: [sender.tab.url], refresh: true })
     .then((r) => {
@@ -464,6 +466,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 const pageChecks = new Map(); // tabId → the running check: { cancelled }
 const checkResults = textCache();
+
+/** The tab's running check stops and draws nothing more: a lookup or a new check takes over its panel. */
+function stopPageCheck(tabId) {
+  const run = pageChecks.get(tabId);
+  if (run) Object.assign(run, { cancelled: true, replaced: true });
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // The toolbar popup is in no tab: it names the one to check.
@@ -506,11 +514,10 @@ async function checkPage(tab) {
   const tabId = tab.id;
   const run = { cancelled: false, replaced: false, site: isSite(tab.url) };
   // A second click while one runs: the first one stops and shows nothing.
-  const previous = pageChecks.get(tabId);
-  if (previous) Object.assign(previous, { cancelled: true, replaced: true });
+  stopPageCheck(tabId);
   pageChecks.set(tabId, run);
   const started = Date.now();
-  const show = (p) => showPanel(tabId, { state: 'pageCheck', ...p });
+  const show = (p) => (run.replaced ? undefined : showPanel(tabId, { state: 'pageCheck', ...p }));
   try {
     await show({ phase: 'collect' });
     // Read now: another page can be open in this tab when the check ends.
@@ -572,12 +579,11 @@ async function checkPage(tab) {
         log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
         return null;
       });
-      // Again: a new check can start while this one is kept.
-      if (!run.replaced) await show({ phase: 'done', ...result, checkId });
+      await show({ phase: 'done', ...result, checkId });
     }
   } catch (e) {
     log('error', 'check-page', e.message || String(e), { page: pathOf(tab.url), stack: e.stack });
-    if (!run.replaced) await show({ phase: 'error', message: e.message || String(e) });
+    await show({ phase: 'error', message: e.message || String(e) });
   } finally {
     if (pageChecks.get(tabId) === run) pageChecks.delete(tabId);
   }

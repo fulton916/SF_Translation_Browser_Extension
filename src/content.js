@@ -102,7 +102,8 @@
     if (msg?.type === 'sftl:getTarget') {
       sendResponse(describeTarget());
     } else if (msg?.type === 'sftl:showPanel') {
-      if (window.top === window && !sitesOff) renderPanel(msg.payload); // a lookup can end after the sites were turned off
+      // A lookup can end after the sites were turned off, or after its panel was closed.
+      if (window.top === window && !sitesOff && !isClosedLookup(msg.payload)) renderPanel(msg.payload);
       sendResponse({ ok: true });
     } else if (msg?.type === 'sftl:notice') {
       toast(msg.text, true, false);
@@ -517,12 +518,17 @@
 
   // The panel was closed during "Check this page": its progress and result stay hidden.
   let checkClosed = false;
+  // The panel was closed: a lookup that still searched does not open it again. The next lookup does ('loading').
+  // An error with no text ("No text found") has no search before it, so it always shows.
+  let lookupClosed = false;
+  const isClosedLookup = (p) => lookupClosed && (p.state === 'results' || (p.state === 'error' && !!p.text));
 
   function renderPanel(p) {
     // A new check (this panel's button or the toolbar popup) opens the panel again.
     if (p.state === 'pageCheck' && p.phase === 'collect') checkClosed = false;
     if (p.state === 'pageCheck' && checkClosed) return;
     if (p.state !== 'pageCheck') checkClosed = false;
+    if (p.state === 'loading') lookupClosed = false;
     // A host taken out of the page by something else (a page script, another extension, a test) is made again:
     // drawn into a detached host, the panel never showed (issue #2: "did not open within 60 s").
     if (!host || !host.isConnected) {
@@ -543,7 +549,11 @@
   function build(p) {
     const panel = el('div', 'panel');
     const head = el('div', 'head');
-    head.append(el('div', 'title', 'Where to translate'), button('×', 'icon', 'Close', () => host.remove() || (host = null)));
+    head.append(el('div', 'title', 'Where to translate'), button('×', 'icon', 'Close', () => {
+      lookupClosed = true;
+      host.remove();
+      host = null;
+    }));
     panel.append(head);
     if (p.text) panel.append(el('div', 'query', `"${p.text.length > 120 ? p.text.slice(0, 119) + '…' : p.text}"`));
 
@@ -724,6 +734,7 @@
       el('div', 'title', 'Texts on this page'),
       button('×', 'icon', 'Close', () => {
         checkClosed = true;
+        lookupClosed = true;
         if (p.phase === 'collect' || p.phase === 'running') ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
         host.remove();
         host = null;
