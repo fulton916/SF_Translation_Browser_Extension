@@ -7,7 +7,7 @@
 // Parsing, matching and grouping are pure and unit tested; saveImport gets its Salesforce calls passed in.
 
 import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
-import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue } from './sfApi.js';
+import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue, sessionEnded } from './sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
 
 export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
@@ -24,6 +24,7 @@ export const IMPORT_MESSAGES = {
   savedFromRow: 'Saved from its own row after the file was read: that text is kept.',
   cancelled: 'Cancel was clicked before this row.',
   notReadBack: 'Saved, but the read-back did not return it. Run again to see it.',
+  signIn: 'sign in again',
 };
 
 // ---------- reading the file ----------
@@ -327,6 +328,8 @@ const isLabelNoAccess = (e) => e?.message === LABEL_MESSAGES.noSavePermission ||
  * saveLabel({ labelId, language, value }) → { saved, editor }, forget() (drop the org's cached reads) }.
  * `stopped()`: true once Cancel is clicked; checked before each call. `onProgress(done, total)`.
  * Returns Map row → { ok: true, saved, existing } | { ok: false, reason }.
+ * An ended session stops every save left (IMPORT_MESSAGES.signIn). Its rows, and the saved ones it could not read back
+ * (`saved` is then the text sent), have signedOut: true.
  * A missing permission stops the saves of that kind (Workbench or custom label): every one left gets the message.
  */
 export async function saveImport(rows, api, { stopped = () => false, onProgress = () => {} } = {}) {
@@ -347,17 +350,22 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   const labelStop = new Map(); // language → the message every custom label row left in it gets (a translator saves only their languages)
   let labelReadStop = null; // no read access: every custom label row left gets it
   const byRow = new Map(todo.map((r) => [r.row, r]));
+  let signedOut = false; // the session ended: no more calls
+  const halted = () => signedOut || stopped();
+  // Salesforce took the row, then the session ended before the read-back.
+  const unread = (r) => ((signedOut = true), finish(r, { ok: true, saved: r.translation, existing: null, signedOut: true }));
 
   // One Workbench row on its own, with the row Save's own save (also the way after a group refused as a whole).
   const saveSingle = async (r) => {
     if (workbenchStop) return fail(r, workbenchStop);
     try {
       const res = await api.saveWorkbench(r.target.target, r.target.language, r.translation);
+      if (res.signedOut) return unread(r);
       if (!res.readBack) return fail(r, IMPORT_MESSAGES.notReadBack);
       if (res.saved == null) return fail(r, RENAME_KINDS.has(r.target.target.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
       finish(r, { ok: true, saved: res.saved, existing: null });
     } catch (e) {
-      if (e?.status === 401) throw e;
+      if (sessionEnded(e)) return void (signedOut = true); // this row and the rest are marked at the end
       if (isWorkbenchNoAccess(e)) workbenchStop = WORKBENCH_MESSAGES.noPermission;
       fail(r, e.message || String(e));
     }
@@ -366,7 +374,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   const calls = planBatches(grouped.map((r) => ({ id: r.row, target: r.target.target, language: r.target.language, value: r.translation })));
   for (const call of calls) {
     const entries = call.records.flatMap((rec) => rec.entries);
-    if (stopped()) break;
+    if (halted()) break;
     if (workbenchStop) {
       for (const e of entries) fail(byRow.get(e.id), workbenchStop);
       continue;
@@ -375,7 +383,10 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
     try {
       results = upsertResults(await api.soap('metadata', upsertBody(call)));
     } catch (e) {
-      if (e?.status === 401) throw e;
+      if (sessionEnded(e)) {
+        signedOut = true;
+        break;
+      }
       if (isWorkbenchNoAccess(e)) {
         workbenchStop = WORKBENCH_MESSAGES.noPermission;
         for (const x of entries) fail(byRow.get(x.id), workbenchStop);
@@ -392,7 +403,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
         const xml = await api.soap('metadata', `<s:readMetadata><s:type>${call.type}</s:type>${saved.map((rec) => `<s:fullNames>${escapeXml(rec.fullName)}</s:fullNames>`).join('')}</s:readMetadata>`);
         back = new Map(xmlBlocks(xml, 'records').map((x) => [xmlValue(x, 'fullName'), x]));
       } catch (e) {
-        if (e?.status === 401) throw e;
+        if (sessionEnded(e)) signedOut = true; // the rows below are saved: keep them
       }
     }
     for (const rec of call.records) {
@@ -401,7 +412,8 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
         for (const e of rec.entries) {
           const r = byRow.get(e.id);
           if (!back) {
-            fail(r, IMPORT_MESSAGES.notReadBack);
+            if (signedOut) unread(r);
+            else fail(r, IMPORT_MESSAGES.notReadBack);
             continue;
           }
           const record = back.get(rec.fullName);
@@ -414,7 +426,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       } else {
         // The record was refused as a whole: each row alone, so each gets its own answer.
         for (const e of rec.entries) {
-          if (stopped()) break;
+          if (halted()) break;
           await saveSingle(byRow.get(e.id));
         }
       }
@@ -422,12 +434,12 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   }
 
   for (const r of oneByOne) {
-    if (stopped()) break;
+    if (halted()) break;
     await saveSingle(r);
   }
 
   for (const r of labels) {
-    if (stopped()) break;
+    if (halted()) break;
     const stop = labelReadStop || labelStop.get(r.target.language);
     if (stop) {
       fail(r, stop);
@@ -442,14 +454,19 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       const id = res.editor?.languages?.find((l) => l.code === r.target.language)?.id;
       finish(r, { ok: true, saved: res.saved, existing: id ? { [r.target.language]: id } : null });
     } catch (e) {
-      if (e?.status === 401) throw e;
+      if (sessionEnded(e)) {
+        if (e.written) unread(r);
+        signedOut = true;
+        break;
+      }
       if (e?.message === LABEL_MESSAGES.noReadPermission) labelReadStop = e.message;
       else if (isLabelNoAccess(e)) labelStop.set(r.target.language, e.message);
       fail(r, e.message || String(e));
     }
   }
 
-  for (const r of todo) if (!out.has(r.row)) out.set(r.row, { ok: false, reason: IMPORT_MESSAGES.cancelled, cancelled: true });
+  const notReached = signedOut ? { ok: false, reason: IMPORT_MESSAGES.signIn, signedOut: true } : { ok: false, reason: IMPORT_MESSAGES.cancelled, cancelled: true };
+  for (const r of todo) if (!out.has(r.row)) out.set(r.row, { ...notReached });
   return out;
 }
 

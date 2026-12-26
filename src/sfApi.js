@@ -27,6 +27,9 @@ export class SfError extends Error {
   }
 }
 
+/** The org session ended. REST answers 401; a SOAP call answers HTTP 500 with the fault INVALID_SESSION_ID. Pure. */
+export const sessionEnded = (e) => e?.status === 401 || e?.code === 'INVALID_SESSION_ID';
+
 /** Finds an API-usable session for the org open at pageUrl. */
 export async function getSession(pageUrl) {
   const { hostname } = new URL(pageUrl);
@@ -2067,8 +2070,8 @@ export async function saveWorkbenchTranslation(session, target, language, value)
   let back;
   try {
     back = (await loadWorkbenchTranslations(session, target, [language]))[language];
-  } catch {
-    return { language, saved: null, readBack: false }; // saved: only the read-back failed
+  } catch (err) {
+    return { language, saved: null, readBack: false, ...(sessionEnded(err) ? { signedOut: true } : {}) }; // saved: only the read-back failed
   }
   if (back === undefined) throw new SfError(400, WORKBENCH_MESSAGES.notKept);
   return { language, saved: back, readBack: true };

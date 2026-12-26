@@ -153,6 +153,22 @@ test('no Manage Translation: the save error is in plain words', async () => {
   assert.equal(state.translations.length, 0);
 });
 
+test('a session that ends after the write marks the error as written (issue #114)', async () => {
+  const state = orgState();
+  fakeOrg(state);
+  const org = globalThis.fetch;
+  let written = false;
+  globalThis.fetch = async (u, init = {}) => {
+    if (written) return { ok: false, status: 401, text: async () => '[{"message":"Session expired or invalid","errorCode":"INVALID_SESSION_ID"}]' };
+    const res = await org(u, init);
+    written ||= init.method === 'POST';
+    return res;
+  };
+  await assert.rejects(saveLabelTranslation(session, { labelId: LABEL, language: 'fr', value: 'Bonjour' }), (e) => e.status === 401 && e.written === true);
+  // With no write first, the same answer does not.
+  await assert.rejects(saveLabelTranslation(session, { labelId: LABEL, language: 'fr', value: 'Salut' }), (e) => e.status === 401 && !e.written);
+});
+
 test('no View Setup: the read error is in plain words', async () => {
   fakeOrg(orgState(), { failRead: { message: "sObject type 'ExternalString' is not supported.", errorCode: 'INVALID_TYPE' } });
   await assert.rejects(loadLabelEditor(session, LABEL), { message: 'Reading labels needs View Setup and Configuration.' });

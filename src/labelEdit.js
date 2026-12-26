@@ -119,6 +119,9 @@ export async function saveLabelTranslation(session, { labelId, language, value, 
     if (e?.status === 401) throw e;
     throw new SfError(e?.status || 400, plainError(e, 'save'), e?.code || null);
   }
-  const editor = await loadLabelEditor(session, labelId);
+  const editor = await loadLabelEditor(session, labelId).catch((e) => {
+    if (e?.status === 401) e.written = true; // the save went through, only the read-back did not
+    throw e;
+  });
   return { editor, language, saved: editor.languages.find((l) => l.code === language)?.value ?? null };
 }
