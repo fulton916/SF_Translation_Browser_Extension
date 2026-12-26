@@ -260,3 +260,30 @@ test('the panel gets its two font weights byte for byte; an unreadable font is a
     globalThis.fetch = before;
   }
 });
+
+// Issue #107: a lookup takes over the panel, so a check that still runs draws nothing more over it.
+for (const [name, start] of [
+  ['a right-click lookup', () => send({ type: 'sftl:shortcut', selectionText: 'Gadget' })],
+  ['Refresh org data', () => send({ type: 'sftl:refresh', text: 'Gadget' })],
+]) {
+  test(`${name} during Check this page: the check draws nothing more`, async () => {
+    const { tabs, scripting } = globalThis.chrome;
+    const before = [tabs.sendMessage, scripting.executeScript];
+    const sent = [];
+    let finish;
+    tabs.sendMessage = async (tabId, msg) => (msg.type === 'sftl:showPanel' ? void sent.push(msg.payload) : null);
+    scripting.executeScript = () => new Promise((r) => (finish = () => r([{ frameId: 0, result: { url: NO_SESSION_PAGE, texts: [] } }])));
+    org();
+    try {
+      await send({ type: 'sftl:checkPage' }, NO_SESSION_PAGE).response;
+      for (let i = 0; i < 50 && !finish; i++) await new Promise((r) => setTimeout(r, 10));
+      start();
+      finish();
+      await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual(sent.filter((p) => p.state === 'pageCheck').map((p) => p.phase), ['collect']);
+      assert.notEqual(sent.at(-1).state, 'pageCheck');
+    } finally {
+      [tabs.sendMessage, scripting.executeScript] = before;
+    }
+  });
+}
