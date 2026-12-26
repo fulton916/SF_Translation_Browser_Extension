@@ -81,10 +81,10 @@ const PARALLEL = 3;
 /**
  * readMetadata of `type` for many names: { fullName → record XML }, `batch` names per call (at most 10),
  * 3 calls at a time. With `onUnread`, a call that fails leaves its names out and the other calls are kept (issue
- * #105): onUnread([{ names, error }]) is then told once. Throws when every call failed or there is no `onUnread`,
- * and when the session ended or the read was cancelled.
+ * #105): onUnread([{ names, error }]) is then told once. Throws when there is no `onUnread`, when the session ended
+ * or the read was cancelled, and when every call failed, unless `othersRead` (the caller has other files to keep).
  */
-export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH, onUnread } = {}) {
+export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH, onUnread, othersRead = false } = {}) {
   const size = Math.max(1, Math.min(batch, READ_BATCH));
   const chunks = [];
   for (let i = 0; i < fullNames.length; i += size) chunks.push(fullNames.slice(i, i + size));
@@ -106,7 +106,7 @@ export async function readMetadata(session, type, fullNames, onProgress, { batch
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, chunks.length) }, worker));
-  if (failed.length && (!onUnread || failed.length === chunks.length)) throw failed[0].error;
+  if (failed.length && (!onUnread || (failed.length === chunks.length && !othersRead))) throw failed[0].error;
   if (failed.length) onUnread(failed);
   return out;
 }
@@ -385,7 +385,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
 }
 
 /** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
-async function objectStage({ session, org, own, codes, orgDefault, soft, partly, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }) {
+async function objectStage({ session, org, own, codes, orgDefault, soft, partly, notes, part }, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }) {
   const items = [];
   part('objects', 'the list of objects to check');
   // Objects: "<object>-<language>" per language, and "<object>-<org default>" for the master texts.
@@ -447,8 +447,13 @@ async function objectStage({ session, org, own, codes, orgDefault, soft, partly,
       objects
         .filter((o) => !/__/.test(o) && renamedFieldKeys(masters.get(o)).length)
         .map(async (o) => {
-          // Not read: the rows keep the Rename Tabs and Labels key, and the object is named (issue #105).
-          const describe = await sfFetch(session, `/services/data/${API_VERSION}/sobjects/${o}/describe`).catch(soft(`API names of renamed fields on ${o}`));
+          // Not read: the rows keep the Rename Tabs and Labels key, and the object is named (issue #105). A user with no
+          // access to the object gets the same answer on every run, and every row is still checked: the log only.
+          const describe = await sfFetch(session, `/services/data/${API_VERSION}/sobjects/${o}/describe`).catch((e) => {
+            if (e?.status !== 404 && !/^INSUFFICIENT_ACCESS/.test(e?.code || '')) return soft(`API names of renamed fields on ${o}`)(e);
+            notes.push(`API names of renamed fields on ${o} not read: ${plainReadError(e)}`);
+            return null;
+          });
           const names = (describe?.fields || []).map((f) => f.name);
           fieldNames.set(o, new Map(renamedFieldKeys(masters.get(o)).map((k) => [k, renameKeyField(k, names)]).filter(([, api]) => api)));
         })
@@ -540,12 +545,9 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
       for (const f of failed) if (f.names.includes(orgDefault)) warnings.push(`Master texts of ${masterTexts} not read: ${plainReadError(f.error)}`);
       inLanguages(failed.filter((f) => !f.names.includes(orgDefault)));
     };
-    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, onUnread }).catch((e) => {
-      // Every language left failed: the ones the retrieve gave are kept (issue #105).
-      if (sessionEnded(e) || session.signal?.aborted || !Object.keys(xml).length) return soft(trWhat)(e);
-      onUnread(left.map((c) => ({ names: [c], error: e })));
-      return {};
-    });
+    // The files the retrieve gave are kept, even when every language left fails.
+    const othersRead = Object.keys(xml).length > 0;
+    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, onUnread, othersRead }).catch(soft(trWhat));
     if (!read) return (part('files', ''), none);
     Object.assign(xml, read);
   }
@@ -557,7 +559,8 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
     return parsed.get(c);
   };
   // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
-  const absent = files.size ? flowNames.filter((f) => !files.has(`flows/${plainName(f, own)}.flow`) && !Object.values(xml).some((x) => [f, plainName(f, own)].some((n) => x.includes(`<fullName>${n}</fullName>`)))) : [];
+  // With no language file read, the warnings above already name every language.
+  const absent = files.size && codes.some((c) => xml[c] != null) ? flowNames.filter((f) => !files.has(`flows/${plainName(f, own)}.flow`) && !Object.values(xml).some((x) => [f, plainName(f, own)].some((n) => x.includes(`<fullName>${n}</fullName>`)))) : [];
   if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
   const tabs = [];
   const appRows = [];

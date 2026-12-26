@@ -241,12 +241,26 @@ test('#105: one failed describe: the object is named, and every row is still lis
   await assert.rejects(bigOrg({ failDescribe: { object: 'Account', reply: restFail(401, 'Session expired or invalid') } }), (e) => e.status === 401);
 });
 
+test('#105: no access to a renamed object: a log note, and the report is not marked partial', async () => {
+  const out = await bigOrg({ failDescribe: { object: 'Account', reply: restFail(404, 'The requested resource does not exist') } });
+  assert.deepEqual(out.warnings, []);
+  assert.deepEqual(out.notes.filter((n) => /renamed fields/.test(n)), ['API names of renamed fields on Account not read: The requested resource does not exist']);
+  assert.deepEqual(out.of(ITEM_TYPE.RENAMED, 'fr'), ['Account', 'Account.account_number', 'Case', 'Case.CaseNumber']);
+});
+
 test('#105: the retrieve leaves a language out and its file cannot be read: the other languages keep their rows', async () => {
   const fail = (type, names) => (type === 'Translations' && names.includes('de') ? soapFail(500, 'timed out') : null);
   const out = await bigOrg({ fail, zip: ['en_US', 'fr'] });
   assert.deepEqual(out.warnings, ['Web tabs, app names and flow text in de not checked: timed out']);
   assert.deepEqual([out.of(ITEM_TYPE.TAB, 'fr'), out.of(ITEM_TYPE.APP, 'fr'), out.of(ITEM_TYPE.FLOW, 'fr').length], [['Demo_Help'], ['Paint'], 2]);
   assert.deepEqual([out.of(ITEM_TYPE.TAB, 'de'), out.of(ITEM_TYPE.APP, 'de'), out.of(ITEM_TYPE.FLOW, 'de')], [[], [], []]);
+});
+
+test('#105: every left-out language fails: each keeps its own reason, and the org default\'s rows stay readable', async () => {
+  const fail = (type, names) => (type === 'Translations' ? soapFail(500, names.includes('fr') ? 'timed out' : 'server trouble') : null);
+  const out = await bigOrg({ fail, zip: ['en_US'] });
+  assert.deepEqual(out.warnings, ['Web tabs, app names and flow text in fr not checked: timed out', 'Web tabs, app names and flow text in de not checked: server trouble']);
+  assert.deepEqual(out.objects, ['Account', 'Case', ...CUSTOM]);
 });
 
 test('#105: the retrieve fails and one language file cannot be read: the other files are kept', async () => {
