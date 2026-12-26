@@ -193,7 +193,7 @@ async function findTranslation(tab, frameId, selectionText, frameUrl) {
     await showPanel(tab.id, { state: 'results', text, ...result });
   } catch (e) {
     log('error', 'lookup', e.message || String(e), { page: pathOf(tab.url), details: { text, hints: target.hints }, stack: e.stack });
-    await showPanel(tab.id, { state: 'error', text, message: e.message || String(e) });
+    await showPanel(tab.id, { state: 'error', text, hints: target.hints, message: e.message || String(e) });
   }
 }
 
@@ -455,7 +455,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })
     .catch((e) => {
       log('error', 'lookup', e.message, { page: pathOf(sender.tab.url), details: { text: msg.text, refresh: true }, stack: e.stack });
-      return showPanel(tabId, { state: 'error', text: msg.text, message: e.message });
+      return showPanel(tabId, { state: 'error', text: msg.text, hints: msg.hints, message: e.message });
     });
   sendResponse({ ok: true });
 });
