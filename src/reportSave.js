@@ -223,26 +223,18 @@ export function checkValue(target, value) {
 export const rowKey = changeKey;
 
 /**
- * `items` with the row of `key` translated as `value` (the text Salesforce has now, read back after the save).
- * `existing`: { language: record Id } of a new custom label translation, so Open translation opens it to edit.
- * Other rows stay the same objects; the saved row is a new object marked `saved`.
+ * The language cards' counts after a save, without counting every row again (report.js summarize gives the first ones).
+ * `before`: the saved rows as they were (reportRows.js save).
  */
-export function withSaved(items, key, value, existing = null) {
-  return (items || []).map((i) => {
-    if (rowKey(i) !== key) return i;
-    const goto = existing && i.goto ? { ...i.goto, existing: { ...(i.goto.existing || {}), ...existing } } : i.goto;
-    return { ...i, translated: true, translation: value, saved: true, goto };
-  });
-}
-
-/** The language cards' counts again, from the rows (report.js summarize keeps the same shape). */
-export function recount(languages, items) {
-  return (languages || []).map((l) => {
-    const mine = (items || []).filter((i) => i.language === l.code);
-    const byType = Object.fromEntries(Object.keys(l.byType || {}).map((t) => [t, 0]));
-    for (const i of mine) if (!i.translated) byType[i.type] = (byType[i.type] || 0) + 1;
-    return { ...l, checked: mine.length, missing: mine.filter((i) => !i.translated).length, byType };
-  });
+export function countSaved(languages, before) {
+  const byCode = new Map((languages || []).map((l) => [l.code, { ...l, byType: { ...l.byType } }]));
+  for (const i of before) {
+    const l = byCode.get(i.language);
+    if (!l || i.translated) continue;
+    l.missing--;
+    l.byType[i.type]--;
+  }
+  return [...byCode.values()];
 }
 
 /**

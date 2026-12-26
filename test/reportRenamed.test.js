@@ -6,7 +6,8 @@
 // named by Rename Tabs and Labels' key (account_number), in the org default file and in each translated language.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ITEM_TYPE, parseObjectTranslation, renamedItems, renameKeyField, renamedFieldKeys, shownName, summarize, masterItems, sortItems, toCsv } from '../src/report.js';
+import { ITEM_TYPE, parseObjectTranslation, renamedItems, renameKeyField, renamedFieldKeys, shownName, summarize, masterItems, toCsv } from '../src/report.js';
+import { ReportRows, reportTexts } from '../src/reportRows.js';
 import { loadMissingTranslations, listMetadataNames, renameCandidates } from '../src/reportApi.js';
 import { itemScope, combineAccess, orgScope } from '../src/accessScope.js';
 import { itemKey, makeSnapshot, diffSnapshot, CHANGE } from '../src/reportCompare.js';
@@ -171,7 +172,7 @@ test('scope: a renamed object needs Read on the object, a renamed field Read on 
 test('the Show filter, sort, CSV and "what changed" handle the new type', () => {
   const rows = renamedItems({ object: 'Account', objectLabel: 'Customer', language: 'fr', translation: parsed(ACCOUNT_FR), master: parsed(ACCOUNT_EN), fieldNames: FIELDS });
   const { items } = summarize([{ code: 'fr', name: 'French' }], rows);
-  assert.deepEqual(sortItems(items, 'name', 'desc').map((i) => i.name), ['Account.AccountNumber', 'Account']);
+  assert.deepEqual(new ReportRows(items, reportTexts()).view({ sort: { key: 'name', dir: 'desc' } }).rows().map((i) => i.name), ['Account.AccountNumber', 'Account']);
   assert.deepEqual(items.filter((i) => i.type === ITEM_TYPE.RENAMED).length, 2);
   const csv = toCsv(items, { languageNames: { fr: 'French' }, pageOf: (i) => `https://x.my.salesforce.com${buildGotoUrl(i.goto, i.language, 'en_US').path}` }).split('\r\n');
   assert.equal(csv[2].split(',').slice(0, 7).join(','), 'fr,French,Rename Tabs and Labels,Customer,Account.AccountNumber,Customer Number,');

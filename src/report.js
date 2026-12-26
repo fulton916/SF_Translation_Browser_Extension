@@ -7,6 +7,7 @@
 import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, PIPELINE_METRICS, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
 import { plainName } from './ownNamespace.js';
+import { TextList, placeByRank } from './textRanks.js';
 
 /**
  * Translation Workbench languages that are active, without the org default (its text is the master, not a
@@ -1195,25 +1196,42 @@ export function standardValueSetItems({ language, valueSet, values }) {
  * every checked item and the missing ones, sorted by language, type (ITEM_TYPES order), object and name.
  */
 export function summarize(languages, items) {
-  const langRank = new Map((languages || []).map((l, i) => [l.code, i]));
-  const all = (items || []).filter((i) => langRank.has(i.language)).sort((a, b) => langRank.get(a.language) - langRank.get(b.language) || byTypeObjectName(a, b));
-  const missing = all.filter((i) => !i.translated);
-  return {
-    languages: (languages || []).map((l) => {
-      const mine = (items || []).filter((i) => i.language === l.code);
-      const byType = Object.fromEntries(ITEM_TYPES.map((t) => [t, 0]));
-      for (const i of mine) if (!i.translated) byType[i.type] = (byType[i.type] || 0) + 1;
-      return { ...l, checked: mine.length, missing: mine.filter((i) => !i.translated).length, byType };
-    }),
-    items: all,
-    missing,
-  };
+  const byLanguage = new Map((languages || []).map((l) => [l.code, { ...l, checked: 0, missing: 0, byType: Object.fromEntries(ITEM_TYPES.map((t) => [t, 0])) }]));
+  const codes = [...byLanguage.keys()];
+  const mine = (items || []).filter((i) => byLanguage.has(i.language));
+  const missing = [];
+  const all = reportOrder(mine, codes);
+  for (const i of all) {
+    const l = byLanguage.get(i.language);
+    l.checked++;
+    if (i.translated) continue;
+    l.missing++;
+    l.byType[i.type] = (l.byType[i.type] || 0) + 1;
+    missing.push(i);
+  }
+  return { languages: [...byLanguage.values()], items: all, missing };
 }
 
-const byTypeObjectName = (a, b) =>
-  ITEM_TYPES.indexOf(a.type) - ITEM_TYPES.indexOf(b.type) ||
-  String(a.objectLabel || '').localeCompare(String(b.objectLabel || '')) ||
-  String(a.name).localeCompare(String(b.name));
+const byText = new Intl.Collator().compare;
+
+/** Rows sorted by language (the order of `codes`), type (ITEM_TYPES order), object and name; an empty object goes first. */
+function reportOrder(items, codes) {
+  const n = items.length;
+  const textRank = (get) => {
+    const list = new TextList(byText);
+    const ids = Uint32Array.from(items, (i) => list.add(get(i)));
+    const { ranks, size } = list.ranking;
+    return { size, rankOf: (row) => (ranks[ids[row]] + 1) % (size + 1) }; // the empty text's rank is `size`: first here
+  };
+  const listRank = (list, get) => {
+    const ranks = new Map(list.map((v, r) => [v, r + 1]));
+    return { size: list.length, rankOf: (row) => ranks.get(get(items[row])) || 0 };
+  };
+  // The last column first: each pass keeps the order of the one before for rows it ranks the same.
+  const passes = [textRank((i) => i.name), textRank((i) => i.objectLabel), listRank(ITEM_TYPES, (i) => i.type), listRank(codes, (i) => i.language)];
+  const order = passes.reduce((o, { rankOf, size }) => placeByRank(n, o, rankOf, size), null);
+  return Array.from(order, (row) => items[row]);
+}
 
 /**
  * The org default language's rows: every checked item once, with its master text (the org default text is the
@@ -1227,36 +1245,7 @@ export function masterItems(items, orgDefault) {
     const key = `${i.type}|${i.object || ''}|${i.name}`; // the object keeps a bot and a template of one name apart
     if (!seen.has(key)) seen.set(key, { ...i, language: orgDefault, translated: true, translation: i.master, goto: null, grammar: null }); // a row's grammar is its own language's (issue #21)
   }
-  return [...seen.values()].sort(byTypeObjectName);
-}
-
-// ---------- column sort ----------
-
-/** The report table's sortable columns: key → the text it sorts by. Language sorts by its name. */
-export const SORT_COLUMNS = {
-  language: (i, names) => names[i.language] || i.language,
-  type: (i) => i.type,
-  object: (i) => i.objectLabel || '',
-  name: (i) => i.name,
-  master: (i) => i.master,
-  translation: (i) => (i.translated ? i.translation : null),
-  change: (i) => i.change || null,
-};
-
-const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-
-/**
- * Items sorted A to Z (`dir` 'asc') or Z to A ('desc') by one column; ties keep the report order.
- * Empty cells (no object, a missing translation) go last both ways. No known `key`: the items as given.
- */
-export function sortItems(items, key, dir = 'asc', languageNames = {}) {
-  const get = SORT_COLUMNS[key];
-  if (!get) return items;
-  const sign = dir === 'desc' ? -1 : 1;
-  return items
-    .map((item, n) => ({ item, n, v: String(get(item, languageNames) ?? '') }))
-    .sort((a, b) => (!a.v || !b.v ? !a.v - !b.v : sign * collator.compare(a.v, b.v)) || a.n - b.n)
-    .map((x) => x.item);
+  return reportOrder([...seen.values()], [orgDefault]);
 }
 
 // ---------- CSV export ----------

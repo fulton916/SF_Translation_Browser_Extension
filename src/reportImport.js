@@ -469,14 +469,3 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   for (const r of todo) if (!out.has(r.row)) out.set(r.row, { ...notReached });
   return out;
 }
-
-/** `items` with the saved rows translated: `saved` Map rowKey → { value, existing }. Same as withSaved, many rows at once. */
-export function withSavedMany(items, saved) {
-  if (!saved.size) return items;
-  return (items || []).map((i) => {
-    const s = saved.get(rowKey(i));
-    if (!s) return i;
-    const goto = s.existing && i.goto ? { ...i.goto, existing: { ...(i.goto.existing || {}), ...s.existing } } : i.goto;
-    return { ...i, translated: true, translation: s.value, saved: true, goto };
-  });
-}

@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { labelItems, summarize, ITEM_TYPE, objectItems, parseObjectTranslation, parseTranslations, tabItems, appItems, valueSetItems, renamedItems } from '../src/report.js';
-import { SAVE_KIND, saveTarget, checkValue, rowKey, hasTypedText, withSaved, recount, saveQueue, tooLongMessage, typedLength } from '../src/reportSave.js';
+import { SAVE_KIND, saveTarget, checkValue, rowKey, hasTypedText, countSaved, saveQueue, tooLongMessage, typedLength } from '../src/reportSave.js';
+import { ReportRows, reportTexts } from '../src/reportRows.js';
 import { workbenchEntry } from '../src/sfApi.js';
 
 const LABEL = '101000000000001AAA';
@@ -164,31 +165,37 @@ test('the typed text is checked before it is sent', () => {
 
 test('a saved row turns translated with the text read back, and Open translation opens the new record', () => {
   const items = labelItems(labels, locs, 'fr');
-  const key = rowKey(items[0]);
-  const out = withSaved(items, key, 'Bonjour', { fr: '0Hd000000000009AAA' });
-  assert.equal(out[0].translated, true);
-  assert.equal(out[0].translation, 'Bonjour');
-  assert.equal(out[0].saved, true);
-  assert.deepEqual(out[0].goto.existing, { fr: '0Hd000000000009AAA' });
-  assert.equal(out[1], items[1], 'other rows stay the same objects');
-  assert.equal(items[0].translated, false, 'the old list is not changed');
-  assert.equal(saveTarget(out[0]), null, 'a saved row has nothing left to save');
+  const [missing, other] = items;
+  const table = new ReportRows(items, reportTexts());
+  const before = table.save(new Map([[rowKey(missing), { value: 'Bonjour', existing: { fr: '0Hd000000000009AAA' } }]]));
+  assert.equal(items[0].translated, true);
+  assert.equal(items[0].translation, 'Bonjour');
+  assert.equal(items[0].saved, true);
+  assert.deepEqual(items[0].goto.existing, { fr: '0Hd000000000009AAA' });
+  assert.equal(items[1], other, 'other rows stay the same objects');
+  assert.deepEqual(before, [missing]);
+  assert.equal(missing.translated, false, 'the row before the save is not changed');
+  assert.equal(saveTarget(items[0]), null, 'a saved row has nothing left to save');
 });
 
 test('the same row in another language is not touched by a save', () => {
   const items = [...labelItems(labels, [], 'fr'), ...labelItems(labels, [], 'de')];
-  const out = withSaved(items, rowKey(items[0]), 'Bonjour');
-  assert.deepEqual(out.map((i) => i.translated), [true, false, false, false]);
+  new ReportRows(items, reportTexts()).save(new Map([[rowKey(items[0]), { value: 'Bonjour' }]]));
+  assert.deepEqual(items.map((i) => i.translated), [true, false, false, false]);
 });
 
-test('the language cards count again after a save', () => {
+test('the language cards count a save', () => {
   const langs = [{ code: 'fr', name: 'French' }, { code: 'de', name: 'German' }];
-  const items = [...labelItems(labels, locs, 'fr'), ...labelItems(labels, [], 'de')];
-  const before = summarize(langs, items).languages;
+  const { languages: before, items } = summarize(langs, [...labelItems(labels, locs, 'fr'), ...labelItems(labels, [], 'de')]);
   assert.deepEqual(before.map((l) => l.missing), [1, 2]);
-  const after = recount(before, withSaved(items, rowKey(items[0]), 'Bonjour'));
+  const table = new ReportRows(items, reportTexts());
+  const saved = new Map([[rowKey(items.find((i) => !i.translated)), { value: 'Bonjour' }]]);
+  const after = countSaved(before, table.save(saved));
+  assert.deepEqual(after, summarize(langs, items).languages, 'the same as counting every row again');
   assert.deepEqual(after.map((l) => [l.missing, l.checked, l.byType[ITEM_TYPE.CUSTOM_LABEL]]), [[0, 2, 0], [2, 2, 2]]);
   assert.equal(after[0].name, 'French');
+  assert.equal(before[0].missing, 1, 'the old counts are not changed');
+  assert.deepEqual(countSaved(after, table.save(saved)), after, 'a translated row saved again counts once');
 });
 
 test('saves run one at a time, in order, and a failure does not stop the next', async () => {

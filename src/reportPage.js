@@ -13,22 +13,26 @@ import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { plainReadError } from './readErrors.js';
-import { ITEM_TYPES, masterItems, sortItems, toCsv } from './report.js';
-import { CHANGE, changeKey, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
+import { ITEM_TYPES, masterItems, toCsv } from './report.js';
+import { ReportRows, reportTexts } from './reportRows.js';
+import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
-import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows, withSavedMany } from './reportImport.js';
-import { SAVE_KIND, checkValue, hasTypedText, recount, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength, withSaved } from './reportSave.js';
+import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows } from './reportImport.js';
+import { SAVE_KIND, checkValue, countSaved, hasTypedText, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 500;
+const TYPING_PAUSE_MS = 200; // the text filter runs when typing pauses this long (issue #118)
 const PENDING_PREFIX = 'pending:'; // background.js pendingKey(tabId): `pending:${tabId}`
 
 const origin = orgOrigin(new URLSearchParams(location.search).get('org'));
 
 let report = null;
-let masters = []; // the org default language's rows (masterItems)
+// The rows the table shows, each a ReportRows (issue #118): `all` (report.items), `scoped` (scoped.items, once read) and
+// `masters` (the org default language's rows, masterItems). They share `texts`.
+let tables = null;
 let shownCount = PAGE_SIZE;
 let sort = { key: null, dir: 'asc' }; // column header clicks: A to Z, Z to A, then the report order
 let session = null;
@@ -158,6 +162,7 @@ async function run() {
   $('filters').hidden = true;
   $('table-wrap').hidden = true;
   report = null;
+  tables = null;
   runId++;
   access = null;
   scoped = null;
@@ -172,7 +177,14 @@ async function run() {
   const started = Date.now();
   try {
     session = await getSession(origin + '/');
-    report = await reading((s, say) => loadMissingTranslations(s, { only, onProgress: say }));
+    const read = await reading(async (s, say) => {
+      const r = await loadMissingTranslations(s, { only, onProgress: say });
+      delete r.missing; // a save changes the rows only: this list would go stale
+      say('Preparing the table…');
+      await new Promise((done) => setTimeout(done)); // shows that line first
+      return { report: r, tables: prepareTables(r) };
+    });
+    ({ report, tables } = read);
     const took = Date.now() - started;
     $('status').textContent = `Read in ${duration(took)}, ${new Date().toLocaleTimeString()}.`;
     log(report.warnings.length ? 'warn' : 'info', `Report: ${report.languages.map((l) => `${l.code} ${l.missing} of ${l.checked} missing`).join(', ') || 'no active languages'}`, {
@@ -200,6 +212,12 @@ async function run() {
   }
 }
 
+/** The table's rows of a report just read. Every text is ranked here once, so no filter or sort waits for it. */
+function prepareTables(r) {
+  const texts = reportTexts(languageNames(r));
+  return { texts, all: new ReportRows(r.items, texts), masters: new ReportRows(masterItems(r.items, r.orgDefault), texts).prepare(), scoped: null };
+}
+
 function setBusy(on) {
   busy = on;
   showRun();
@@ -225,7 +243,6 @@ function render() {
   }
   renderCards();
   if (!report.items.length) return;
-  masters = masterItems(report.items, report.orgDefault);
   const langSel = $('f-lang');
   const keep = langSel.value;
   langSel.replaceChildren(
@@ -264,7 +281,8 @@ function renderCards() {
 function fillTypes() {
   const sel = $('f-type');
   const keep = sel.value;
-  const have = new Set([...report.items, ...[...compared.values()].flatMap((c) => c.gone)].map((i) => i.type));
+  const have = new Set();
+  for (const list of [report.items, ...[...compared.values()].map((c) => c.gone)]) for (const i of list) have.add(i.type);
   const types = [...ITEM_TYPES.filter((t) => have.has(t)), ...[...have].filter((t) => !ITEM_TYPES.includes(t)).sort()];
   sel.replaceChildren(new Option('All types', ''), ...types.map((t) => new Option(t, t)));
   if (types.includes(keep)) sel.value = keep;
@@ -284,6 +302,7 @@ async function loadScope() {
     if (mine !== runId) return;
     access = read;
     scoped = scopeItems(forReport.items, access);
+    tables.scoped = new ReportRows(scoped.items, tables.texts);
     await compareAndKeep(forReport, true);
     $('status').textContent = before;
     log('info', `Report scope: ${[...access].map(([c, a]) => `${c} ${a.users} users, ${scoped.hidden.get(c) || 0} hidden${a.unchecked.length ? ', not checked' : ''}`).join('; ')}`, {
@@ -336,6 +355,7 @@ async function compareAndKeep(forReport, forScope) {
     : {};
   const out = compareRun({ entries: kept.runs.entries, items: rows, languages: forReport.languages, options, notChecked: notCheckedParts(forReport.warnings), notCheckedByLanguage, at: kept.at });
   compared.set(key, out);
+  (forScope ? tables.scoped : tables.all).compareWith(out);
   fillTypes();
   const store = chrome.storage.local;
   try {
@@ -364,6 +384,7 @@ async function forgetRuns() {
     await chrome.storage.local.remove(keys);
     kept = null;
     compared = new Map();
+    for (const t of [tables?.all, tables?.scoped]) t?.compareWith(null);
     forgotten = true;
     if ($('f-show').value === 'changed') $('f-show').value = 'missing';
     log('info', `Report compare: forgot the kept runs of this org (${keys.length} storage ${keys.length === 1 ? 'key' : 'keys'})`);
@@ -439,8 +460,7 @@ function showScope() {
       if (!a.users) return `${l.name}: no active users have ${l.name} as their language. Nothing hidden.`;
       if (!a.access) return `${l.name}: nothing hidden. Could not check: ${a.unchecked.join('; ')}.`;
       const partly = a.unchecked.length ? ` Could not check: ${a.unchecked.join('; ')}. The rows that depend on it stay.` : '';
-      const total = report.items.filter((i) => i.language === l.code).length;
-      const rows = `${hidden} of its ${total} rows hidden`;
+      const rows = `${hidden} of its ${l.checked} rows hidden`;
       const them = hidden === 1 ? 'it' : 'them';
       if (!hidden) return `${l.name}: nothing hidden: the ${a.users === 1 ? 'one active user' : `${a.users} active users`} with this language can see every row.${partly}`;
       return (a.users === 1 ? `${l.name}: ${rows}: the one active ${l.name} user cannot see ${them}.` : `${l.name}: ${rows}: none of the ${a.users} active ${l.name} users can see ${them}.`) + partly;
@@ -452,31 +472,14 @@ function showScope() {
 /** The org default language is chosen: its rows are the master texts, so the Show filter does not apply. */
 const masterChosen = () => !!report && $('f-lang').value === report.orgDefault;
 
-function filtered() {
-  const lang = $('f-lang').value;
-  const type = $('f-type').value;
-  const show = masterChosen() ? 'all' : $('f-show').value;
-  const q = $('f-text').value.trim().toLowerCase();
-  let base = masterChosen() ? masters : scopeOn() ? scoped.items : report.items;
-  const cmp = $('th-change').hidden ? null : currentCompare();
-  if (cmp) {
-    base = base.map((i) => {
-      const change = cmp.changes.get(changeKey(i));
-      return change ? { ...i, change } : i;
-    });
-    if (show === 'changed') base = [...base.filter((i) => i.change), ...cmp.gone];
-  }
-  const rows = base.filter(
-    (i) =>
-      (!lang || i.language === lang) &&
-      (show === 'changed' ? !!cmp && !!i.change : show === 'grammar' ? !!i.grammar?.missing.length : show === 'all' || (show === 'missing') === !i.translated) &&
-      (!type || i.type === type) &&
-      (!q || [i.objectLabel, i.object, i.name, i.master, i.translation].some((v) => String(v || '').toLowerCase().includes(q)))
-  );
-  return sortItems(rows, sort.key, sort.dir, languageNames());
-}
+/** The rows the table draws from: the org default's, those the users can see, or every row. */
+const shownTable = () => (masterChosen() ? tables.masters : scopeOn() ? tables.scoped : tables.all);
 
-const languageNames = () => Object.fromEntries([[report.orgDefault, languageName(report.orgDefault) || report.orgDefault], ...report.languages.map((l) => [l.code, l.name])]);
+/** The rows that match the filter, sorted (ReportRows view). */
+const filtered = () =>
+  shownTable().view({ language: $('f-lang').value, type: $('f-type').value, show: masterChosen() ? 'all' : $('f-show').value, text: $('f-text').value, sort });
+
+const languageNames = (r = report) => Object.fromEntries([[r.orgDefault, languageName(r.orgDefault) || r.orgDefault], ...r.languages.map((l) => [l.code, l.name])]);
 
 /** Header buttons: show the sorted column and its direction. */
 function showSort() {
@@ -492,14 +495,14 @@ function showSort() {
 function renderRows() {
   showScope();
   const withChange = !!showChanges();
-  const items = filtered();
+  const view = filtered();
   const names = new Map(report.languages.map((l) => [l.code, l.name]));
   names.set(report.orgDefault, languageName(report.orgDefault) || report.orgDefault);
-  const page = items.slice(0, shownCount);
+  const page = view.rows(0, shownCount);
   const show = $('f-show');
   show.disabled = masterChosen();
   show.title = show.disabled ? 'The org default language holds the master texts: nothing is missing there.' : '';
-  showCount(items);
+  showCount(view);
   $('rows').replaceChildren(
     ...page.map((i) => {
       const tr = el('tr');
@@ -519,9 +522,9 @@ function renderRows() {
   );
   const more = $('more-wrap');
   more.replaceChildren();
-  if (!items.length) more.append(el('div', 'empty', $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
-  else if (items.length > page.length) {
-    const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, items.length - page.length)} more (${items.length - page.length} not shown)`);
+  if (!view.count) more.append(el('div', 'empty', $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
+  else if (view.count > page.length) {
+    const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, view.count - page.length)} more (${view.count - page.length} not shown)`);
     b.addEventListener('click', (e) => {
       shownCount += PAGE_SIZE;
       renderRows();
@@ -534,9 +537,8 @@ function renderRows() {
 }
 
 /** How many rows match the filter, and how many of them are missing. */
-function showCount(items) {
-  const missingCount = items.filter((i) => i.translated === false).length;
-  $('shown').textContent = `${items.length} ${items.length === 1 ? 'row' : 'rows'}${missingCount && missingCount < items.length ? `, ${missingCount} missing` : ''}`;
+function showCount({ count, missing }) {
+  $('shown').textContent = `${count} ${count === 1 ? 'row' : 'rows'}${missing && missing < count ? `, ${missing} missing` : ''}`;
 }
 
 /** The Go to translation cell (Open translation once the row is translated). */
@@ -677,13 +679,7 @@ function focusNextBox(tr) {
 }
 
 /** The row of `key` as the table shows it (scoped copy, change mark), or null. */
-const filteredRow = (key) => {
-  const base = scopeOn() ? scoped.items : report.items;
-  const i = base.find((x) => rowKey(x) === key);
-  if (!i) return null;
-  const change = currentCompare()?.changes.get(changeKey(i));
-  return change ? { ...i, change } : i;
-};
+const filteredRow = (key) => (scopeOn() ? tables.scoped : tables.all).get(key);
 
 /**
  * Save on a row: checks the text, then queues the save (one at a time). A failure shows on its own row and the
@@ -719,7 +715,7 @@ function saveRow(item, target, value) {
     .then(({ saved, existing }) => {
       drafts.delete(key);
       rowStates.delete(key);
-      if (forReport === report) applySaved(key, saved, existing);
+      if (forReport === report) applySaved(new Map([[key, { value: saved, existing }]]));
       imported?.rowSaved.add(key); // an import saved after this keeps the row's text
       log('info', `Report: saved ${target.language} translation of ${item.type} ${item.name}`, { type: item.type, name: item.name, lang: target.language, length: value.length });
       chrome.runtime.sendMessage({ type: 'sftl:translationSaved', kind: target.kind, targetKind: target.target?.kind || null, host: session.host, language: target.language }).catch(() => {});
@@ -734,7 +730,7 @@ function saveRow(item, target, value) {
     });
 }
 
-/** Writes one row's translation with the panel's own save. Returns { saved, existing }: the text read back, and withSaved's `existing`. */
+/** Writes one row's translation with the panel's own save. Returns { saved, existing }: the text read back, and ReportRows save's `existing`. */
 async function saveOne(target, value) {
   if (target.kind === SAVE_KIND.LABEL) {
     const res = await saveLabelTranslation(session, { labelId: target.labelId, language: target.language, value });
@@ -752,15 +748,13 @@ async function saveOne(target, value) {
   throw new Error('This row cannot be saved from the report.');
 }
 
-/** The saved row turns translated in every list the table draws from, and the language cards count again. */
-function applySaved(key, saved, existing) {
-  report.items = withSaved(report.items, key, saved, existing);
-  report.missing = report.items.filter((i) => !i.translated);
-  if (scoped) scoped = { ...scoped, items: withSaved(scoped.items, key, saved, existing) };
-  report.languages = recount(report.languages, report.items);
+/** The saved rows (ReportRows save) turn translated in every list the table draws from, and the language cards count them. */
+function applySaved(saved) {
+  report.languages = countSaved(report.languages, tables.all.save(saved));
+  tables.scoped?.save(saved);
   renderCards();
   showChanges();
-  // The row count stays as drawn: the saved row stays on the page (marked Saved) until the table is drawn again.
+  // The row count stays as drawn: a row saved from its box stays on the page (marked Saved) until the table is drawn again.
 }
 
 const CHANGE_CLASS = { [CHANGE.TRANSLATED]: 'chg-translated', [CHANGE.NEW_MISSING]: 'chg-missing', [CHANGE.LOST]: 'chg-missing', [CHANGE.GONE]: 'chg-gone' };
@@ -798,7 +792,7 @@ async function goTo(item, button) {
 
 /** The rows that match the filter, as a CSV file (saved by the browser; nothing is sent anywhere). */
 function exportCsv() {
-  const items = filtered();
+  const items = filtered().rows();
   const names = languageNames();
   const pageOf = (i) => {
     const built = i.goto && buildGotoUrl(i.goto, i.language, report.orgDefault);
@@ -985,11 +979,7 @@ function saveImported() {
           drafts.delete(k);
           rowStates.delete(k);
         }
-        report.items = withSavedMany(report.items, saved);
-        report.missing = report.items.filter((i) => !i.translated);
-        if (scoped) scoped = { ...scoped, items: withSavedMany(scoped.items, saved) };
-        report.languages = recount(report.languages, report.items);
-        renderCards();
+        applySaved(saved);
         renderRows();
       }
       const kinds = new Map(ok.map((r) => [`${r.target.kind}|${r.target.target?.kind || ''}|${r.target.language}`, r.target]));
@@ -1013,7 +1003,9 @@ function saveImported() {
 
 // Closing or reloading the tab loses typed text and stops saves part-way (issue #110): Chrome asks first.
 addEventListener('beforeunload', (e) => {
-  if (!importing && !saves.size && !hasTypedText(drafts, report?.items)) return;
+  // Only the rows with typed text count, so leaving a large report does not wait either.
+  const typed = tables ? [...drafts.keys()].map((k) => tables.all.get(k)).filter(Boolean) : [];
+  if (!importing && !saves.size && !hasTypedText(drafts, typed)) return;
   e.preventDefault();
   e.returnValue = true; // Chrome before 119 asks only with this
 });
@@ -1065,7 +1057,23 @@ for (const b of document.querySelectorAll('th button.sort')) {
   });
 }
 showSort();
-$('f-text').addEventListener('input', () => ((shownCount = PAGE_SIZE), renderRows()));
+let typing = 0; // the timer of the text filter's pause, 0 when none runs
+/** Filters by the text typed, unless that is done already or a new run has started. */
+function filterText() {
+  if (!typing) return;
+  clearTimeout(typing);
+  typing = 0;
+  if (!report?.items.length) return;
+  shownCount = PAGE_SIZE;
+  renderRows();
+}
+$('f-text').addEventListener('input', () => {
+  clearTimeout(typing);
+  typing = setTimeout(filterText, TYPING_PAUSE_MS);
+});
+// Enter, or leaving the box: at once. The table is then never drawn again under a row's box that has the keyboard.
+$('f-text').addEventListener('blur', filterText);
+$('f-text').addEventListener('keydown', (e) => e.key === 'Enter' && filterText());
 
 if (origin) loadChoices();
 else notice('error', 'Open this report from the extension button on a Salesforce tab.');

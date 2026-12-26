@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ITEM_TYPE, labelItems, nameCheck, objectItems, parseObjectTranslation, renamedItems, toCsv } from '../src/report.js';
 import { rowKey } from '../src/reportSave.js';
-import { IMPORT_MESSAGES, STATUS, countStatuses, skipSavedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults, withSavedMany } from '../src/reportImport.js';
+import { ReportRows, reportTexts } from '../src/reportRows.js';
+import { IMPORT_MESSAGES, STATUS, countStatuses, skipSavedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults } from '../src/reportImport.js';
 import { SfError, WORKBENCH_MESSAGES } from '../src/sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from '../src/labelEdit.js';
 
@@ -465,10 +466,11 @@ test('a session that ends while rows are saved one by one stops there', async ()
   assert.deepEqual(unreadBack.get(3), SIGN_IN);
 });
 
-test('saved rows turn translated in one pass', () => {
+test('an imported row turns translated in the report', () => {
   const items = report().items;
   const target = items.find((i) => i.type === ITEM_TYPE.CUSTOM_LABEL && !i.translated);
-  const out = withSavedMany(items, new Map([[rowKey(target), { value: 'Bonjour', existing: { fr: '0Hd000000000009AAA' } }]]));
+  const out = [...items];
+  new ReportRows(out, reportTexts()).save(new Map([[rowKey(target), { value: 'Bonjour', existing: { fr: '0Hd000000000009AAA' } }]]));
   const now = out.find((i) => rowKey(i) === rowKey(target));
   assert.equal(now.translated, true);
   assert.equal(now.translation, 'Bonjour');
