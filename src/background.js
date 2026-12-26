@@ -282,6 +282,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     panelFonts().then((fonts) => sendResponse({ fonts }), () => sendResponse({ fonts: [] }));
     return true;
   }
+  // The panel's "Translate into" pick (issue #124), kept until the browser closes: with `lang` it is stored, else read.
+  if (msg?.type === 'sftl:translateInto') {
+    const done = typeof msg.lang === 'string' ? chrome.storage.session.set({ translateInto: msg.lang }) : chrome.storage.session.get('translateInto');
+    done.then((r) => sendResponse({ lang: r?.translateInto ?? msg.lang }), () => sendResponse({}));
+    return true;
+  }
   if (msg?.type === 'sftl:openLog') {
     openPage('src/log.html', sender.tab);
     return;

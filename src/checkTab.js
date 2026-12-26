@@ -185,7 +185,11 @@ if (!check || !origin) {
     $('notices').append(el('p', 'sub', `You viewed the org default language (${langName(viewing)}). Switch to the language you test and check again to see which texts have no translation in it.`));
   }
   for (const [text, code] of languageOptions(orgDefault, viewing)) $('lang').append(new Option(text, code));
-  $('lang').value = viewing || orgDefault || '';
+  // Starts on the panel's pick (issue #124), and a pick here is the panel's next one.
+  const { translateInto } = await chrome.storage.session.get('translateInto');
+  const offered = [...$('lang').options].some((o) => o.value === translateInto);
+  $('lang').value = offered ? translateInto : viewing || orgDefault || '';
+  $('lang').addEventListener('change', () => chrome.storage.session.set({ translateInto: $('lang').value }));
   $('search').addEventListener('input', drawRows);
   $('csv').addEventListener('click', exportCsv);
   $('back').addEventListener('click', backToPage);

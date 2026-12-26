@@ -284,7 +284,8 @@ every frame it runs in (Lightning pages, Classic Setup pages in their frame, flo
    field, custom object, record type, custom picklist value or flow text whose text is its master text). Then **No match found**,
    **Found** and **Owned by Salesforce**, each in page order. **Show** lists only one of these kinds, with its count.
 3. Each row names its top card (where the text is translated) and has the same **Go to translation** or **Open …**
-   button as that card. **Translate into** starts on the language you view. **Details** shows the whole card.
+   button as that card. **Translate into** starts on the language you picked
+   last, or, before you pick one, the language you view. **Details** shows the whole card.
    A **No match found** row names the closest text in the org instead; its buttons are in **Details**.
 4. **Open in new tab** shows the same list in a full-width tab for long lists: click a status to see only those texts,
    filter by any word, sort by a column, and save the rows you see with **Export CSV**. It is a copy of that check: reload
@@ -524,8 +525,8 @@ Salesforce has no documented deep links for these pages. These were found by ins
 | Messaging component text | Setup → Translate | Sets Language, Setup Component (Messaging Component), Messaging Component (by Id, or by name from a conversation) and Object (Constant Values or Messaging Component Name); marks the row |
 | Record data | The record page | Clicks the Translations tab, found by its App Builder identifier in any language. If the page has none, says so |
 
-Pick the target language in the panel ("Translate into"). It starts on the org default language; every
-language, including English, can be picked. The extension never clicks Save. If you switch tabs while
+Pick the target language in the panel ("Translate into"). It starts on the language you view, and your pick
+stays until you change it or close the browser. Every language, including English, can be picked. The extension never clicks Save. If you switch tabs while
 auto-fill runs, it keeps going, and retries a failed step when you come back.
 
 ## Test log
