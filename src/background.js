@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -599,10 +599,19 @@ const explanationUnread = new Map();
 const alertFieldsUnread = new Map();
 // Orgs whose data connector files could not be retrieved (issue #24): host → when.
 const connectorFilesUnread = new Map();
+// A lost connection or an ended session says nothing about the org: the next lookup tries again.
+const keepUnread = (unread, host, e) => {
+  if (!connectionLost(e)) unread.set(host, Date.now());
+  return null;
+};
 
 async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const session = await getSession(urls[0]);
-  if (refresh) askMetadataAgain(session);
+  if (refresh) {
+    askMetadataAgain(session);
+    forgetOrgCaches(session.host);
+    for (const unread of [explanationUnread, alertFieldsUnread, connectorFilesUnread]) unread.delete(session.host);
+  }
   let objects = contextObjects(urls, hints);
   // The user's language now (one small call, cached 15 s): labels read in another language are read again.
   const language = await loadUserLanguage(session, { refresh });
@@ -996,8 +1005,8 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // an Industries app builds, its tokens filled in. One cached read per org.
   // Not warned here: on an unrelated page a failed read only means no card. A failure is kept 5 minutes, so lookups
   // in an org whose templates cannot be read do not try again each time.
-  if (orgWide && !explanationTemplates && needle && (refresh || !(Date.now() - (explanationUnread.get(session.host) || 0) < 300000))) {
-    explanationTemplates = await loadExplanationTemplates(session, { refresh }).catch(() => (explanationUnread.set(session.host, Date.now()), null));
+  if (orgWide && !explanationTemplates && needle && !(Date.now() - (explanationUnread.get(session.host) || 0) < 300000)) {
+    explanationTemplates = await loadExplanationTemplates(session, { refresh }).catch((e) => keepUnread(explanationUnread, session.host, e));
     if (explanationTemplates?.length) {
       input.org = { ...input.org, explanationTemplates };
       located = locate(input);
@@ -1017,9 +1026,9 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // file, read for the languages it has a translation in (one retrieve, kept 5 minutes).
   // A failed retrieve (no Metadata API access) is kept 5 minutes, so lookups do not wait on it each time.
   const alertLanguages = recordAlerts ? recordAlertLanguagesToRead(recordAlertHits(recordAlerts, needle), org.userLanguage) : [];
-  if (alertLanguages.length && (refresh || !(Date.now() - (alertFieldsUnread.get(session.host) || 0) < 300000))) {
+  if (alertLanguages.length && !(Date.now() - (alertFieldsUnread.get(session.host) || 0) < 300000)) {
     const byLanguage = await loadRecordAlertFields(session, recordAlerts, alertLanguages, { refresh }).catch((e) => {
-      alertFieldsUnread.set(session.host, Date.now());
+      keepUnread(alertFieldsUnread, session.host, e);
       warnings.push(`Record alert translations not read: ${plainReadError(e)}`);
       return null;
     });
@@ -1037,9 +1046,9 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     // A matched text: which text a translation is, and which languages translate it, are named only in the
     // connector's file (one retrieve of the org's own connectors, kept 5 minutes). A failed retrieve (no Metadata API
     // access) is kept 5 minutes, so lookups do not wait on it each time.
-    if (dataConnectorNeedsFiles(hits) && (refresh || !(Date.now() - (connectorFilesUnread.get(session.host) || 0) < 300000))) {
+    if (dataConnectorNeedsFiles(hits) && !(Date.now() - (connectorFilesUnread.get(session.host) || 0) < 300000)) {
       const files = await loadDataConnectorFiles(session, dataConnectors, { refresh }).catch((e) => {
-        connectorFilesUnread.set(session.host, Date.now());
+        keepUnread(connectorFilesUnread, session.host, e);
         warnings.push(`Data connector translations not read: ${plainReadError(e)}`);
         return null;
       });
