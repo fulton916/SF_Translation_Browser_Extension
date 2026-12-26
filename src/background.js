@@ -920,23 +920,33 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       if (!bot && !botUnread) botUnread = `this org has no ${what} with the Id in the page address.`;
     }
   }
-  // The agent's conversation: the bot is the one named as the sender of the message (its label).
+  // The agent's conversation: the bot is the one named as the sender of the message (its label). What was not read is
+  // passed on, so the card states nothing about it (issue #119).
   let chatBots = null;
-  let chatSenderIsUser = false;
+  let botListUnread = null;
+  let chatSenderIsUser = null; // null: not looked up, or the users were not read
+  let usersUnread = null;
   if (areas.has('conversation') && hints?.chatSender === 'outbound') {
     chatBots = await loadBotList(session, { refresh }).catch((e) => {
-      warnings.push(`Bots not read: ${plainReadError(e)}`);
+      botListUnread = plainReadError(e);
+      warnings.push(`Bots not read: ${botListUnread}`);
       return null;
     });
     const sender = (chatBots || []).find((b) => normalize(b.MasterLabel) === normalize(hints.chatSenderName || ''));
     if (sender) {
       bot = await loadBot(session, sender.Id, null, { refresh }).catch((e) => {
-        warnings.push(`Bot not read: ${plainReadError(e)}`);
+        botUnread = plainReadError(e);
+        warnings.push(`Bot not read: ${botUnread}`);
         return null;
       });
+      if (!bot && !botUnread) botUnread = 'Salesforce returned no saved dialogs for it.';
     } else if (hints.chatSenderName) {
       // An agent's message carries the user's name; an automatic message (a channel's auto-response) does not.
-      chatSenderIsUser = await isUserName(session, hints.chatSenderName).catch(() => false);
+      chatSenderIsUser = await isUserName(session, hints.chatSenderName).catch((e) => {
+        usersUnread = plainReadError(e);
+        warnings.push(`Users not read: ${usersUnread}`);
+        return null;
+      });
     }
   }
   if (areas.has('messagingComponent') || areas.has('conversation')) {
@@ -966,7 +976,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     });
     pathSteps = withPathStepTranslations(pathSteps, tr);
   }
-  const input = { text, hints, org: { ...org, pathSteps, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, recordAlerts, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, chatSenderIsUser, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, pathSteps, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, recordAlerts, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, botListUnread, chatSenderIsUser, usersUnread, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).

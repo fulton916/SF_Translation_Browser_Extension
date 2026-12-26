@@ -3580,28 +3580,64 @@ function addConversationResults(org, needle, hints, results, add) {
     return;
   }
   if (!needle) return;
-  const fromBot = (org.chatBots || []).some((b) => normalize(b.MasterLabel) === normalize(hints.chatSenderName || ''));
+  const botsRead = Array.isArray(org.chatBots);
+  const compsRead = Array.isArray(org.messagingComponents);
+  const sender = hints.chatSenderName || '';
+  const fromBot = (org.chatBots || []).some((b) => normalize(b.MasterLabel) === normalize(sender));
   const bot = org.bot;
   const botHits = bot ? findBotTexts(bot, needle, null, null) : [];
   for (const h of botHits) add(botTextResult(org, bot, h, botHits.length === 1 ? 'confirmed' : 'exact'));
   const compFound = addComponentResults(org, needle, hints, results, add);
   if (botHits.length || compFound) return;
   // Not the bot's and not a component's, sent by a Salesforce user (org.chatSenderIsUser): the agent typed it.
-  // An automatic message (a channel's auto-response) has a sender that is no user.
-  if (org.chatSenderIsUser && !fromBot) {
-    add(personMessageResult('the agent'));
+  // An automatic message (a channel's auto-response) has a sender that is no user. An agent can send a messaging
+  // component too, so "typed" is said only once the components were read (issue #119). An unread bot list does not
+  // change who the user is (an org without Einstein Bots never answers it): the card names it.
+  const isUser = org.chatSenderIsUser === true && !fromBot;
+  if (isUser && compsRead) {
+    const typed = personMessageResult('the agent');
+    if (!botsRead) typed.notes.push(notRead('The bots were', org.botListUnread));
+    add(typed);
     return;
   }
-  add({
+  add(conversationContextResult(org, { sender, fromBot, botRead: fromBot && Boolean(bot), botsRead, compsRead, isUser }));
+}
+
+const notRead = (what, reason) => `${what} not read${reason ? `: ${reason}` : '.'}`;
+
+/**
+ * A message of a conversation that no bot or messaging component text matched: what was checked, and what was not
+ * read. Nothing is said about a source that was not read (issue #119).
+ */
+function conversationContextResult(org, { sender, fromBot, botRead, botsRead, compsRead, isUser }) {
+  const notes = [];
+  if (!botsRead) notes.push(notRead('The bots were', org.botListUnread));
+  else if (fromBot && !botRead) notes.push(notRead(`The bot ${sender} was`, org.botUnread));
+  if (!compsRead) notes.push(notRead('The messaging components were', org.messagingUnread));
+  if (org.usersUnread) notes.push(notRead('The users were', org.usersUnread));
+  const channel = 'An automatic message of the channel is set up in Setup → Messaging Settings → the channel.';
+  if (botRead) notes.push('A text the bot puts together when it runs (a variable, a record field) is not in its dialogs.');
+  else if (isUser) notes.push(`${sender} is a user of this org. Translation tools do not change messages people type in a conversation.`);
+  else if (!fromBot) {
+    const userChecked = org.chatSenderIsUser === false;
+    // Bots not read: the sender can be one, so nothing sends the reader to the channel's settings.
+    if (!botsRead) {
+      if (sender && userChecked) notes.push(`The sender ${sender} is not a user of this org.`);
+    } else if (sender && userChecked) notes.push(`The sender ${sender} is not a bot or a user of this org: an automatic message of the channel is set up in Setup → Messaging Settings → the channel.`);
+    else if (sender) notes.push(`The sender ${sender} is not a bot of this org.`, channel);
+    else notes.push(channel);
+  }
+  const checked = [botRead && 'not a dialog name or message of the bot as saved', compsRead && 'not a messaging component'].filter(Boolean).join(', and ');
+  return {
     key: 'area:conversation',
     source: SOURCE.CONTEXT,
     confidence: 'context',
-    title: fromBot ? `A message the bot ${hints.chatSenderName} sent` : 'A message sent to the customer',
-    subtitle: 'Not a dialog name or message of the bot as saved, and not a messaging component',
+    title: fromBot ? `A message the bot ${sender} sent` : 'A message sent to the customer',
+    subtitle: checked ? `${checked[0].toUpperCase()}${checked.slice(1)}` : 'This text could not be checked against the org',
     steps: ["A bot's dialog names and messages: the bot builder → the dialog → Dialog Translations tab.", 'A messaging component: Translation Workbench → Messaging Component.'],
     url: null,
-    notes: [fromBot ? 'A text the bot puts together when it runs (a variable, a record field) is not in its dialogs.' : `The sender${hints.chatSenderName ? ` ${hints.chatSenderName}` : ''} is not a bot or a user of this org: an automatic message of the channel is set up in Setup → Messaging Settings → the channel.`],
-  });
+    notes,
+  };
 }
 
 function pipelineViewResult() {
