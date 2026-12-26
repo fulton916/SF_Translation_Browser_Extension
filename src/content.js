@@ -2520,15 +2520,38 @@
     if (focus) node.focus?.();
   }
 
+  // The message stays until it is closed or the next one replaces it (issue #135): it is often the only
+  // instruction on the page. pageTexts.js skips it by its id.
   function toast(message, warn = false, logIt = true) {
     if (logIt) logEvent(warn ? 'warn' : 'info', 'auto-fill', message);
-    const t = document.createElement('div');
-    t.textContent = `SF Translation Locator: ${message}`;
-    t.style.cssText = `position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:560px;
-      padding:8px 12px;border-radius:6px;font:13px/1.4 "SFTL Plex Sans",system-ui,"Segoe UI",Arial,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.2);
-      background:${warn ? '#fbece0' : '#e9efe1'};color:${warn ? '#a4461a' : '#3f6b3a'};border:1px solid ${warn ? '#a4461a' : '#3f6b3a'}`;
     loadFonts();
-    document.body.appendChild(t);
-    setTimeout(() => t.remove(), 9000);
+    let box = document.getElementById('sftl-toast');
+    const fresh = !box;
+    if (fresh) {
+      box = document.createElement('div');
+      box.id = 'sftl-toast';
+      const status = document.createElement('span');
+      status.setAttribute('role', 'status');
+      status.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere';
+      const close = document.createElement('button');
+      close.type = 'button'; // some of these pages are one big form
+      close.textContent = '×';
+      close.setAttribute('aria-label', 'Close message');
+      close.title = 'Close';
+      // revert: the page's own button styles stay off it, and the browser's focus ring stays on.
+      close.style.cssText = 'all:revert;flex:none;width:24px;height:24px;margin:-3px -6px 0 0;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;font:20px/1 Arial,sans-serif;cursor:pointer';
+      close.addEventListener('click', () => box.remove());
+      box.append(status, close);
+      document.body.prepend(box); // first on the page: Tab reaches Close at once
+    }
+    box.style.cssText = `position:fixed;top:8px;left:0;right:0;margin:0 auto;z-index:2147483647;box-sizing:border-box;
+      width:fit-content;max-width:min(560px,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;display:flex;gap:8px;align-items:flex-start;
+      padding:8px 12px;border-radius:6px;font:13px/1.4 "SFTL Plex Sans",system-ui,"Segoe UI",Arial,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.2);
+      text-align:left;background:${warn ? '#fbece0' : '#e9efe1'};color:${warn ? '#a4461a' : '#3f6b3a'};border:1px solid ${warn ? '#a4461a' : '#3f6b3a'}`;
+    const text = `SF Translation Locator: ${message}`;
+    box.sftlText = text;
+    // A screen reader reads a change in a status region that is already on the page, not one that arrives filled.
+    if (fresh) setTimeout(() => (box.firstChild.textContent = box.sftlText), 100);
+    else box.firstChild.textContent = text;
   }
 })();
