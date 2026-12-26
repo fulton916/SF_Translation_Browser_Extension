@@ -1341,9 +1341,13 @@
 
   let targetLang = '';
   let lastLanguage = null;
+  // The language picked in "Translate into" (issue #124): null until one is picked, '' is "(choose on the page)".
+  // background.js keeps it until the browser closes, so every redraw, page and tab starts on it.
+  let chosenLang = null;
+  let picks = 0;
 
   /**
-   * Defaults to the language the user views the page in, as the cards say ("Language: French (the language you
+   * Starts on the language picked before. Until one is picked: the language the user views the page in, as the cards say ("Language: French (the language you
    * are viewing now)"), else the org's default language; every other language can be picked. Issue #2: it was the
    * org default, so a French user's Go to translation opened the English rows.
    */
@@ -1353,11 +1357,27 @@
     const wrap = el('label', 'lang', 'Translate into ');
     const sel = el('select', 'lang-select');
     for (const [text, code] of languageOptions(orgDefault, language?.user || null)) sel.append(new Option(text, code));
-    targetLang = language?.user || orgDefault;
-    sel.value = targetLang;
+    const show = () => {
+      // A pick from another org may name a language this list does not have.
+      const offered = [...sel.options].some((o) => o.value === chosenLang);
+      targetLang = offered ? chosenLang : language?.user || orgDefault;
+      sel.value = targetLang;
+    };
+    show();
     sel.addEventListener('change', () => {
-      targetLang = sel.value || '';
+      picks += 1;
+      chosenLang = targetLang = sel.value;
+      ask({ type: 'sftl:translateInto', lang: chosenLang }, 3000).catch(() => {});
     });
+    // Another tab, or the page before this one, may have picked. A pick made while this asks wins.
+    const asked = picks;
+    ask({ type: 'sftl:translateInto' }, 3000)
+      .then((res) => {
+        if (picks !== asked || typeof res?.lang !== 'string') return;
+        chosenLang = res.lang;
+        show();
+      })
+      .catch(() => {});
     wrap.append(sel);
     return wrap;
   }
