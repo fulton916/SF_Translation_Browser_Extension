@@ -977,8 +977,10 @@ function saveImported() {
         $('import-show').value = signedOut ? '' : 'failed';
         importShown = PAGE_SIZE;
       }
-      if (ok.length && forReport === report && report) {
-        const saved = new Map(ok.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: results.get(r.row).existing }]));
+      // A row not read back stays as it was in the report, so importing the file again sends and checks it.
+      const checked = ok.filter((r) => !results.get(r.row).signedOut);
+      if (checked.length && forReport === report && report) {
+        const saved = new Map(checked.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: results.get(r.row).existing }]));
         for (const k of saved.keys()) {
           drafts.delete(k);
           rowStates.delete(k);
