@@ -897,7 +897,8 @@ function showImport() {
       const tl = el('td', 'master');
       if (r.status === STATUS.CHANGED) tl.append(el('span', 'was', r.old));
       tl.append(document.createTextNode(r.translation));
-      const result = res ? el('td', res.ok ? 'res-ok' : 'res-fail', res.ok ? 'Saved' : `Not saved: ${res.reason}`) : el('td', r.reason ? 'res-skip' : null, r.reason || '');
+      const savedText = res?.signedOut ? 'Saved, not checked: the session ended' : 'Saved';
+      const result = res ? el('td', res.ok ? 'res-ok' : 'res-fail', res.ok ? savedText : `Not saved: ${res.reason}`) : el('td', r.reason ? 'res-skip' : null, r.reason || '');
       tr.append(el('td', null, String(r.row)), el('td', `st-${r.status}`, STATUS_WORDS[r.status]), el('td', null, names[r.language] || r.language), el('td', null, r.type), el('td', 'api', r.name), tl, result);
       return tr;
     })
@@ -951,7 +952,8 @@ function saveImported() {
     saveLabel: (x) => saveLabelTranslation(session, x),
     forget: () => forgetOrgCaches(session.host),
   };
-  const task = saves.add(() => {
+  const task = saves.add(async () => {
+    session = await getSession(origin + '/'); // signed in again since the last run: save with the new session
     mine.rows = skipSavedRows(matchImport(mine.records, forReport, { encoding: mine.encoding }), mine.rowSaved);
     rows = mine.rows.filter((r) => r.status === STATUS.NEW || r.status === STATUS.CHANGED);
     $('import-status').textContent = `Saving 0 of ${rows.length}…`;
@@ -967,13 +969,18 @@ function saveImported() {
       const ok = rows.filter((r) => results.get(r.row)?.ok);
       const cancelledCount = rows.filter((r) => results.get(r.row)?.cancelled).length;
       const failed = rows.length - ok.length - cancelledCount;
-      $('import-status').textContent = `Saved ${ok.length} of ${rows.length}${failed ? `; ${failed} not saved (see Result)` : ''}${cancelledCount ? `; ${cancelledCount} not saved because Cancel was clicked` : ''}. ${duration(Date.now() - started)}.`;
+      const signedOut = rows.some((r) => results.get(r.row)?.signedOut);
+      const signIn = signedOut ? ' The session ended: sign in to the org again, then import the file again.' : '';
+      $('import-status').textContent = `Saved ${ok.length} of ${rows.length}${failed ? `; ${failed} not saved (see Result)` : ''}${cancelledCount ? `; ${cancelledCount} not saved because Cancel was clicked` : ''}. ${duration(Date.now() - started)}.${signIn}`;
+      // An ended session keeps every row in view, so the saved ones show too.
       if (failed) {
-        $('import-show').value = 'failed';
+        $('import-show').value = signedOut ? '' : 'failed';
         importShown = PAGE_SIZE;
       }
-      if (ok.length && forReport === report && report) {
-        const saved = new Map(ok.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: results.get(r.row).existing }]));
+      // A row not read back stays as it was in the report, so importing the file again sends and checks it.
+      const checked = ok.filter((r) => !results.get(r.row).signedOut);
+      if (checked.length && forReport === report && report) {
+        const saved = new Map(checked.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: results.get(r.row).existing }]));
         for (const k of saved.keys()) {
           drafts.delete(k);
           rowStates.delete(k);

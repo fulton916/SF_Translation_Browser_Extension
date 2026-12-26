@@ -404,12 +404,65 @@ test('a row Salesforce did not keep, and a failed read-back, are not counted as 
   assert.deepEqual(failing.get(2), { ok: false, reason: IMPORT_MESSAGES.notReadBack });
 });
 
-test('an expired session stops the import with its error', async () => {
-  const rows = imported([rec(2)]);
-  await assert.rejects(
-    saveImport(rows, fakeApi({ upsert: () => { throw new SfError(401, 'Session expired'); } })),
-    (e) => e.status === 401
-  );
+const SIGN_IN = { ok: false, reason: IMPORT_MESSAGES.signIn, signedOut: true };
+// What Salesforce answers once the session ended: REST 401, SOAP HTTP 500 with a fault code (dev org, Dec 2026).
+const ENDED = [new SfError(401, 'Session expired'), new SfError(500, 'INVALID_SESSION_ID: Invalid Session ID found in SessionHeader: Illegal Session', 'INVALID_SESSION_ID')];
+const threeRows = () =>
+  imported([
+    rec(2),
+    rec(3, { type: ITEM_TYPE.RELATED_LIST_LABEL, master: 'Owned Gadgets', translation: 'Gadgets possédés' }),
+    rec(4, { type: ITEM_TYPE.CUSTOM_LABEL, object: '', name: 'Greeting', master: 'Hello', translation: 'Bonjour' }),
+  ]);
+const OWNER = () => record('Demo_Gadget__c-fr', '<fields><label>Propriétaire</label><name>Demo_Owner__c</name></fields>');
+
+test('a session that ends after one save keeps that row and marks the rest "sign in again" (issue #114)', async () => {
+  for (const ended of ENDED) {
+    let upserts = 0;
+    let labelCalls = 0;
+    const api = fakeApi({
+      upsert: () => {
+        if (++upserts > 1) throw ended;
+        return '<result><fullName>Demo_Gadget__c-fr</fullName><success>true</success></result>';
+      },
+      read: OWNER,
+      saveLabel: async () => void labelCalls++,
+    });
+    const out = await saveImport(threeRows(), api);
+    assert.deepEqual(out.get(2), { ok: true, saved: 'Propriétaire', existing: null }, String(ended.status));
+    assert.deepEqual([out.get(3), out.get(4)], [SIGN_IN, SIGN_IN]);
+    assert.equal(labelCalls, 0, 'nothing is sent after the session ended');
+  }
+});
+
+test('a session that ends before the read-back keeps the rows Salesforce took as saved', async () => {
+  for (const ended of ENDED) {
+    const api = fakeApi({ read: () => Promise.reject(ended) });
+    const out = await saveImport(threeRows(), api);
+    assert.deepEqual(out.get(2), { ok: true, saved: 'Propriétaire', existing: null, signedOut: true });
+    assert.deepEqual([out.get(3), out.get(4)], [SIGN_IN, SIGN_IN]);
+    assert.equal(api.calls.length, 2, 'no call after the read-back');
+  }
+});
+
+test('a session that ends on a label save: the read-back after a write counts as saved, a refused write does not', async () => {
+  const label = () => imported([rec(4, { type: ITEM_TYPE.CUSTOM_LABEL, object: '', name: 'Greeting', master: 'Hello', translation: 'Bonjour' })]);
+  const after = await saveImport(label(), fakeApi({ saveLabel: async () => { throw Object.assign(new SfError(401, 'Session expired'), { written: true }); } }));
+  assert.deepEqual(after.get(4), { ok: true, saved: 'Bonjour', existing: null, signedOut: true });
+  const before = await saveImport(label(), fakeApi({ saveLabel: async () => { throw new SfError(401, 'Session expired'); } }));
+  assert.deepEqual(before.get(4), SIGN_IN);
+});
+
+test('a session that ends while rows are saved one by one stops there', async () => {
+  const rows = () => imported([rec(2), rec(3, { type: ITEM_TYPE.RECORD_TYPE, name: 'Demo_Gadget__c.Demo_Big', master: 'Big Gadget', translation: 'Grand' })]);
+  // The record refused as a whole, so each row goes alone.
+  const upsert = () => '<result><errors><message>no</message><statusCode>UNKNOWN</statusCode></errors><fullName>Demo_Gadget__c-fr</fullName><success>false</success></result>';
+  let calls = 0;
+  const refused = await saveImport(rows(), fakeApi({ upsert, saveWorkbench: async () => { calls++; throw ENDED[1]; } }));
+  assert.deepEqual([...refused.values()], [SIGN_IN, SIGN_IN]);
+  assert.equal(calls, 1);
+  const unreadBack = await saveImport(rows(), fakeApi({ upsert, saveWorkbench: async () => ({ saved: null, readBack: false, signedOut: true }) }));
+  assert.equal(unreadBack.get(2).ok, true);
+  assert.deepEqual(unreadBack.get(3), SIGN_IN);
 });
 
 test('saved rows turn translated in one pass', () => {

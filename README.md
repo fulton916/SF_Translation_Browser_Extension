@@ -246,7 +246,9 @@ and a preview lists them, 500 at a time (**Show more** adds the next 500; the co
 length limit, a type the report cannot save, or a Rename Tabs and Labels name whose language has no gender, article or other
 number saved yet). **Save N translations** saves them with the same saves as the row Save: Workbench items in groups (one
 Metadata API call holds up to 10 records), Rename Tabs and Labels names and custom labels one at a time, each read back.
-**Cancel** stops before the next group; the result says which rows were saved and why the others were not.
+**Cancel** stops before the next group; the result says which rows were saved and why the others were not. If your
+session ends during the save, it stops there: the saved rows stay marked, the others show **Not saved: sign in again**.
+Sign in to the org again, then import the same file again.
 
 **What changed since the last run:** after each run, the report keeps on this computer (`chrome.storage.local`) which items each
 language had and which of them were translated: item names only, not the translations, and nothing is sent anywhere. It keeps the latest

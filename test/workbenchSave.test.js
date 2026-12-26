@@ -166,6 +166,12 @@ test('a save whose read-back fails still reports the save', async () => {
   assert.equal(calls.length, 2);
 });
 
+test('a read-back refused because the session ended says so (issue #114)', async () => {
+  mockFetch([upsertOk, [500, '<soapenv:Fault><faultcode>sf:INVALID_SESSION_ID</faultcode><faultstring>INVALID_SESSION_ID: Invalid Session ID found in SessionHeader</faultstring></soapenv:Fault>']]);
+  const res = await saveWorkbenchTranslation(session, { kind: 'fieldLabel', object: 'Demo_Widget__c', field: 'Demo_Color__c' }, 'fr', 'Teinte');
+  assert.deepEqual(res, { language: 'fr', saved: null, readBack: false, signedOut: true });
+});
+
 test('an entry Salesforce did not keep (not in the record after the save) is an error', async () => {
   mockFetch([upsertOk, readReply(COT_FR)]);
   await assert.rejects(saveWorkbenchTranslation(session, { kind: 'picklistValue', object: 'Demo_Widget__c', field: 'Demo_Region__c', value: 'North' }, 'fr', 'Nord'), { message: WORKBENCH_MESSAGES.notKept });
