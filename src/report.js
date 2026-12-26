@@ -9,11 +9,6 @@ import { orgOrigin } from './hosts.js';
 import { plainName } from './ownNamespace.js';
 import { TextList, placeByRank } from './textRanks.js';
 
-/**
- * Translation Workbench languages that are active, without the org default (its text is the master, not a
- * translation). `rows`: Translation records { Language, IsActive } (dev org: fr, de active; en_US default).
- * Returns [{ code, name }] sorted by name.
- */
 // Salesforce codes that differ from the language tags a browser knows.
 const LANG_TAGS = { iw: 'he', in: 'id', ji: 'yi' };
 const RTL_LANGUAGES = new Set(['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'dv', 'sd', 'ug']);
@@ -25,6 +20,11 @@ export function textLanguage(code) {
   return { lang: [tag, ...rest].join('-'), dir: RTL_LANGUAGES.has(tag) ? 'rtl' : 'ltr' };
 }
 
+/**
+ * Translation Workbench languages that are active, without the org default (its text is the master, not a
+ * translation). `rows`: Translation records { Language, IsActive } (dev org: fr, de active; en_US default).
+ * Returns [{ code, name }] sorted by name.
+ */
 export function activeLanguages(rows, orgDefault) {
   const seen = new Set();
   const out = [];
