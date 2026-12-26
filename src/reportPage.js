@@ -427,6 +427,7 @@ function showChanges() {
   const names = new Map((report?.languages || []).map((l) => [l.code, l.name]));
   for (const d of document.querySelectorAll('.lang .since')) {
     d.textContent = forgotten ? 'Earlier runs forgotten: the next run is kept to compare with later runs.' : changeLine(cmp?.results.get(d.dataset.lang), names.get(d.dataset.lang) || d.dataset.lang);
+    d.title = d.textContent; // the card shows 5 lines; the parts not checked can name many items
   }
   const any = !!cmp && [...cmp.results.values()].some((r) => r.state === 'compared');
   const opt = $('f-show').querySelector('option[value="changed"]');

@@ -21,7 +21,7 @@
     button:disabled { opacity: .6; cursor: default; }
     input[type=search] { flex: 1 1 200px; min-width: 0; }
     .status { color: var(--muted); }
-    .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
+    .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
     .notice.error { color: var(--risk); background: var(--risk-bg); }
     .notice.warn { color: var(--warn); background: var(--warn-bg); }
     .langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-bottom: 16px; }
@@ -67,7 +67,7 @@
     .help ul { padding-left: 20px; }
     .help li { margin-bottom: 4px; }
     .help b { color: var(--text); font-weight: 600; }
-    .lang .since { margin-top: 6px; font-size: 13px; }
+    .lang .since { margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
     td.chg-translated { color: var(--good); white-space: nowrap; }
     td.chg-missing { color: var(--warn); white-space: nowrap; }
     td.chg-gone { color: var(--muted); white-space: nowrap; }
