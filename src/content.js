@@ -551,6 +551,9 @@
     const head = el('div', 'head');
     head.append(el('div', 'title', 'Where to translate'), button('×', 'icon', 'Close', () => {
       lookupClosed = true;
+      // A check started while this lookup searched (toolbar popup) is closed with it.
+      checkClosed = true;
+      ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
       host.remove();
       host = null;
     }));
