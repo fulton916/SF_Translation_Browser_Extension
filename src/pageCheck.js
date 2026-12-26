@@ -3,7 +3,7 @@
 
 // "Check this page" (issue #82): the texts every frame of a page shows (src/pageTexts.js), looked up a few at a
 // time with the same lookup as a right-click (background.js), one row per text. Pure, so it is unit tested.
-import { normalize, languageName, SOURCE, htmlLines, htmlToText } from './locator.js';
+import { normalize, dropCount, languageName, SOURCE, htmlLines, htmlToText } from './locator.js';
 import { siteOrgHost } from './hosts.js';
 
 /** Most texts one check looks up: a busy record page shows about 100, the busiest several hundred. */
@@ -172,10 +172,11 @@ export function languageGap(text, card, language = {}, masters = {}) {
     if (card.goto.masterLanguage === user || card.goto.existing?.[user]) return null;
     return `No ${languageName(user)} translation`;
   }
-  const shown = normalize(text);
+  // With its number in brackets first; without it (a list count) when nothing has the number.
+  const shown = [normalize(text), normalize(dropCount(text))];
   // A flow text whose translation is the same words as its master text is translated.
-  if (flowShown(card.flowText?.translation).some((t) => normalize(t) === shown)) return null;
-  if (masterTexts(card, masters).some((t) => normalize(t) === shown)) return `Shows the ${languageName(orgDefault)} text`;
+  if (flowShown(card.flowText?.translation).some((t) => shown.includes(normalize(t)))) return null;
+  if (masterTexts(card, masters).some((t) => shown.includes(normalize(t)))) return `Shows the ${languageName(orgDefault)} text`;
   return null;
 }
 
