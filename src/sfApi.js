@@ -1503,7 +1503,7 @@ export const WORKBENCH_MESSAGES = {
   noPermission: 'Saving needs the "Modify Metadata Through Metadata API Functions" permission (or Modify All Data). Manage Translation or translator access alone is not enough.',
   noField: 'Salesforce did not find this field for you. Either your user cannot read it (field-level security), or it was renamed or deleted: click Refresh org data.',
   empty: 'Type a translation before saving.',
-  notFound: 'Salesforce did not find this item. It may be renamed or deleted: click Refresh org data.',
+  notFound: 'Salesforce did not find this item. Either your user cannot see it, or it was renamed or deleted: click Refresh org data.',
   notKept: 'Salesforce accepted the save but did not keep it: this item is translated in another place. Use Go to translation.',
   renameFirst: 'This language has no gender, article or other number (singular or plural) saved for this name yet, and Salesforce needs them with it. Use Go to translation: it opens Rename Tabs and Labels with your text filled in. Pick the rest there, then click Save.',
 };
