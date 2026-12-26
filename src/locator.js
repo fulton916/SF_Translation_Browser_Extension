@@ -1413,8 +1413,9 @@ function tabResult(org, tab, confidence) {
 
 function appResult(org, app, confidence) {
   if (app.NamespacePrefix === 'standard') {
-    // A renamed standard app (e.g. LightningSales shown as "Acme Sales") is listed in
-    // Translation Workbench → App, so point there; not verified that the launcher shows that translation.
+    // Checked in an org 2026-12-25 (#122): Translation Workbench → App has no row for a standard app with its
+    // original name (Salesforce translates it). A renamed Lightning one gets a row, and users of that language
+    // see the translation. A Classic standard app's label cannot be changed. AppMenuItem does not tell the two apart.
     return {
       key: `app:${app.Name}`,
       confidence,
@@ -1423,8 +1424,8 @@ function appResult(org, app, confidence) {
       ...workbench(org, { component: 'App', aspect: 'Field Label', row: app.Label }),
       copy: app.Name,
       notes: [
-        'Standard app: if it was renamed, translate the new name here. Otherwise Salesforce translates it itself.',
-        'If the translation does not show, the name cannot be translated: use a custom app instead (App Manager).',
+        'Standard app with its original name: Salesforce translates it, and Translation Workbench → App has no row for it.',
+        'For your own words: rename a Lightning app (App Manager → Edit), then translate the new name here. A Classic standard app keeps its name, so create a custom app instead.',
       ],
     };
   }
@@ -4304,8 +4305,8 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     demoteSameTextLabels(results, 'this tab is on the record page Salesforce provides, which shows Salesforce tab names, not custom labels.');
     defaultTab = true;
   } else if (areas.has('fieldSection') && labelHits.length) {
-    // Page metadata not readable: no extra card (it confused testers). Say why the label is likely.
-    for (const r of labelHits) r.notes = ['Likely the source: Dynamic Forms section headers usually use a custom label.', ...(r.notes || [])];
+    // Page metadata not readable: no extra card (it confused testers). Say why the label is the source.
+    for (const r of labelHits) r.notes = ['Dynamic Forms section headers are translated through custom labels, and this label has the header’s text.', ...(r.notes || [])];
   } else if (areas.has('fieldSection')) {
     add({
       key: 'area:fieldSection',

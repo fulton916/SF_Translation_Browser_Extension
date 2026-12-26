@@ -182,7 +182,7 @@ test('picklist, record type, quick action, validation, app, web tab', () => {
   // Renamed standard apps are listed in Translation Workbench → App (e.g. LightningSales "Acme Sales").
   assert.equal(first('Sales').source, SOURCE.WORKBENCH);
   assert.ok(first('Sales').steps.includes('Setup Component: App'));
-  assert.match(first('Sales').notes.join(' '), /Standard app: if it was renamed/);
+  assert.match(first('Sales').notes.join(' '), /Standard app with its original name: Salesforce translates it/);
   assert.equal(first('Home').source, SOURCE.RENAME_TABS);
 });
 
@@ -647,11 +647,11 @@ test('label in its own master language opens the label to edit the Value, not a 
   assert.ok(!buildGotoUrl(p.goto, 'en_US').masterEdit);
 });
 
-test('field section, page not readable, label matched → no extra card, label says why it is likely', () => {
+test('field section, page not readable, label matched → no extra card, label says why it is the source', () => {
   const out = locate({ text: 'Demo Team', hints: sectionHints, org: orgTeam });
   assert.ok(!out.results.some((r) => r.key === 'area:fieldSection'));
   const r = out.results.find((x) => x.source === SOURCE.CUSTOM_LABEL);
-  assert.match(r.notes[0], /Likely the source/);
+  assert.match(r.notes[0], /translated through custom labels/);
 });
 
 test('field section, page not readable, no label matched → the section card explains', () => {

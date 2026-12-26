@@ -20,7 +20,7 @@ export const IMPORT_MESSAGES = {
   lostCharacters: 'The file lost characters of the master text (shown as ?). Save it in Excel as "CSV UTF-8", then import again.',
   cannotSave: 'The report cannot save this row. Use Go to translation.',
   twice: (row) => `The same item is on row ${row} of the file: only that row is used.`,
-  notUtf8: 'The file is not saved as UTF-8, so the letters of this language may be lost. In Excel, save as "CSV UTF-8", then import again.',
+  notUtf8: 'The file is not saved as UTF-8, which the letters of this language need. In Excel, save as "CSV UTF-8", then import again.',
   savedFromRow: 'Saved from its own row after the file was read: that text is kept.',
   cancelled: 'Cancel was clicked before this row.',
   notReadBack: 'Saved, but the read-back did not return it. Run again to see it.',
