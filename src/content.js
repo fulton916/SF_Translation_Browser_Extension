@@ -1416,8 +1416,8 @@
     const lines = [
       `Looked up: "${p.text || ''}"`,
       `Page: ${location.host}${location.pathname}`,
-      `Translate into: ${targetLang || '(choose on the page)'} · viewing ${p.language?.user || '?'} · org default ${p.language?.orgDefault || '?'}`,
-      `Objects searched: ${(p.contextObjects || []).join(', ') || 'none'}${p.orgIndex?.at ? ` · org-wide data read ${new Date(p.orgIndex.at).toISOString()}` : ''}`,
+      p.state === 'error' ? null : `Translate into: ${targetLang || '(choose on the page)'} · viewing ${p.language?.user || '?'} · org default ${p.language?.orgDefault || '?'}`,
+      p.state === 'error' ? null : `Objects searched: ${(p.contextObjects || []).join(', ') || 'none'}${p.orgIndex?.at ? ` · org-wide data read ${new Date(p.orgIndex.at).toISOString()}` : ''}`,
       `Clicked element: ${(h.tags || []).filter((t) => t.includes('-')).slice(0, 6).join(' > ') || '(none)'}`,
       h.selectionNames?.length ? `Page metadata: ${h.selectionNames.join(', ')}` : null,
       h.componentIds?.length ? `Lightning components: ${h.componentIds.slice(0, 3).join(', ')}` : null,
