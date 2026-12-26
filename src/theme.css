@@ -14,6 +14,7 @@
   --muted: #5f574b;
   --line: rgba(31, 27, 22, .14);
   --rule: #1f1b16;
+  --field: #857c6d; /* text box and list borders: at least 3:1 on --panel and --bg (WCAG 1.4.11) */
   --accent: #ff9a3c;
   --accent-text: #3a1d00;
   --link: #2f4a74;
@@ -37,6 +38,7 @@
     --muted: #b0a698;
     --line: rgba(239, 233, 222, .14);
     --rule: #efe9de;
+    --field: #7d7566;
     --accent: #ff9a3c;
     --accent-text: #3a1d00;
     --link: #a9c1e8;

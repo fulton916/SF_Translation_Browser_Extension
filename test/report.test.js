@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLanguages, cardHeadline, reportPath } from '../src/report.js';
+import { activeLanguages, cardHeadline, reportPath, textLanguage } from '../src/report.js';
 import { loadActiveLanguages } from '../src/reportApi.js';
 
 const session = { host: 'x.my.salesforce.com', sid: 's' };
@@ -65,4 +65,12 @@ test('a language card says "All translated" only when everything was checked (#1
   assert.deepEqual(cardHeadline({ checked: 5, missing: 2 }, true), { text: '2 missing in the parts checked', done: false });
   assert.deepEqual(cardHeadline({ checked: 5, missing: 2 }), { text: '2 missing', done: false });
   assert.deepEqual(cardHeadline({ checked: 5, missing: 0 }), { text: 'All translated', done: true });
+});
+
+test('textLanguage: the lang and dir of a Salesforce language code', () => {
+  assert.deepEqual(textLanguage('fr'), { lang: 'fr', dir: 'ltr' });
+  assert.deepEqual(textLanguage('zh_CN'), { lang: 'zh-CN', dir: 'ltr' });
+  assert.deepEqual(textLanguage('iw'), { lang: 'he', dir: 'rtl' });
+  assert.deepEqual(textLanguage('ar'), { lang: 'ar', dir: 'rtl' });
+  assert.deepEqual(textLanguage('in'), { lang: 'id', dir: 'ltr' });
 });

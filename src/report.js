@@ -9,6 +9,17 @@ import { orgOrigin } from './hosts.js';
 import { plainName } from './ownNamespace.js';
 import { TextList, placeByRank } from './textRanks.js';
 
+// Salesforce codes that differ from the language tags a browser knows.
+const LANG_TAGS = { iw: 'he', in: 'id', ji: 'yi' };
+const RTL_LANGUAGES = new Set(['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'dv', 'sd', 'ug']);
+
+/** The `lang` and `dir` of text in a Salesforce language, for spellcheck, screen readers and right-to-left layout. */
+export function textLanguage(code) {
+  const [base, ...rest] = String(code || '').split('_');
+  const tag = LANG_TAGS[base] || base;
+  return { lang: [tag, ...rest].join('-'), dir: RTL_LANGUAGES.has(tag) ? 'rtl' : 'ltr' };
+}
+
 /**
  * Translation Workbench languages that are active, without the org default (its text is the master, not a
  * translation). `rows`: Translation records { Language, IsActive } (dev org: fr, de active; en_US default).

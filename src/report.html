@@ -16,6 +16,8 @@
     .sub { color: var(--muted); margin: 0 0 16px; }
     .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
     button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+    select, input { border-color: var(--field); }
+    select { max-width: 100%; min-width: 0; }
     button { cursor: pointer; }
     button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
     button:disabled { opacity: .6; cursor: default; }
@@ -43,10 +45,11 @@
     th button.sort::after { content: attr(data-arrow); margin-left: 4px; font-size: 10px; }
     td.missing { color: var(--warn); font-style: italic; }
     td.go button { padding: 3px 8px; font-size: 12px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .empty { padding: 24px; color: var(--muted); }
     .more { margin: 10px; }
-    .scope-opt { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; cursor: pointer; }
-    .scope-opt input { margin: 0; padding: 0; }
+    .scope-opt { display: inline-flex; gap: 6px; align-items: center; min-width: 0; cursor: pointer; }
+    .scope-opt input { margin: 0; padding: 0; flex-shrink: 0; }
     #scope-info { color: var(--muted); font-size: 13px; margin: -4px 0 10px; }
     #scope-info div { margin-bottom: 2px; }
     .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -73,7 +76,7 @@
     td.chg-gone { color: var(--muted); white-space: nowrap; }
     td.edit { min-width: 220px; }
     td.edit .edit-line { display: flex; gap: 6px; align-items: flex-start; }
-    td.edit textarea { flex: 1 1 auto; min-width: 0; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); resize: vertical; }
+    td.edit textarea { flex: 1 1 auto; min-width: 0; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--field); background: var(--panel); color: var(--text); resize: vertical; }
     td.edit button { padding: 3px 8px; font-size: 12px; }
     .row-count { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
     .row-count.over { color: var(--risk); font-weight: 600; }
@@ -115,9 +118,11 @@
       <button id="run" class="primary" disabled>Run report</button>
       <button id="forget" disabled title="Removes the runs of this org kept on this computer to show what changed">Forget earlier runs</button>
       <button id="cancel" hidden>Cancel</button>
-      <span class="status" id="status"></span>
+      <span class="status" id="status" role="status"></span>
+      <span class="status" id="elapsed" aria-hidden="true"></span>
     </div>
-    <div id="notices"></div>
+    <div id="notices" aria-live="polite"></div>
+    <div id="announce" class="sr-only" aria-live="polite"></div>
     <div class="langs" id="langs"></div>
     <div class="bar" id="filters" hidden>
       <select id="f-lang" aria-label="Language"></select>
@@ -134,7 +139,7 @@
       <button id="csv" title="Saves the rows that match the filter as a CSV file">Export CSV</button>
       <button id="csv-import" title="Reads an exported CSV with translations filled in, shows what it would save, and saves only when you click Save">Import CSV</button>
       <input type="file" id="csv-file" accept=".csv,text/csv" hidden>
-      <span class="status" id="shown"></span>
+      <span class="status" id="shown" role="status"></span>
     </div>
     <div id="scope-info" hidden></div>
     <section class="import" id="import" hidden aria-labelledby="import-title">
@@ -152,7 +157,7 @@
           <option value="skipped">Skipped</option>
           <option value="failed">Not saved</option>
         </select>
-        <span class="status" id="import-status"></span>
+        <span class="status" id="import-status" role="status"></span>
       </div>
       <div class="import-wrap">
         <table>
