@@ -15,8 +15,15 @@ import { isMetadataRefusal, plainReadError } from './readErrors.js';
 // One fixed, tested version for every org, one release behind the newest so any org offers it. Raising it: README, "Develop".
 export const API_VERSION = 'v67.0';
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const orgCache = new Map();
-const describeCache = new Map();
+// What was read from an org, by host or "host|…". Every cache made with hostCache is emptied by forgetOrgCaches.
+const hostCaches = [];
+const hostCache = () => {
+  const cache = new Map();
+  hostCaches.push(cache);
+  return cache;
+};
+const orgCache = new Map(); // not a hostCache: a saved translation does not change the org data, and it is slow to read
+const describeCache = hostCache();
 
 export class SfError extends Error {
   /** `code`: Salesforce's errorCode (e.g. INVALID_TYPE), when the reply has one. */
@@ -29,6 +36,61 @@ export class SfError extends Error {
 
 /** The org session ended. REST answers 401; a SOAP call answers HTTP 500 with the fault INVALID_SESSION_ID. Pure. */
 export const sessionEnded = (e) => e?.status === 401 || e?.code === 'INVALID_SESSION_ID';
+
+/**
+ * The read met no answer about the org: its session ended, or it did not reach Salesforce (fetch throws a TypeError;
+ * readMetadataAll gives it as `cause`). The same read can work a moment later. Pure.
+ */
+export const connectionLost = (e) => sessionEnded(e) || e instanceof TypeError || e?.cause instanceof TypeError;
+
+/**
+ * Salesforce answered that this user has nothing to read here: no such object, field or record, or no permission. It
+ * would answer the same again, so the answer is kept like any other. Every other failure says nothing about the org. Pure.
+ */
+function isAnswer(e) {
+  if (!(e instanceof SfError) || sessionEnded(e) || e.code === 'QUERY_TIMEOUT') return false;
+  return e.status === 400 || e.status === 404 || e.code === 'INVALID_TYPE' || /^INSUFFICIENT_ACCESS/.test(e.code || '') || isMetadataRefusal(e);
+}
+
+const TROUBLE_MS = 30 * 1000;
+
+/**
+ * When a read that failed without an answer may be tried again (ms): at once when the connection or session was lost, or
+ * the read was cancelled or given up (issue #120). When Salesforce itself has trouble (a query that takes too long, HTTP
+ * 503, the API limit) after 30 s, so the lookups of one Check this page do not each wait for it.
+ */
+const retryAt = (e) => (e instanceof SfError && !sessionEnded(e) && e.status !== 408 ? Date.now() + TROUBLE_MS : 0);
+
+/**
+ * The one cache of org reads: a promise per key, kept `ttl` ms (5 minutes). A rejection is not kept, so the next lookup
+ * tries again; `refusedTtl` keeps one that Salesforce sent (its answer, or trouble) that long.
+ * `load(or)`: `.catch(or(x))` gives x in place of a failed read, or of one failed part of it. The result is then kept as
+ * usual when the failure was Salesforce's answer (isAnswer), and else only until retryAt.
+ */
+function cached(cache, key, refresh, load, { ttl = CACHE_TTL_MS, refusedTtl = 0 } = {}) {
+  const hit = cache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < hit.ttl) return hit.promise;
+  const entry = { at: Date.now(), ttl };
+  // Only this read: a newer one can have taken its place.
+  const drop = () => {
+    if (cache.get(key) === entry) cache.delete(key);
+  };
+  const or = (none) => (e) => {
+    if (!isAnswer(e)) {
+      const until = retryAt(e);
+      if (until) entry.ttl = Math.min(entry.ttl, until - entry.at);
+      else drop();
+    }
+    return none;
+  };
+  entry.promise = load(or);
+  cache.set(key, entry);
+  entry.promise.catch((e) => {
+    if (refusedTtl && (isAnswer(e) || retryAt(e))) Object.assign(entry, { at: Date.now(), ttl: refusedTtl });
+    else drop();
+  });
+  return entry.promise;
+}
 
 /** Finds an API-usable session for the org open at pageUrl. */
 export async function getSession(pageUrl) {
@@ -134,6 +196,7 @@ async function sfErrorFrom(res, session) {
     code = first?.errorCode || null;
   } catch {}
   // userinfo answers an expired session with 403 and the plain text Bad_OAuth_Token (dev org, Nov 2026).
+  if (body.trim() === 'Bad_OAuth_Token') code = 'INVALID_SESSION_ID';
   if (res.status === 401 || body.trim() === 'Bad_OAuth_Token') msg = 'Session expired or API access is off for your user (needs "API Enabled"). Reload Salesforce and retry.';
   // From a site page (issue #84) reloading does not help: the session that ended is the org's, in another tab or none.
   if (session.site && (res.status === 401 || body.trim() === 'Bad_OAuth_Token')) msg = `${signInFirst(session.host)} If you are signed in, your user needs "API Enabled".`;
@@ -181,17 +244,9 @@ const namespaceCache = new Map();
  * failed read throws and is not kept: taken for "no namespace", it would hide the org's own items without a word.
  */
 export function loadOwnNamespace(session, { refresh = false } = {}) {
-  const hit = namespaceCache.get(session.host);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = queryAll(session, 'SELECT NamespacePrefix FROM Organization').then(
-    (r) => (/^[A-Za-z][A-Za-z0-9_]*$/.test(r[0]?.NamespacePrefix || '') ? r[0].NamespacePrefix : null),
-    (e) => {
-      if (namespaceCache.get(session.host)?.promise === promise) namespaceCache.delete(session.host);
-      throw e;
-    }
+  return cached(namespaceCache, session.host, refresh, () =>
+    queryAll(session, 'SELECT NamespacePrefix FROM Organization').then((r) => (/^[A-Za-z][A-Za-z0-9_]*$/.test(r[0]?.NamespacePrefix || '') ? r[0].NamespacePrefix : null))
   );
-  namespaceCache.set(session.host, { at: Date.now(), promise });
-  return promise;
 }
 
 /**
@@ -212,7 +267,8 @@ async function asOwnOrRead(session, rows, name = null) {
   });
 }
 
-// Each source loads independently; one failure (e.g. no Tooling access) only adds a warning.
+// Each source loads independently; one failure (e.g. no Tooling access) only adds a warning. `failed(e)`: a part of the
+// source could not be read; the rest is used, and the source is read again later (loadSources `retry`).
 const ORG_SOURCES = {
   namespace: { what: "Items with your org's own namespace", load: (s) => loadOwnNamespace(s) },
   // In an org with a namespace: the packages' record types. A describe names a record type by its DeveloperName only,
@@ -249,9 +305,9 @@ const ORG_SOURCES = {
     // ErrorDisplayField: the field the message shows under ("Top of Page" when it
     // shows at the top). A translated message is never in ErrorMessage: its object's CustomObjectTranslation has it.
     // Without that column (older API, other access): the rules without it.
-    load: (s) => {
+    load: (s, failed) => {
       const q = (cols) => queryAll(s, `SELECT Id, ValidationName, ErrorMessage, ${cols}NamespacePrefix, EntityDefinition.QualifiedApiName FROM ValidationRule WHERE Active = true`, { tooling: true });
-      return asOwnOrRead(s, q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : q(''))), 'ValidationName');
+      return asOwnOrRead(s, q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : (failed(e), q('')))), 'ValidationName');
     },
   },
   // Path "Guidance for Success" (rich text HTML, one row per step) and the paths they belong to.
@@ -261,9 +317,9 @@ const ORG_SOURCES = {
   },
   paths: {
     what: 'Paths',
-    load: (s) =>
+    load: (s, failed) =>
       queryAll(s, 'SELECT Id, DeveloperName, MasterLabel, SobjectType, SobjectProcessField, RecordTypeId, IsActive FROM PathAssistant', { tooling: true }).then((paths) =>
-        withObjectIds(s, paths)
+        withObjectIds(s, paths, failed)
       ),
   },
   userLanguage: {
@@ -278,33 +334,47 @@ const ORG_SOURCES = {
 
 /**
  * A custom object's path steps name the object by its Id (EntityDefinition DurableId, 01I…), not its API
- * name (dev org, checked live). Adds SobjectId to each custom object's path; one query, none without one.
+ * name (dev org, checked live). Adds SobjectId to each custom object's path; one query, none without one. When it
+ * fails, `failed` gets the error and the paths have no Id.
  */
-export async function withObjectIds(session, paths) {
+export async function withObjectIds(session, paths, failed = () => {}) {
   const custom = [...new Set(paths.map((p) => p.SobjectType).filter((o) => /^[A-Za-z0-9_]+__c$/.test(o || '')))];
   if (!custom.length) return paths;
   const ents = await queryAll(session, `SELECT DurableId, QualifiedApiName FROM EntityDefinition WHERE QualifiedApiName IN ('${custom.join("','")}')`, {
     tooling: true,
-  }).catch(() => []);
+  }).catch((e) => (failed(e), []));
   return paths.map((p) => ({ ...p, SobjectId: ents.find((e) => e.QualifiedApiName === p.SobjectType)?.DurableId || null }));
 }
 
 // Sources whose labels come back in the user's language (sobjects, TabDefinition and AppMenuItem labels).
 // Custom labels, validation messages, path guidance and metadata come back in the master language.
 const LANGUAGE_SOURCES = ['objects', 'tabs', 'apps'];
+// Sources read with the org's own namespace: without it they are not complete.
+const NAMESPACE_SOURCES = ['packageRecordTypes', 'customLabels', 'apps', 'validationRules'];
 
+/**
+ * Reads the sources `keys` into `org`. `org.retry`: { source: when it may be read again } for the ones whose read failed
+ * without an answer (retryAt). A source read before that fails now keeps its data.
+ */
 async function loadSources(session, keys, org) {
-  const settled = await Promise.allSettled(keys.map((k) => ORG_SOURCES[k].load(session)));
+  const retry = { ...org.retry };
+  for (const k of keys) delete retry[k];
+  const failed = (k) => (e) => {
+    if (!isAnswer(e)) for (const x of k === 'namespace' ? [k, ...NAMESPACE_SOURCES] : [k]) retry[x] = retryAt(e);
+  };
+  const settled = await Promise.allSettled(keys.map((k) => ORG_SOURCES[k].load(session, failed(k))));
   session.signal?.throwIfAborted(); // cancelled: not a failed source, and nothing to keep
   const whats = keys.map((k) => ORG_SOURCES[k].what);
   org.warnings = (org.warnings || []).filter((w) => !whats.some((what) => w.startsWith(`${what} not searched:`)));
+  org.retry = retry;
   settled.forEach((r, i) => {
     const k = keys[i];
     if (r.status === 'fulfilled') org[k] = r.value;
     else {
-      org[k] = null;
       if (r.reason?.status === 401) throw r.reason;
-      org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${plainReadError(r.reason)}`);
+      failed(k)(r.reason);
+      org[k] ??= null;
+      if (org[k] == null) org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${plainReadError(r.reason)}`);
     }
   });
   return org;
@@ -314,29 +384,29 @@ async function loadSources(session, keys, org) {
  * Org data, cached 5 minutes. `language`: the user's language now (loadUserLanguage). When it differs from
  * the language the cached data was read in, only the language-dependent sources are read again (dev org:
  * after a switch to French the panel said "Viewing in English" and missed "Brouillon" for 5 minutes).
+ * So are the sources that failed without an answer from Salesforce, once `retry` says so.
  */
 export function loadOrgData(session, { refresh = false, language = null } = {}) {
   const hit = orgCache.get(session.host);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) {
-    if (!language) return hit.promise;
-    return hit.promise.then((org) => {
-      if (!org.userLanguage) org.userLanguage = language; // userinfo failed in the full load
-      if (org.userLanguage === language) return org;
-      const now = orgCache.get(session.host);
-      if (now !== hit) return now ? now.promise : loadOrgData(session, { language });
-      // The other sources keep their own expiry time.
-      const promise = loadSources(session, LANGUAGE_SOURCES, { ...org, warnings: [...(org.warnings || [])], userLanguage: language });
-      orgCache.set(session.host, { at: hit.at, promise });
-      promise.catch(() => orgCache.delete(session.host));
-      return promise;
-    });
+  if (refresh || !hit || Date.now() - hit.at >= CACHE_TTL_MS) {
+    // Every source below, and what is read after it (the org-wide search), then uses the namespace read now.
+    if (refresh) loadOwnNamespace(session, { refresh: true }).catch(() => {});
+    return cached(orgCache, session.host, true, () => loadSources(session, Object.keys(ORG_SOURCES), { warnings: [] }));
   }
-  // Every source below, and what is read after it (the org-wide search), then uses the namespace read now.
-  if (refresh) loadOwnNamespace(session, { refresh: true }).catch(() => {});
-  const promise = loadSources(session, Object.keys(ORG_SOURCES), { warnings: [] });
-  orgCache.set(session.host, { at: Date.now(), promise });
-  promise.catch(() => orgCache.delete(session.host));
-  return promise;
+  return hit.promise.then((org) => {
+    if (language && !org.userLanguage) org.userLanguage = language; // userinfo failed in the full load
+    const switched = !!language && org.userLanguage !== language;
+    const due = Object.keys(org.retry).filter((k) => org.retry[k] <= Date.now());
+    const keys = [...new Set([...due, ...(switched ? LANGUAGE_SOURCES : [])])];
+    if (!keys.length) return org;
+    const now = orgCache.get(session.host);
+    if (now !== hit) return now ? now.promise : loadOrgData(session, { language });
+    // Labels in the language before the switch are not kept when the new ones cannot be read.
+    const stale = switched ? { userLanguage: language, ...Object.fromEntries(LANGUAGE_SOURCES.map((k) => [k, null])) } : {};
+    const promise = cached(orgCache, session.host, true, () => loadSources(session, keys, { ...org, ...stale }));
+    orgCache.get(session.host).at = hit.at; // the other sources keep their own expiry time
+    return promise;
+  });
 }
 
 const LANGUAGE_TTL_MS = 15 * 1000;
@@ -344,43 +414,35 @@ const languageCache = new Map();
 
 /** The user's language now (userinfo), cached 15 s: a change in personal settings shows on the next lookup. */
 export function loadUserLanguage(session, { refresh = false } = {}) {
-  const hit = languageCache.get(session.host);
-  if (!refresh && hit && Date.now() - hit.at < LANGUAGE_TTL_MS) return hit.promise;
-  const promise = sfFetch(session, '/services/oauth2/userinfo')
-    .then((u) => u.language || null)
-    .catch(() => null);
-  languageCache.set(session.host, { at: Date.now(), promise });
-  return promise;
+  return cached(languageCache, session.host, refresh, (or) => sfFetch(session, '/services/oauth2/userinfo').then((u) => u.language || null).catch(or(null)), { ttl: LANGUAGE_TTL_MS });
 }
 
 /** The language just saved for this user (myLanguage.js) replaces the cached one: the next lookup uses it. */
 export function setUserLanguage(session, language) {
-  languageCache.set(session.host, { at: Date.now(), promise: Promise.resolve(language) });
+  languageCache.set(session.host, { at: Date.now(), ttl: LANGUAGE_TTL_MS, promise: Promise.resolve(language) });
 }
 
 // ---------- Path guidance translations (issue #82) ----------
 
-const pathTranslationCache = new Map();
+const pathTranslationCache = hostCache();
 const PATH_TRANSLATION_CHUNK = 100; // step Ids per query: keeps the request address short
 const PATH_TRANSLATION_PARALLEL = 3; // queries at once: an org with many steps stays under the API's concurrent limit
-const PATH_TRANSLATION_FAIL_MS = 60 * 1000; // a failed read is kept this long, so each lookup does not repeat it
+const PATH_TRANSLATION_REFUSED_MS = 60 * 1000; // a read Salesforce refused or could not do is kept this long, so each lookup does not repeat it
 
 /**
  * The translated path guidance (Translation Workbench → Path Step Rich Text) in one language, read once per
  * org and language and kept 5 minutes: { step Id → translated rich text HTML }. The Tooling API object LocalizedValue
  * holds it (ParentId = the PathAssistantStepInfo Id; dev org, Dec 2026). The Metadata API cannot give it (the
  * PathAssistant docs: rich text guidance is not retrieved from Translation Workbench). A step with no translation in
- * the language is absent. A failed read is kept for a minute, then read again.
+ * the language is absent. A read Salesforce refused is kept for a minute, then read again.
  */
 export function loadPathStepTranslations(session, steps, language, { refresh = false } = {}) {
   const ids = [...new Set((steps || []).map((s) => s.Id).filter((id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '')))].sort();
   if (!ids.length || !/^[a-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({});
   const key = `${session.host}|${language}|${ids.join(',')}`;
-  const hit = pathTranslationCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < (hit.failed ? PATH_TRANSLATION_FAIL_MS : CACHE_TTL_MS)) return hit.promise;
   const chunks = [];
   for (let i = 0; i < ids.length; i += PATH_TRANSLATION_CHUNK) chunks.push(ids.slice(i, i + PATH_TRANSLATION_CHUNK));
-  const promise = (async () => {
+  const load = async () => {
     const rows = [];
     for (let i = 0; i < chunks.length; i += PATH_TRANSLATION_PARALLEL) {
       const pages = await Promise.all(
@@ -389,14 +451,8 @@ export function loadPathStepTranslations(session, steps, language, { refresh = f
       rows.push(...pages.flat());
     }
     return Object.fromEntries(rows.filter((r) => r.Value).map((r) => [r.ParentId, r.Value]));
-  })();
-  const entry = { at: Date.now(), promise, failed: false };
-  pathTranslationCache.set(key, entry);
-  promise.catch(() => {
-    entry.failed = true;
-    entry.at = Date.now();
-  });
-  return promise;
+  };
+  return cached(pathTranslationCache, key, refresh, load, { refusedTtl: PATH_TRANSLATION_REFUSED_MS });
 }
 
 /** The path steps with `translation` (the rich text in the language viewed) where there is one. Pure. */
@@ -459,7 +515,7 @@ export async function loadDataTranslation(session, org, objectName, recordId) {
   return { ...out, recordId, parent, rows };
 }
 
-const flexiCache = new Map();
+const flexiCache = hostCache();
 
 /** The FlexiPage DeveloperNames a generated page tag can stand for (with the object suffix dropped first). */
 function flexiPageNames(flexipageTag, objects = []) {
@@ -475,14 +531,10 @@ function flexiPageNames(flexipageTag, objects = []) {
 
 /** One FlexiPage with its Metadata (Tooling API), cached 5 minutes; null when there is none by that name. */
 async function loadFlexiPage(session, name) {
-  const key = `${session.host}|${name}`;
-  let hit = flexiCache.get(key);
-  if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
-    hit = { at: Date.now(), promise: queryAll(session, `SELECT DeveloperName, MasterLabel, Metadata FROM FlexiPage WHERE DeveloperName = '${name}' LIMIT 1`, { tooling: true }) };
-    flexiCache.set(key, hit);
-    hit.promise.catch(() => flexiCache.delete(key));
-  }
-  return (await hit.promise)[0] || null;
+  const rows = await cached(flexiCache, `${session.host}|${name}`, false, () =>
+    queryAll(session, `SELECT DeveloperName, MasterLabel, Metadata FROM FlexiPage WHERE DeveloperName = '${name}' LIMIT 1`, { tooling: true })
+  );
+  return rows[0] || null;
 }
 
 /**
@@ -531,16 +583,6 @@ export async function loadNearestFlexiPageComponent(session, flexipageTag, compo
   return null;
 }
 
-/** A cached promise per key (5 minutes); a failed load is dropped so the next lookup tries again. */
-function cached(cache, key, refresh, load) {
-  const hit = cache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = load();
-  cache.set(key, { at: Date.now(), promise });
-  promise.catch(() => cache.delete(key));
-  return promise;
-}
-
 /** The items of one utility bar FlexiPage: label = the "label" decorator typed in App Manager (null: Salesforce's own name). */
 export function utilityItems(page) {
   const items = [];
@@ -556,8 +598,8 @@ export function utilityItems(page) {
   return items;
 }
 
-const utilityAppsCache = new Map();
-const utilityBarCache = new Map();
+const utilityAppsCache = hostCache();
+const utilityBarCache = hostCache();
 
 /**
  * The apps that have a utility bar, the user's current app first (UserAppInfo holds the app the user last
@@ -565,12 +607,12 @@ const utilityBarCache = new Map();
  * (dev org: devedapp__Developer_Edition_UtilityBar). Returns [{ appId, app, bar, current }].
  */
 export function loadUtilityApps(session, { refresh = false } = {}) {
-  return cached(utilityAppsCache, session.host, refresh, async () => {
-    const user = await sfFetch(session, '/services/oauth2/userinfo').catch(() => null);
+  return cached(utilityAppsCache, session.host, refresh, async (or) => {
+    const user = await sfFetch(session, '/services/oauth2/userinfo').catch(or(null));
     const userId = /^[a-zA-Z0-9]{15,18}$/.test(user?.user_id || '') ? user.user_id : null;
     const [apps, recent] = await Promise.all([
       queryAll(session, 'SELECT DurableId, Label, UtilityBar FROM AppDefinition WHERE UtilityBar != null'),
-      userId ? queryAll(session, `SELECT AppDefinitionId FROM UserAppInfo WHERE UserId = '${userId}' AND FormFactor = 'Large' LIMIT 1`).catch(() => []) : [],
+      userId ? queryAll(session, `SELECT AppDefinitionId FROM UserAppInfo WHERE UserId = '${userId}' AND FormFactor = 'Large' LIMIT 1`).catch(or([])) : [],
     ]);
     const currentId = recent[0]?.AppDefinitionId || null;
     return apps
@@ -590,7 +632,7 @@ export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
   }).then((rows) => (rows[0] ? { app: appEntry.app, page: rows[0].MasterLabel || rows[0].DeveloperName, current: appEntry.current, items: utilityItems(rows[0]) } : null));
 }
 
-const metricCache = new Map();
+const metricCache = hostCache();
 
 /**
  * Pipeline Inspection metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped): one PipelineInspMetricConfig
@@ -620,7 +662,7 @@ export function parsePipelineMetricTranslations(xml) {
     .filter((t) => t.name && t.label);
 }
 
-const metricTranslationCache = new Map();
+const metricTranslationCache = hostCache();
 
 /**
  * The renamed metric names translated into `language` (Translation Workbench → Pipeline Inspection Metric
@@ -648,7 +690,7 @@ export function parsePipelineRollup(xml) {
   return v === 'true' ? 'single' : v === 'false' ? 'cumulative' : null;
 }
 
-const rollupCache = new Map();
+const rollupCache = hostCache();
 
 /**
  * Pipeline Inspection forecast category rollup (Setup → Pipeline Inspection Setup → Define How Metrics Are
@@ -662,7 +704,7 @@ export function loadPipelineRollup(session, { refresh = false } = {}) {
   );
 }
 
-const forecastColumnCache = new Map();
+const forecastColumnCache = hostCache();
 
 /**
  * Custom columns of the Forecasts page (Setup → Forecasts Settings → a forecast type → Manage Custom Columns):
@@ -693,7 +735,7 @@ export function groupTimelines(definitions, local) {
   return (definitions || []).map((d) => ({ ...d, translations: (local || []).filter((l) => l.ParentId === d.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
 }
 
-const timelineCache = new Map();
+const timelineCache = hostCache();
 
 /**
  * The Industries Timeline setups (Setup → Timeline) with every translation of their names (Translation Workbench →
@@ -725,7 +767,7 @@ export function groupSpecTypes(types, local) {
   return (types || []).map((t) => ({ ...t, translations: (local || []).filter((l) => l.ParentId === t.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
 }
 
-const specTypeCache = new Map();
+const specTypeCache = hostCache();
 
 /**
  * The product specification types (Product Catalog Management, Setup → Product Specification Type) with every
@@ -768,7 +810,7 @@ export function groupVerificationFields(fields, local) {
   });
 }
 
-const verificationCache = new Map();
+const verificationCache = hostCache();
 
 /**
  * The fields of the org's identity verification processes (Setup → Identity Verification; Industries clouds) with
@@ -804,7 +846,7 @@ export function groupExplanationTemplates(templates, local) {
   return (templates || []).map((t) => ({ ...t, translations: (local || []).filter((l) => l.ParentId === t.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
 }
 
-const explanationCache = new Map();
+const explanationCache = hostCache();
 
 /**
  * The Decision Explainer message templates (Setup → Explainability Message Template, issue #25) with every
@@ -852,7 +894,7 @@ export function groupPrompts(prompts, versions, local) {
   }));
 }
 
-const promptCache = new Map();
+const promptCache = hostCache();
 const PV_FIELDS = 'MasterLabel, Title, Header, Body, ActionButtonLabel, DismissButtonLabel, StepNumber, VersionNumber';
 
 /**
@@ -912,7 +954,7 @@ export async function loadTranslationsTabIds(session, flexipageTag, objects = []
   return [];
 }
 
-const flowCache = new Map();
+const flowCache = hostCache();
 
 /**
  * The flow on the page: its active version (else its latest), with every text Translation Workbench → Flow
@@ -924,11 +966,8 @@ const flowCache = new Map();
 export function loadFlowScreens(session, flowName) {
   const m = NAMESPACED.exec(flowName || '');
   if (!m) return Promise.resolve(null);
-  const key = `${session.host}|${flowName}`;
-  const hit = flowCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
   const [, ns, dev] = m;
-  const promise = (async () => {
+  const load = async () => {
     // No namespace: the org's own flow, not a packaged flow with the same DeveloperName.
     const own = ns ? null : await loadOwnNamespace(session);
     const def = (await queryAll(session, `SELECT Id, MasterLabel, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = '${dev}' AND ${ns ? `NamespacePrefix = '${ns}'` : ownWhere(own)} LIMIT 1`, { tooling: true }))[0];
@@ -948,12 +987,11 @@ export function loadFlowScreens(session, flowName) {
       active: !!def.ActiveVersionId,
       newest: !def.LatestVersionId || id === def.LatestVersionId,
     };
-  })().catch(() => null);
-  flowCache.set(key, { at: Date.now(), promise });
-  return promise;
+  };
+  return cached(flowCache, `${session.host}|${flowName}`, false, (or) => load().catch(or(null)));
 }
 
-const valueSetCache = new Map();
+const valueSetCache = hostCache();
 
 /**
  * Picklist values from field or value set metadata, inactive ones included. Tooling names the value
@@ -1020,16 +1058,12 @@ export function loadValueSet(session, objectName, fieldName) {
   if (own) return loadValueSet(session, 'Contact', own);
   const m = /^(?:([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)__)?([A-Za-z0-9_]+?)__c$/.exec(fieldName);
   const key = `${session.host}|${objectName}.${fieldName}`;
-  const hit = valueSetCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
   if (!m) {
     if (fieldName.includes('__')) return Promise.resolve(null);
-    const promise = loadStandardValueSet(session, objectName, fieldName).catch(() => null);
-    valueSetCache.set(key, { at: Date.now(), promise });
-    return promise;
+    return cached(valueSetCache, key, false, (or) => loadStandardValueSet(session, objectName, fieldName).catch(or(null)));
   }
   const [, ns, dev] = m;
-  const promise = (async () => {
+  const load = async (or) => {
     const nsWhere = ns ? `NamespacePrefix = '${ns}'` : 'NamespacePrefix = null';
     const rows = await queryAll(
       session,
@@ -1049,17 +1083,16 @@ export function loadValueSet(session, objectName, fieldName) {
     if (!/^[A-Za-z0-9_]+$/.test(name)) return null;
     const vsNs = namespaceOf(name);
     const dn = vsNs ? name.slice(vsNs.length + 2) : name;
-    const gvs = await queryAll(session, `SELECT MasterLabel, NamespacePrefix FROM GlobalValueSet WHERE DeveloperName = '${dn}' LIMIT 1`, { tooling: true }).catch(() => []);
+    const gvs = await queryAll(session, `SELECT MasterLabel, NamespacePrefix FROM GlobalValueSet WHERE DeveloperName = '${dn}' LIMIT 1`, { tooling: true }).catch(or([]));
     const setNs = gvs[0]?.NamespacePrefix || vsNs || null;
     const own = setNs ? await loadOwnNamespace(session) : null;
     const isOwn = !!own && setNs === own;
     return { name: isOwn ? qualify(name, own) : name, label: gvs[0]?.MasterLabel || name, namespace: isOwn ? null : setNs };
-  })().catch(() => null);
-  valueSetCache.set(key, { at: Date.now(), promise });
-  return promise;
+  };
+  return cached(valueSetCache, key, false, (or) => load(or).catch(or(null)));
 }
 
-const recordTypeCache = new Map();
+const recordTypeCache = hostCache();
 
 /**
  * RecordTypeId of one record: an Id, null (no record type), or undefined when it could not be read.
@@ -1067,14 +1100,11 @@ const recordTypeCache = new Map();
  */
 export function loadRecordTypeId(session, objectName, recordId, { refresh = false } = {}) {
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[a-zA-Z0-9]{15,18}$/.test(recordId || '')) return Promise.resolve(undefined);
-  const key = `${session.host}|${objectName}/${recordId}`;
-  const hit = recordTypeCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/${recordId}?fields=RecordTypeId`)
-    .then((r) => r?.RecordTypeId ?? null)
-    .catch(() => undefined);
-  recordTypeCache.set(key, { at: Date.now(), promise });
-  return promise;
+  return cached(recordTypeCache, `${session.host}|${objectName}/${recordId}`, refresh, (or) =>
+    sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/${recordId}?fields=RecordTypeId`)
+      .then((r) => r?.RecordTypeId ?? null)
+      .catch(or(undefined))
+  );
 }
 
 // ---------- highlights panel labels (compact layouts) ----------
@@ -1083,7 +1113,7 @@ export function loadRecordTypeId(session, objectName, recordId, { refresh = fals
 // "Téléphone", OwnerId "ID du propriétaire" as "Propriétaire du compte"). The compact layout describe gives
 // these labels in the user's language.
 
-const compactCache = new Map();
+const compactCache = hostCache();
 
 /** Field labels of an object's compact layouts, by field API name: { Phone: ['Téléphone'] }. */
 export function compactLayoutLabels(resp) {
@@ -1102,14 +1132,11 @@ export function compactLayoutLabels(resp) {
 /** compactLayoutLabels of one object in the user's language (cached), or null when it could not be read. */
 export function loadCompactLayoutLabels(session, objectName, { refresh = false, language = null } = {}) {
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '')) return Promise.resolve(null);
-  const key = `${session.host}|${language || ''}|${objectName}`;
-  const hit = compactCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/describe/compactLayouts`)
-    .then(compactLayoutLabels)
-    .catch(() => null);
-  compactCache.set(key, { at: Date.now(), promise });
-  return promise;
+  return cached(compactCache, `${session.host}|${language || ''}|${objectName}`, refresh, (or) =>
+    sfFetch(session, `/services/data/${API_VERSION}/sobjects/${objectName}/describe/compactLayouts`)
+      .then(compactLayoutLabels)
+      .catch(or(null))
+  );
 }
 
 /** UI API layout (Compact) → { field: [label] }, as compactLayoutLabels. A label comes HTML-escaped ("Secteur d&#39;activité"). */
@@ -1125,17 +1152,19 @@ export function uiLayoutLabels(layout) {
 /** The highlights panel labels in `language`, for a site page shown in another language than the admin's (issue #94). Null when not read. */
 export function loadLayoutLabelsIn(session, objectName, language, recordTypeId = null, { refresh = false } = {}) {
   const type = recordTypeId ? `&recordTypeId=${recordTypeId}` : '';
-  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, refresh, () =>
-    sfFetch(session, `/services/data/${API_VERSION}/ui-api/layout/${objectName}?formFactor=Large&layoutTypes=Compact&modes=View${type}`, { language }).then(uiLayoutLabels)
-  ).catch(() => null);
+  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, refresh, (or) =>
+    sfFetch(session, `/services/data/${API_VERSION}/ui-api/layout/${objectName}?formFactor=Large&layoutTypes=Compact&modes=View${type}`, { language }).then(uiLayoutLabels).catch(or(null))
+  );
 }
-const siteLayoutCache = new Map();
+const siteLayoutCache = hostCache();
 
 /** The codes of the languages active in Translation Workbench, [] when they cannot be read. */
 export function loadActiveLanguageCodes(session, { refresh = false } = {}) {
-  return cached(activeLanguageCache, session.host, refresh, () => queryAll(session, 'SELECT Language FROM Translation WHERE IsActive = true').then((rows) => rows.map((r) => r.Language))).catch(() => []);
+  return cached(activeLanguageCache, session.host, refresh, (or) =>
+    queryAll(session, 'SELECT Language FROM Translation WHERE IsActive = true').then((rows) => rows.map((r) => r.Language)).catch(or([]))
+  );
 }
-const activeLanguageCache = new Map();
+const activeLanguageCache = hostCache();
 
 // ---------- master-language labels (the Translation Workbench lists rows by them) ----------
 
@@ -1227,7 +1256,7 @@ export function parseMetadataTypes(xml) {
   return names;
 }
 
-const metadataTypeCache = new Map();
+const metadataTypeCache = hostCache();
 
 /**
  * The Metadata API types this org has (describeMetadata), kept 5 minutes. An org without a feature leaves its types
@@ -1236,12 +1265,9 @@ const metadataTypeCache = new Map();
  * Chrome throttles the extension's Metadata API calls, so other reads running then fail with "Failed to fetch" (#67).
  */
 export function metadataTypes(session) {
-  const hit = metadataTypeCache.get(session.host);
-  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.promise;
-  const promise = soapCall(session, 'metadata', '', `<s:describeMetadata><s:asOfVersion>${API_VERSION.slice(1)}</s:asOfVersion></s:describeMetadata>`).then(parseMetadataTypes);
-  metadataTypeCache.set(session.host, { at: Date.now(), promise });
-  promise.catch(() => metadataTypeCache.delete(session.host));
-  return promise;
+  return cached(metadataTypeCache, session.host, false, () =>
+    soapCall(session, 'metadata', '', `<s:describeMetadata><s:asOfVersion>${API_VERSION.slice(1)}</s:asOfVersion></s:describeMetadata>`).then(parseMetadataTypes)
+  );
 }
 
 /**
@@ -1263,7 +1289,7 @@ export function parseSoapDescribe(xml) {
   return { name: xmlValue(result, 'name'), label: xmlValue(result, 'label'), labelPlural: xmlValue(result, 'labelPlural'), fields: fields.filter((f) => f.name), recordTypeInfos };
 }
 
-const masterDescribeCache = new Map();
+const masterDescribeCache = hostCache();
 
 /**
  * An object's labels in `language` (the org default), whatever the user's language. SOAP describeSObject with
@@ -1272,15 +1298,12 @@ const masterDescribeCache = new Map();
  */
 export function loadMasterDescribe(session, objectName, language, { refresh = false } = {}) {
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
-  const key = `${session.host}|${language}|${objectName}`;
-  const hit = masterDescribeCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = soapCall(session, 'partner', `<s:LocaleOptions><s:language>${language}</s:language></s:LocaleOptions>`, `<s:describeSObject><s:sObjectType>${objectName}</s:sObjectType></s:describeSObject>`)
-    .then(parseSoapDescribe)
-    .then((d) => (d.fields.length ? d : null))
-    .catch(() => null);
-  masterDescribeCache.set(key, { at: Date.now(), promise });
-  return promise;
+  return cached(masterDescribeCache, `${session.host}|${language}|${objectName}`, refresh, (or) =>
+    soapCall(session, 'partner', `<s:LocaleOptions><s:language>${language}</s:language></s:LocaleOptions>`, `<s:describeSObject><s:sObjectType>${objectName}</s:sObjectType></s:describeSObject>`)
+      .then(parseSoapDescribe)
+      .then((d) => (d.fields.length ? d : null))
+      .catch(or(null))
+  );
 }
 
 /** readMetadata CustomObjectTranslation response → layout section translations [{ layout, section (master name), label }]. */
@@ -1367,7 +1390,7 @@ export function parseLookupFilters(xml) {
     .filter(Boolean);
 }
 
-const lookupFilterCache = new Map();
+const lookupFilterCache = hostCache();
 
 /**
  * The lookup filters of the fields `fullNames` ("Object.Field", the ones describe marks with filteredLookupInfo),
@@ -1376,23 +1399,22 @@ const lookupFilterCache = new Map();
  */
 export async function loadLookupFilters(session, fullNames, { refresh = false } = {}) {
   const names = [...new Set(fullNames || [])].filter((n) => /^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/.test(n));
-  const key = (n) => `${session.host}|${n}`;
-  const at = Date.now();
-  const missing = names.filter((n) => refresh || !(at - (lookupFilterCache.get(key(n))?.at ?? -Infinity) < CACHE_TTL_MS));
+  // The fields to read: their loads are put in the cache first, then answered 10 fields per call.
+  const missing = [];
+  const reads = names.map((name) => cached(lookupFilterCache, `${session.host}|${name}`, refresh, (or) => new Promise((resolve, reject) => missing.push({ name, resolve, reject })).catch(or([]))));
   for (let i = 0; i < missing.length; i += 10) {
     const chunk = missing.slice(i, i + 10);
-    const all = soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomField</s:type>${chunk.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`)
+    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomField</s:type>${chunk.map((m) => `<s:fullNames>${m.name}</s:fullNames>`).join('')}</s:readMetadata>`)
       .then(parseLookupFilters)
-      .catch((e) => {
-        if (e?.status === 401) chunk.forEach((n) => lookupFilterCache.delete(key(n)));
-        return [];
-      });
-    for (const n of chunk) lookupFilterCache.set(key(n), { at, promise: all.then((list) => list.filter((f) => `${f.object}.${f.field}` === n)) });
+      .then(
+        (list) => chunk.forEach((m) => m.resolve(list.filter((f) => `${f.object}.${f.field}` === m.name))),
+        (e) => chunk.forEach((m) => m.reject(e))
+      );
   }
-  return (await Promise.all(names.map((n) => lookupFilterCache.get(key(n)).promise))).flat();
+  return (await Promise.all(reads)).flat();
 }
 
-const sectionCache = new Map();
+const sectionCache = hostCache();
 
 /**
  * Page layout section names translated into `language` for one object (Metadata API readMetadata
@@ -1411,29 +1433,24 @@ export function loadSectionTranslations(session, objectName, language) {
 export function loadObjectTranslation(session, objectName, language) {
   const none = { sections: [], validationRules: [], lookupFilters: [], fieldSets: [] };
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(none);
-  const key = `${session.host}|${language}|${objectName}`;
-  const hit = sectionCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${objectName}-${language}</s:fullNames></s:readMetadata>`)
-    .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml), lookupFilters: parseLookupFilterTranslations(xml), fieldSets: parseFieldSetTranslations(xml) }))
-    .catch(() => none);
-  sectionCache.set(key, { at: Date.now(), promise });
-  return promise;
+  return cached(sectionCache, `${session.host}|${language}|${objectName}`, false, (or) =>
+    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${objectName}-${language}</s:fullNames></s:readMetadata>`)
+      .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml), lookupFilters: parseLookupFilterTranslations(xml), fieldSets: parseFieldSetTranslations(xml) }))
+      .catch(or(none))
+  );
 }
 
 /**
- * Describe + quick actions for one object. Returns null if the object is not visible.
+ * Describe + quick actions for one object. Returns null if the object is not visible (kept), or if it could not be read
+ * (tried again: cached).
  * Its labels are in the user's language, so the cache keeps one copy per `language`.
  */
 export function loadDescribe(session, objectName, { refresh = false, language = null } = {}) {
-  const key = `${session.host}|${language || ''}|${objectName}`;
-  const hit = describeCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = (async () => {
+  const load = async (or) => {
     const base = `/services/data/${API_VERSION}/sobjects/${encodeURIComponent(objectName)}`;
     const [d, qa] = await Promise.all([
       sfFetch(session, `${base}/describe`),
-      sfFetch(session, `${base}/quickActions`).catch(() => []),
+      sfFetch(session, `${base}/quickActions`).catch(or([])),
     ]);
     return {
       name: d.name,
@@ -1463,13 +1480,8 @@ export function loadDescribe(session, objectName, { refresh = false, language = 
         .filter((c) => c.relationshipName && /__c$/.test(c.childSObject) && /translat/i.test(c.childSObject))
         .map((c) => ({ object: c.childSObject, relationship: c.relationshipName, label: null })),
     };
-  })().catch((e) => {
-    // Cancelled or given up (issue #120): the object can be read, so the next read asks again.
-    if (session.signal?.aborted || e?.status === 408) describeCache.delete(key);
-    return null;
-  });
-  describeCache.set(key, { at: Date.now(), promise });
-  return promise;
+  };
+  return cached(describeCache, `${session.host}|${language || ''}|${objectName}`, refresh, (or) => load(or).catch(or(null)));
 }
 
 // ---------- saving a Translation Workbench translation (issue #29) ----------
@@ -1958,12 +1970,12 @@ export function checkUpsertResult(xml) {
   throw new SfError(400, (xmlValue(err, 'message') || 'Salesforce refused the save.').slice(0, 300), xmlValue(err, 'statusCode'));
 }
 
-/** Forgets the describes, section names and prompts read for org `host`: a saved Workbench translation changes them. */
+/**
+ * Forgets every read of org `host` ("Refresh org data", and a saved Workbench translation, which changes them), but not
+ * the org data, namespace and user language: loadOrgData and loadUserLanguage read those again with `refresh`.
+ */
 export function forgetOrgCaches(host) {
-  for (const cache of [sectionCache, describeCache, masterDescribeCache, compactCache, siteLayoutCache, lookupFilterCache]) for (const k of cache.keys()) if (k.startsWith(`${host}|`)) cache.delete(k);
-  for (const k of pathTranslationCache.keys()) if (k.startsWith(`${host}|`)) pathTranslationCache.delete(k);
-  promptCache.delete(host); // keyed by host alone (loadPrompts)
-  metadataTypeCache.delete(host); // keyed by host alone (metadataTypes)
+  for (const cache of hostCaches) for (const k of [...cache.keys()]) if (k === host || k.startsWith(`${host}|`)) cache.delete(k);
 }
 
 /** Salesforce's refusal of a Workbench read or save in plain words. */

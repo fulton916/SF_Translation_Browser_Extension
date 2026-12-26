@@ -410,7 +410,7 @@ The extension writes only three things to your org, each only when you click: cu
 (**Edit translations**: **Save** and **Remove**), Translation Workbench translations (**Edit translations**:
 **Save**) and your own language (**Switch my language**: `LanguageLocaleKey` on your own user record, never
 another user's). Everything else is read-only.
-Org metadata is cached in memory for 5 minutes.
+Org metadata is cached in memory for 5 minutes. A read that failed (signed out, no connection) is not kept: the next lookup reads it again.
 Your language is read again on each lookup (cached 15 seconds): after you change it in your personal
 settings, the next lookup reads object names, tabs, apps and field labels again in the new language.
 Custom label translations are searched per lookup (by text and by matching label, then every language of

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { askMetadataAgain, asOwn, loadOwnNamespace, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
+import { askMetadataAgain, asOwn, connectionLost, loadOwnNamespace, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 import { parseTranslations } from './report.js';
 import { isMetadataRefusal, plainReadError } from './readErrors.js';
@@ -168,7 +168,7 @@ export async function readMetadataAll(session, type, names, warn = () => {}) {
   // Every call failed: the error keeps Salesforce's code, so an access error is told apart.
   if (batches.length && failed === batches.length) {
     if (isMetadataRefusal(lastError)) throw lastError; // no Modify Metadata: the note names it
-    throw Object.assign(new Error(`readMetadata ${type} failed`), { code: lastError?.code ?? null });
+    throw Object.assign(new Error(`readMetadata ${type} failed`, { cause: lastError }), { code: lastError?.code ?? null });
   }
   if (failed) warn(`${failed} of ${batches.length} readMetadata ${type} calls failed`);
   return records;
@@ -443,10 +443,8 @@ export async function loadOrgWorkflowTaskTranslationsAll(session, index, orgDefa
       queryAll(session, 'SELECT Language, IsActive FROM Translation').then(
         (rows) => [...new Set((rows || []).filter((r) => r?.IsActive === true && r.Language).map((r) => r.Language))],
         (e) => {
-          if (e?.status === 401) {
-            languageMemory.delete(key);
-            throw e;
-          }
+          if (connectionLost(e)) languageMemory.delete(key);
+          if (e?.status === 401) throw e;
           return null;
         }
       )
@@ -482,10 +480,8 @@ function orgObjectTranslations(session, index, language, { kind, what, objects: 
         return { list, warning: partial.length ? `${what} partly searched org-wide: ${partial.join('; ')}` : null };
       },
       (e) => {
-        if (e?.status === 401) {
-          translationMemory.delete(key);
-          throw e;
-        }
+        if (connectionLost(e)) translationMemory.delete(key);
+        if (e?.status === 401) throw e;
         if (!isAccessError(e)) e2.ttl = PARTIAL_TTL_MS;
         return { list: [], warning: `${what} not searched org-wide: ${plainReadError(e)}` };
       }
@@ -505,7 +501,7 @@ const flowTranslationMemory = new Map();
 /**
  * The Translations file of one language (readMetadata, one call; it also holds every custom label and report type,
  * so it is kept 5 minutes in memory, per org and language). Read by loadFlowTranslations and
- * loadHomeLinkTranslations, which share one read. Returns { xml, error, warned: Set }; a failed read is kept 5
+ * loadHomeLinkTranslations, which share one read. Returns { xml, error, warned: Set }; a refused read is kept 5
  * minutes too, so the lookups of one Check this page do not each read it again. `refresh`: read it again.
  */
 function translationsFile(session, language, refresh) {
@@ -516,10 +512,8 @@ function translationsFile(session, language, refresh) {
     entry.promise = readMetadataAll(session, 'Translations', [language]).then(
       (records) => ({ xml: records[0]?.xml || null, error: null }),
       (e) => {
-        if (e?.status === 401) {
-          flowTranslationMemory.delete(key);
-          throw e;
-        }
+        if (connectionLost(e)) flowTranslationMemory.delete(key);
+        if (e?.status === 401) throw e;
         return { xml: null, error: e };
       }
     );
