@@ -647,11 +647,11 @@ test('label in its own master language opens the label to edit the Value, not a 
   assert.ok(!buildGotoUrl(p.goto, 'en_US').masterEdit);
 });
 
-test('field section, page not readable, label matched → no extra card, label says why it is the source', () => {
+test('field section, page not readable, label matched → no extra card, label says how to check it', () => {
   const out = locate({ text: 'Demo Team', hints: sectionHints, org: orgTeam });
   assert.ok(!out.results.some((r) => r.key === 'area:fieldSection'));
   const r = out.results.find((x) => x.source === SOURCE.CUSTOM_LABEL);
-  assert.match(r.notes[0], /translated through custom labels/);
+  assert.match(r.notes[0], /This label has the header’s text/);
 });
 
 test('field section, page not readable, no label matched → the section card explains', () => {

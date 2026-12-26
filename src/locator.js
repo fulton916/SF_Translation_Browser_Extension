@@ -4305,8 +4305,8 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     demoteSameTextLabels(results, 'this tab is on the record page Salesforce provides, which shows Salesforce tab names, not custom labels.');
     defaultTab = true;
   } else if (areas.has('fieldSection') && labelHits.length) {
-    // Page metadata not readable: no extra card (it confused testers). Say why the label is the source.
-    for (const r of labelHits) r.notes = ['Dynamic Forms section headers are translated through custom labels, and this label has the header’s text.', ...(r.notes || [])];
+    // Page metadata not readable: no extra card (it confused testers). Only the text matches: say that, and how to check.
+    for (const r of labelHits) r.notes = ['This label has the header’s text. Change its translation, then reload the page: a header that uses this label shows the new text.', ...(r.notes || [])];
   } else if (areas.has('fieldSection')) {
     add({
       key: 'area:fieldSection',
