@@ -69,12 +69,12 @@ function org({ name = '', fails = () => null } = {}) {
   };
 }
 const isSoap = (url) => /\/services\/Soap\//.test(url);
-/** What each kind of failure looks like: REST 401 / SOAP HTTP 500 INVALID_SESSION_ID, no connection, server trouble. */
+/** What each kind of failure looks like: REST 401 / SOAP HTTP 500 INVALID_SESSION_ID, no connection. */
 const FAILURES = {
   'the session ended': (url) => (isSoap(url) ? soapFault('INVALID_SESSION_ID') : /userinfo/.test(url) ? { ok: false, status: 403, text: async () => 'Bad_OAuth_Token' } : rest(401, 'INVALID_SESSION_ID')),
   'no connection': () => new TypeError('Failed to fetch'),
-  'Salesforce is not available': (url) => (isSoap(url) ? soapFault('SERVER_UNAVAILABLE') : rest(503, 'SERVER_UNAVAILABLE')),
 };
+const trouble = (url) => (isSoap(url) ? soapFault('SERVER_UNAVAILABLE') : rest(503, 'SERVER_UNAVAILABLE'));
 
 beforeEach(() => {
   session = { host: `failed${++count}.my.salesforce.com`, sid: 's' };
@@ -115,6 +115,22 @@ for (const [why, fails] of Object.entries(FAILURES)) {
   }
 }
 
+for (const [what, [read, value, expected]] of Object.entries(READS)) {
+  test(`${what}: Salesforce has trouble: an empty answer is kept for a short time only`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+    org({ fails: trouble });
+    let threw = false;
+    await read().catch(() => (threw = true));
+    org();
+    if (!threw) {
+      assert.notEqual(value(await read()), expected);
+      assert.deepEqual(urls, [], 'not asked again at once');
+    }
+    t.mock.timers.tick(60_001);
+    assert.equal(value(await read()), expected);
+  });
+}
+
 test('Refresh org data and a save (forgetOrgCaches) drop every read of this org, and no other org\'s', async () => {
   const other = { host: 'another.my.salesforce.com', sid: 's' };
   org();
@@ -135,7 +151,7 @@ test('part of a read failed: this lookup gets the rest, the next one all of it',
   org();
   assert.equal((await loadDescribe(session, 'Account')).quickActions.length, 1);
 
-  org({ fails: (u) => (/userinfo|UserAppInfo/.test(u) ? rest(503, 'SERVER_UNAVAILABLE') : null) });
+  org({ fails: (u) => (/userinfo|UserAppInfo/.test(u) ? new TypeError('Failed to fetch') : null) });
   assert.equal((await loadUtilityApps(session))[0].current, false);
   org();
   assert.equal((await loadUtilityApps(session))[0].current, true);
@@ -208,6 +224,48 @@ test('org data: after a failed namespace read, what depends on it is read again 
   const next = await loadOrgData(session);
   assert.deepEqual([next.namespace, next.customLabels[0].NamespacePrefix, next.warnings], ['acme', null, []]);
   assert.equal(await loadOwnNamespace(session), 'acme');
+});
+
+test('org data: a source Salesforce has trouble with is not asked for on every lookup', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  org({ fails: (u) => (/FROM ExternalString/.test(u) ? rest(400, 'QUERY_TIMEOUT') : null) });
+  assert.equal((await loadOrgData(session)).customLabels, null);
+  org();
+  assert.match((await loadOrgData(session)).warnings[0], /^Custom labels not searched/);
+  assert.deepEqual(urls, []);
+  t.mock.timers.tick(30_001);
+  const next = await loadOrgData(session);
+  assert.deepEqual([next.customLabels, next.warnings, urls.length], [[], [], 1]);
+});
+
+test('org data: a second read that fails keeps what the first one read', async () => {
+  const labels = (u) => (/FROM ExternalString/.test(u) ? rows([{ Id: '1', Name: 'Bye', NamespacePrefix: 'acme', Value: 'Bye' }]) : null);
+  org({ fails: (u) => (/SELECT NamespacePrefix FROM Organization/.test(u) ? new TypeError('Failed to fetch') : labels(u)) });
+  await loadOrgData(session);
+  org({ fails: (u) => (/FROM ExternalString/.test(u) ? new TypeError('Failed to fetch') : null) });
+  const second = await loadOrgData(session);
+  assert.equal(second.customLabels.length, 1);
+  assert.deepEqual(second.warnings, []);
+  org();
+  assert.deepEqual((await loadOrgData(session)).customLabels, []);
+});
+
+test('org data: after a language switch, labels in the old language are not kept when the new ones cannot be read', async () => {
+  org();
+  assert.equal((await loadOrgData(session, { language: 'fr' })).objects.length, 1);
+  org({ fails: (u) => (/\/sobjects$/.test(u) ? new TypeError('Failed to fetch') : null) });
+  const de = await loadOrgData(session, { language: 'de' });
+  assert.deepEqual([de.userLanguage, de.objects], ['de', null]);
+  org();
+  assert.equal((await loadOrgData(session, { language: 'de' })).objects.length, 1);
+});
+
+test('org data: the object Ids of the paths could not be read: the paths are used, and the Ids are read later', async () => {
+  const paths = (u) => (/FROM PathAssistant$/.test(u) ? rows([{ Id: '1', SobjectType: 'Opportunity' }, { Id: '2', SobjectType: 'Demo__c' }]) : null);
+  org({ fails: (u) => (/FROM EntityDefinition/.test(u) ? new TypeError('Failed to fetch') : paths(u)) });
+  assert.deepEqual((await loadOrgData(session)).paths.map((p) => p.SobjectId), [null, null]);
+  org({ fails: (u) => (/FROM EntityDefinition/.test(u) ? rows([{ DurableId: '01I1', QualifiedApiName: 'Demo__c' }]) : paths(u)) });
+  assert.deepEqual((await loadOrgData(session)).paths.map((p) => p.SobjectId), [null, '01I1']);
 });
 
 test("org data: the user's language stays known when its own read fails again", async () => {

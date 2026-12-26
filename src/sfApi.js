@@ -45,19 +45,27 @@ export const connectionLost = (e) => sessionEnded(e) || e instanceof TypeError |
 
 /**
  * Salesforce answered that this user has nothing to read here: no such object, field or record, or no permission. It
- * would answer the same again, so the answer is kept like any other. Every other failure (the session ended, no
- * connection, a time limit, server trouble) says nothing about the org. Pure.
+ * would answer the same again, so the answer is kept like any other. Every other failure says nothing about the org. Pure.
  */
 function isAnswer(e) {
   if (!(e instanceof SfError) || sessionEnded(e) || e.code === 'QUERY_TIMEOUT') return false;
   return e.status === 400 || e.status === 404 || e.code === 'INVALID_TYPE' || /^INSUFFICIENT_ACCESS/.test(e.code || '') || isMetadataRefusal(e);
 }
 
+const TROUBLE_MS = 30 * 1000;
+
 /**
- * The one cache of org reads: a promise per key, kept `ttl` ms (5 minutes). A failed read is never kept, so the next
- * lookup tries again; `refusedTtl` keeps a rejection that is Salesforce's answer (isAnswer) that long.
- * `load(or)`: `.catch(or(x))` gives x in place of a failed read, or of one failed part of it. The result is then kept
- * only when the failure was Salesforce's answer.
+ * When a read that failed without an answer may be tried again (ms): at once when the connection or session was lost, or
+ * the read was cancelled or given up (issue #120). When Salesforce itself has trouble (a query that takes too long, HTTP
+ * 503, the API limit) after 30 s, so the lookups of one Check this page do not each wait for it.
+ */
+const retryAt = (e) => (e instanceof SfError && !sessionEnded(e) && e.status !== 408 ? Date.now() + TROUBLE_MS : 0);
+
+/**
+ * The one cache of org reads: a promise per key, kept `ttl` ms (5 minutes). A rejection is not kept, so the next lookup
+ * tries again; `refusedTtl` keeps one that Salesforce sent (its answer, or trouble) that long.
+ * `load(or)`: `.catch(or(x))` gives x in place of a failed read, or of one failed part of it. The result is then kept as
+ * usual when the failure was Salesforce's answer (isAnswer), and else only until retryAt.
  */
 function cached(cache, key, refresh, load, { ttl = CACHE_TTL_MS, refusedTtl = 0 } = {}) {
   const hit = cache.get(key);
@@ -68,13 +76,17 @@ function cached(cache, key, refresh, load, { ttl = CACHE_TTL_MS, refusedTtl = 0 
     if (cache.get(key) === entry) cache.delete(key);
   };
   const or = (none) => (e) => {
-    if (!isAnswer(e)) drop();
+    if (!isAnswer(e)) {
+      const until = retryAt(e);
+      if (until) entry.ttl = Math.min(entry.ttl, until - entry.at);
+      else drop();
+    }
     return none;
   };
   entry.promise = load(or);
   cache.set(key, entry);
   entry.promise.catch((e) => {
-    if (refusedTtl && isAnswer(e)) Object.assign(entry, { at: Date.now(), ttl: refusedTtl });
+    if (refusedTtl && (isAnswer(e) || retryAt(e))) Object.assign(entry, { at: Date.now(), ttl: refusedTtl });
     else drop();
   });
   return entry.promise;
@@ -184,6 +196,7 @@ async function sfErrorFrom(res, session) {
     code = first?.errorCode || null;
   } catch {}
   // userinfo answers an expired session with 403 and the plain text Bad_OAuth_Token (dev org, Nov 2026).
+  if (body.trim() === 'Bad_OAuth_Token') code = 'INVALID_SESSION_ID';
   if (res.status === 401 || body.trim() === 'Bad_OAuth_Token') msg = 'Session expired or API access is off for your user (needs "API Enabled"). Reload Salesforce and retry.';
   // From a site page (issue #84) reloading does not help: the session that ended is the org's, in another tab or none.
   if (session.site && (res.status === 401 || body.trim() === 'Bad_OAuth_Token')) msg = `${signInFirst(session.host)} If you are signed in, your user needs "API Enabled".`;
@@ -254,7 +267,8 @@ async function asOwnOrRead(session, rows, name = null) {
   });
 }
 
-// Each source loads independently; one failure (e.g. no Tooling access) only adds a warning.
+// Each source loads independently; one failure (e.g. no Tooling access) only adds a warning. `failed(e)`: a part of the
+// source could not be read; the rest is used, and the source is read again later (loadSources `retry`).
 const ORG_SOURCES = {
   namespace: { what: "Items with your org's own namespace", load: (s) => loadOwnNamespace(s) },
   // In an org with a namespace: the packages' record types. A describe names a record type by its DeveloperName only,
@@ -291,9 +305,9 @@ const ORG_SOURCES = {
     // ErrorDisplayField: the field the message shows under ("Top of Page" when it
     // shows at the top). A translated message is never in ErrorMessage: its object's CustomObjectTranslation has it.
     // Without that column (older API, other access): the rules without it.
-    load: (s) => {
+    load: (s, failed) => {
       const q = (cols) => queryAll(s, `SELECT Id, ValidationName, ErrorMessage, ${cols}NamespacePrefix, EntityDefinition.QualifiedApiName FROM ValidationRule WHERE Active = true`, { tooling: true });
-      return asOwnOrRead(s, q('ErrorDisplayField, ').catch((e) => (isAnswer(e) ? q('') : Promise.reject(e))), 'ValidationName');
+      return asOwnOrRead(s, q('ErrorDisplayField, ').catch((e) => (e?.status === 401 ? Promise.reject(e) : (failed(e), q('')))), 'ValidationName');
     },
   },
   // Path "Guidance for Success" (rich text HTML, one row per step) and the paths they belong to.
@@ -303,9 +317,9 @@ const ORG_SOURCES = {
   },
   paths: {
     what: 'Paths',
-    load: (s) =>
+    load: (s, failed) =>
       queryAll(s, 'SELECT Id, DeveloperName, MasterLabel, SobjectType, SobjectProcessField, RecordTypeId, IsActive FROM PathAssistant', { tooling: true }).then((paths) =>
-        withObjectIds(s, paths)
+        withObjectIds(s, paths, failed)
       ),
   },
   userLanguage: {
@@ -320,14 +334,15 @@ const ORG_SOURCES = {
 
 /**
  * A custom object's path steps name the object by its Id (EntityDefinition DurableId, 01I…), not its API
- * name (dev org, checked live). Adds SobjectId to each custom object's path; one query, none without one.
+ * name (dev org, checked live). Adds SobjectId to each custom object's path; one query, none without one. When it
+ * fails, `failed` gets the error and the paths have no Id.
  */
-export async function withObjectIds(session, paths) {
+export async function withObjectIds(session, paths, failed = () => {}) {
   const custom = [...new Set(paths.map((p) => p.SobjectType).filter((o) => /^[A-Za-z0-9_]+__c$/.test(o || '')))];
   if (!custom.length) return paths;
   const ents = await queryAll(session, `SELECT DurableId, QualifiedApiName FROM EntityDefinition WHERE QualifiedApiName IN ('${custom.join("','")}')`, {
     tooling: true,
-  }).catch((e) => (isAnswer(e) ? [] : Promise.reject(e)));
+  }).catch((e) => (failed(e), []));
   return paths.map((p) => ({ ...p, SobjectId: ents.find((e) => e.QualifiedApiName === p.SobjectType)?.DurableId || null }));
 }
 
@@ -337,21 +352,29 @@ const LANGUAGE_SOURCES = ['objects', 'tabs', 'apps'];
 // Sources read with the org's own namespace: without it they are not complete.
 const NAMESPACE_SOURCES = ['packageRecordTypes', 'customLabels', 'apps', 'validationRules'];
 
-/** Reads the sources `keys` into `org`. `org.retry`: the ones the next lookup reads again, as their read failed without an answer. */
+/**
+ * Reads the sources `keys` into `org`. `org.retry`: { source: when it may be read again } for the ones whose read failed
+ * without an answer (retryAt). A source read before that fails now keeps its data.
+ */
 async function loadSources(session, keys, org) {
-  const settled = await Promise.allSettled(keys.map((k) => ORG_SOURCES[k].load(session)));
+  const retry = { ...org.retry };
+  for (const k of keys) delete retry[k];
+  const failed = (k) => (e) => {
+    if (!isAnswer(e)) for (const x of k === 'namespace' ? [k, ...NAMESPACE_SOURCES] : [k]) retry[x] = retryAt(e);
+  };
+  const settled = await Promise.allSettled(keys.map((k) => ORG_SOURCES[k].load(session, failed(k))));
   session.signal?.throwIfAborted(); // cancelled: not a failed source, and nothing to keep
   const whats = keys.map((k) => ORG_SOURCES[k].what);
   org.warnings = (org.warnings || []).filter((w) => !whats.some((what) => w.startsWith(`${what} not searched:`)));
-  org.retry = [];
+  org.retry = retry;
   settled.forEach((r, i) => {
     const k = keys[i];
     if (r.status === 'fulfilled') org[k] = r.value;
     else {
-      org[k] = null;
       if (r.reason?.status === 401) throw r.reason;
-      if (!isAnswer(r.reason)) org.retry.push(k, ...(k === 'namespace' ? NAMESPACE_SOURCES : []));
-      org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${plainReadError(r.reason)}`);
+      failed(k)(r.reason);
+      org[k] ??= null;
+      if (org[k] == null) org.warnings.push(`${ORG_SOURCES[k].what} not searched: ${plainReadError(r.reason)}`);
     }
   });
   return org;
@@ -361,7 +384,7 @@ async function loadSources(session, keys, org) {
  * Org data, cached 5 minutes. `language`: the user's language now (loadUserLanguage). When it differs from
  * the language the cached data was read in, only the language-dependent sources are read again (dev org:
  * after a switch to French the panel said "Viewing in English" and missed "Brouillon" for 5 minutes).
- * So are the sources that failed without an answer from Salesforce (`retry`).
+ * So are the sources that failed without an answer from Salesforce, once `retry` says so.
  */
 export function loadOrgData(session, { refresh = false, language = null } = {}) {
   const hit = orgCache.get(session.host);
@@ -373,17 +396,14 @@ export function loadOrgData(session, { refresh = false, language = null } = {}) 
   return hit.promise.then((org) => {
     if (language && !org.userLanguage) org.userLanguage = language; // userinfo failed in the full load
     const switched = !!language && org.userLanguage !== language;
-    const keys = [...new Set([...org.retry, ...(switched ? LANGUAGE_SOURCES : [])])];
+    const due = Object.keys(org.retry).filter((k) => org.retry[k] <= Date.now());
+    const keys = [...new Set([...due, ...(switched ? LANGUAGE_SOURCES : [])])];
     if (!keys.length) return org;
     const now = orgCache.get(session.host);
     if (now !== hit) return now ? now.promise : loadOrgData(session, { language });
-    const known = language || org.userLanguage;
-    const promise = cached(orgCache, session.host, true, () =>
-      loadSources(session, keys, { ...org, userLanguage: known }).then((next) => {
-        next.userLanguage ||= known; // userinfo failed again
-        return next;
-      })
-    );
+    // Labels in the language before the switch are not kept when the new ones cannot be read.
+    const stale = switched ? { userLanguage: language, ...Object.fromEntries(LANGUAGE_SOURCES.map((k) => [k, null])) } : {};
+    const promise = cached(orgCache, session.host, true, () => loadSources(session, keys, { ...org, ...stale }));
     orgCache.get(session.host).at = hit.at; // the other sources keep their own expiry time
     return promise;
   });
@@ -407,7 +427,7 @@ export function setUserLanguage(session, language) {
 const pathTranslationCache = hostCache();
 const PATH_TRANSLATION_CHUNK = 100; // step Ids per query: keeps the request address short
 const PATH_TRANSLATION_PARALLEL = 3; // queries at once: an org with many steps stays under the API's concurrent limit
-const PATH_TRANSLATION_REFUSED_MS = 60 * 1000; // a refused read is kept this long, so each lookup does not repeat it
+const PATH_TRANSLATION_REFUSED_MS = 60 * 1000; // a read Salesforce refused or could not do is kept this long, so each lookup does not repeat it
 
 /**
  * The translated path guidance (Translation Workbench → Path Step Rich Text) in one language, read once per
@@ -1132,15 +1152,17 @@ export function uiLayoutLabels(layout) {
 /** The highlights panel labels in `language`, for a site page shown in another language than the admin's (issue #94). Null when not read. */
 export function loadLayoutLabelsIn(session, objectName, language, recordTypeId = null, { refresh = false } = {}) {
   const type = recordTypeId ? `&recordTypeId=${recordTypeId}` : '';
-  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, refresh, () =>
-    sfFetch(session, `/services/data/${API_VERSION}/ui-api/layout/${objectName}?formFactor=Large&layoutTypes=Compact&modes=View${type}`, { language }).then(uiLayoutLabels)
-  ).catch(() => null);
+  return cached(siteLayoutCache, `${session.host}|${language}|${objectName}${type}`, refresh, (or) =>
+    sfFetch(session, `/services/data/${API_VERSION}/ui-api/layout/${objectName}?formFactor=Large&layoutTypes=Compact&modes=View${type}`, { language }).then(uiLayoutLabels).catch(or(null))
+  );
 }
 const siteLayoutCache = hostCache();
 
 /** The codes of the languages active in Translation Workbench, [] when they cannot be read. */
 export function loadActiveLanguageCodes(session, { refresh = false } = {}) {
-  return cached(activeLanguageCache, session.host, refresh, () => queryAll(session, 'SELECT Language FROM Translation WHERE IsActive = true').then((rows) => rows.map((r) => r.Language))).catch(() => []);
+  return cached(activeLanguageCache, session.host, refresh, (or) =>
+    queryAll(session, 'SELECT Language FROM Translation WHERE IsActive = true').then((rows) => rows.map((r) => r.Language)).catch(or([]))
+  );
 }
 const activeLanguageCache = hostCache();
 
@@ -1420,7 +1442,7 @@ export function loadObjectTranslation(session, objectName, language) {
 
 /**
  * Describe + quick actions for one object. Returns null if the object is not visible (kept), or if it could not be read
- * (not kept: cancelled or given up included, issue #120).
+ * (tried again: cached).
  * Its labels are in the user's language, so the cache keeps one copy per `language`.
  */
 export function loadDescribe(session, objectName, { refresh = false, language = null } = {}) {
