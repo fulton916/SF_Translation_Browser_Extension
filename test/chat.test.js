@@ -513,3 +513,63 @@ test('issue #2: the message after a question goes to its real row, and the row c
   assert.equal(r.goto.rowCount, 7);
   assert.match(r.steps[4], /\(row 7 of 7\)/);
 });;
+
+// ---------- a conversation whose sources were not read (issue #119) ----------
+
+const NO_BOTS = 'this needs the View Setup and Configuration permission, or this org does not have the feature.';
+const NO_METADATA = 'this needs the Modify Metadata Through Metadata API Functions permission (or Modify All Data).';
+const card = (sender, o) => run('Your order 00012 ships today.', conversation('outbound', sender), { ...org, ...o }).results[0];
+const said = (r) => [r.title, r.subtitle, ...r.notes].join('\n');
+
+test('#119: bot list not read: the card names it and the permission, and says nothing about the bots', () => {
+  const r = card('SFTL Helper', { bot: null, chatBots: null, botListUnread: NO_BOTS, chatSenderIsUser: false });
+  assert.equal(r.key, 'area:conversation');
+  assert.equal(r.title, 'A message sent to the customer');
+  assert.equal(r.subtitle, 'Not a messaging component');
+  assert.equal(r.notes[0], `The bots were not read: ${NO_BOTS}`);
+  assert.match(said(r), /SFTL Helper is not a user of this org\./);
+  assert.doesNotMatch(said(r), /dialog name or message of the bot|not a bot/);
+});
+
+test("#119: the sender's bot not read: nothing is said about its dialogs", () => {
+  const r = card('SFTL Helper', { bot: null, chatBots, botUnread: NO_METADATA });
+  assert.equal(r.title, 'A message the bot SFTL Helper sent');
+  assert.equal(r.subtitle, 'Not a messaging component');
+  assert.deepEqual(r.notes, [`The bot SFTL Helper was not read: ${NO_METADATA}`]);
+});
+
+test('#119: components not read: the card names them, and says nothing about them', () => {
+  const o = { chatBots, messagingComponents: null, messagingUnread: NO_METADATA };
+  const fromBot = card('SFTL Helper', o);
+  assert.equal(fromBot.subtitle, 'Not a dialog name or message of the bot as saved');
+  assert.equal(fromBot.notes[0], `The messaging components were not read: ${NO_METADATA}`);
+  const auto = card('Support Channel', { ...o, bot: null, chatSenderIsUser: false });
+  assert.equal(auto.subtitle, 'This text could not be checked against the org');
+  assert.equal(auto.notes[0], `The messaging components were not read: ${NO_METADATA}`);
+  assert.match(auto.notes[1], /Support Channel is not a bot or a user of this org/);
+  assert.doesNotMatch(said(auto), /not a messaging component/i);
+});
+
+test('#119: a user is not said to have typed the text when the bots or the components were not read', () => {
+  for (const o of [{ chatBots, messagingComponents: null }, { chatBots: null }]) {
+    const r = card('Ana Agent', { bot: null, chatSenderIsUser: true, ...o });
+    assert.equal(r.key, 'area:conversation');
+    assert.equal(r.confidence, 'context');
+    assert.match(said(r), /were not read\./);
+    assert.match(said(r), /Ana Agent is a user of this org, so an agent may have typed/);
+  }
+});
+
+test('#119: user lookup failed: the card says so, and not that the sender is no user', () => {
+  const r = card('Ana Agent', { bot: null, chatBots, chatSenderIsUser: null, usersUnread: 'your Salesforce user has no access to it.' });
+  assert.equal(r.key, 'area:conversation');
+  assert.equal(r.notes[0], 'The users were not read: your Salesforce user has no access to it.');
+  assert.match(said(r), /Ana Agent is not a bot of this org\./);
+  assert.doesNotMatch(said(r), /a user of this org/);
+});
+
+test('#119: a message with no sender name says nothing about the sender', () => {
+  const r = card(null, { bot: null, chatBots, chatSenderIsUser: null });
+  assert.equal(r.subtitle, 'Not a messaging component');
+  assert.deepEqual(r.notes, ['An automatic message of the channel is set up in Setup → Messaging Settings → the channel.']);
+});
