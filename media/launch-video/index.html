@@ -1,0 +1,75 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><title>x</title>
+<style>
+@font-face{font-family:P;font-weight:400;src:url(/src/fonts/ibm-plex-sans-latin-400-normal.woff2)}
+@font-face{font-family:P;font-weight:600;src:url(/src/fonts/ibm-plex-sans-latin-600-normal.woff2)}
+@font-face{font-family:M;src:url(/src/fonts/ibm-plex-mono-latin-400-normal.woff2)}
+*{box-sizing:border-box}html,body{margin:0;background:#171512}
+#v{position:relative;width:1920px;height:1080px;overflow:hidden;background:#171512;color:#efe9de;font-family:P}
+#v>*{position:absolute}
+.h{font-weight:600;font-size:92px;line-height:1.08;letter-spacing:-.025em;white-space:pre-line}
+.h i{font-style:normal;color:#ff9a3c}
+#win{overflow:hidden;background:#eef0f3;border-radius:18px}
+#page{position:absolute;left:0;top:0;width:1600px;height:860px;transform-origin:0 0;background:#eef0f3;color:#1d2430;font-family:P}
+.nav{height:64px;background:#fff;border-bottom:3px solid #2f4a74;display:flex;align-items:center;gap:44px;padding:0 40px;font-size:20px;color:#4a5262}
+.nav b{font-size:24px;color:#1d2430;margin-right:12px}.nav .on{color:#2f4a74;font-weight:600}
+.rec{margin:24px 40px 0;background:#fff;border-radius:10px;padding:18px 28px;border:1px solid #d9dde4}.rec small{font-size:17px;color:#5b6474;display:block}.rec strong{font-size:32px;font-weight:600}
+.grid{margin:20px 40px;background:#fff;border:1px solid #d9dde4;border-radius:10px;padding:14px 28px;display:grid;grid-template-columns:1fr 1fr;column-gap:64px}
+.f{border-bottom:1px solid #d9dde4;height:112px;padding-top:18px}.f span{font-size:20px;color:#5b6474;position:relative;display:inline-block}.f p{margin:6px 0 0;font-size:25px;color:#1d2430}
+.f span.en{color:#1d2430}
+.ring{position:absolute;inset:-7px -12px;border:4px solid #ff9a3c;border-radius:9px;opacity:0}
+#pan{left:984px;top:0;width:850px;height:1080px;overflow:hidden}
+#panIn{position:absolute;left:5px;top:0;transform-origin:0 0}
+.snap{display:none}
+.key{font-family:P;font-weight:600;font-size:44px;background:#efe9de;color:#1f1b16;border-radius:14px;padding:12px 28px;box-shadow:0 9px 0 #a89f8f}
+#keys{display:flex;gap:22px;align-items:center;left:96px;top:236px}
+.place{width:820px;height:122px;border-radius:16px;padding:0 38px;display:flex;align-items:center;font-size:50px;font-weight:600;color:#fffdf8;letter-spacing:-.01em}
+#cur{left:0;top:0;width:52px;height:62px;filter:drop-shadow(0 4px 7px rgba(0,0,0,.45))}
+#rip{width:90px;height:90px;border-radius:50%;border:6px solid #ff9a3c}
+</style>
+<body><div id="v">
+<div id="win"><div id="page">
+<div class="nav"><b>Ventes</b><span>Accueil</span><span class="on">Comptes</span><span>Contacts</span><span>Opportunités</span><span>Rapports</span></div>
+<div class="rec"><small>Compte</small><strong>Exemple SA</strong></div>
+<div class="grid">
+<div class="f"><span>Secteur d'activité</span><p>Énergie</p></div><div class="f"><span>Téléphone</span><p>01 99 00 12 34</p></div>
+<div class="f"><span class="en" id="lab"><em style="font-style:normal">Customer Priority</em><u class="ring"></u></span><p>Élevée</p></div><div class="f"><span>Site Web</span><p>www.example.com</p></div>
+<div class="f"><span>Employés</span><p>250</p></div><div class="f"><span class="en" id="l2">SLA Expiration Date<u class="ring"></u></span><p>31/03/2027</p></div>
+<div class="f"><span class="en" id="l3">Upsell Opportunity<u class="ring"></u></span><p>Peut-être</p></div><div class="f"></div>
+</div></div></div>
+<div id="hA1" class="h" style="left:96px;top:92px">The page is in French.</div>
+<div id="hA2" class="h" style="left:96px;top:192px"><i>This label isn’t.</i></div>
+<div id="hB" class="h" style="left:96px;top:330px;width:760px">Salesforce keeps translations
+in <i>5 places.</i></div>
+<div id="hB2" class="h" style="left:96px;top:690px">Which one?</div>
+<div id="places"></div>
+<div id="hC1" class="h" style="left:96px;top:92px">Point at it. Press</div>
+<div id="keys"><span class="key">Alt</span><span class="key">Shift</span><span class="key">T</span></div>
+<div id="hC2" class="h" style="left:96px;top:92px">Found it, with
+<i>the exact steps.</i></div>
+<div id="hD" class="h" style="left:96px;top:92px">Then fix it
+<i>right there.</i></div>
+<div id="hE" class="h" style="left:96px;top:92px">Or check
+<i>the whole page.</i></div>
+<div id="pan"><div id="panIn"></div></div>
+<div id="fin" style="left:0;width:1920px;top:318px;text-align:center">
+<div class="h" id="f1" style="font-size:132px">SF Translation Locator</div>
+<div id="f2" style="font-size:50px;margin-top:26px;color:#efe9de">Point at any Salesforce text. See where its translation lives.</div>
+<div id="f3" style="margin-top:66px;font-size:34px"><span style="display:inline-block;background:#ff9a3c;color:#3a1d00;font-weight:600;padding:18px 34px;border-radius:12px">Chrome extension</span><div style="font-family:M;font-size:32px;margin-top:34px;color:#b0a698">github.com/fulton916/SF_Translation_Browser_Extension</div></div>
+</div>
+<div id="rip"></div>
+<svg id="cur" viewBox="0 0 26 31"><path d="M2 1 L2 25 L8 19.5 L12 29 L16.5 27 L12.5 18 L21 17.5 Z" fill="#1f1b16" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
+</div>
+<script src="data.js"></script>
+<script>
+// Stub of the extension API: the real src/content.js draws the panel, this answers its messages.
+let listener, saved=false;
+const lang={code:'fr',name:'French'};
+const editor=()=>({languages:[lang],items:[{target:{kind:'field'},max:40,values:{fr:saved?'Priorité client':null}}]});
+let holdSave=null;
+window.chrome={runtime:{id:'x',lastError:null,getManifest:()=>({version:'0.3.102'}),onMessage:{addListener:f=>listener=f},
+ sendMessage(m,cb){ if(m.type==='sftl:workbenchEdit'&&m.op==='load')return cb(editor());
+  if(m.type==='sftl:workbenchEdit'&&m.op==='save'){holdSave=()=>{saved=true;cb({readBack:true,saved:'Priorité client',editor:editor()})};return}
+  if(m.type==='sftl:pending')return cb(null); if(m.type==='sftl:fonts')return cb({fonts:[]}); }}};
+</script>
+<script src="/src/pointerTarget.js"></script><script src="/src/waitUntil.js"></script><script src="/src/renameRow.js"></script><script src="/src/pageTexts.js"></script><script src="/src/panelText.js"></script><script src="/src/content.js"></script>
+<script src="anim.js"></script></body></html>
