@@ -13,7 +13,7 @@ import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
 import { scopeItems } from './accessScope.js';
 import { plainReadError } from './readErrors.js';
-import { ITEM_TYPES, cardHeadline, masterItems, toCsv } from './report.js';
+import { ITEM_TYPES, cardHeadline, masterItems, textLanguage, toCsv } from './report.js';
 import { ReportRows, reportTexts } from './reportRows.js';
 import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
@@ -71,6 +71,24 @@ function el(tag, cls, text) {
   return e;
 }
 
+/** Sets `lang` and `dir` on an element that holds text in the language `code`, and returns it. */
+function inLanguage(e, code) {
+  if (code) Object.assign(e, textLanguage(code));
+  return e;
+}
+
+/** Says `text` to screen readers. Each message is its own node, so one that follows at once does not replace it. */
+function announce(text) {
+  const d = el('div', null, text);
+  $('announce').append(d);
+  setTimeout(() => d.remove(), 10_000);
+}
+
+/** Sets a live region's text only when it changes, so a screen reader does not read the same line again. */
+function setLive(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
 function notice(level, text) {
   $('notices').append(el('div', `notice ${level}`, text));
 }
@@ -92,7 +110,12 @@ async function reading(work) {
   let over = false;
   const started = Date.now();
   let text = '';
-  const show = () => over || ($('status').textContent = text ? `${text} (${duration(Date.now() - started)})` : '');
+  // The time passed is outside the status's live region: a screen reader would read it every second.
+  const show = () => {
+    if (over) return;
+    setLive('status', text);
+    $('elapsed').textContent = text ? `(${duration(Date.now() - started)})` : '';
+  };
   const clock = setInterval(show, 1000);
   $('cancel').disabled = false;
   $('cancel').hidden = false;
@@ -103,6 +126,7 @@ async function reading(work) {
   } finally {
     over = true;
     clearInterval(clock);
+    $('elapsed').textContent = '';
     mine.abort(); // after an error, the reads still going on stop too
     $('cancel').hidden = true;
   }
@@ -515,7 +539,7 @@ function renderRows() {
         typeCell(i),
         el('td', null, i.objectLabel || ''),
         el('td', 'api', i.name),
-        el('td', 'master', i.master),
+        inLanguage(el('td', 'master', i.master), i.goto?.masterLanguage || report.orgDefault),
         translationCell(i, names)
       );
       if (withChange) tr.append(el('td', CHANGE_CLASS[i.change] || null, i.change || ''));
@@ -541,7 +565,7 @@ function renderRows() {
 
 /** How many rows match the filter, and how many of them are missing. */
 function showCount({ count, missing }) {
-  $('shown').textContent = `${count} ${count === 1 ? 'row' : 'rows'}${missing && missing < count ? `, ${missing} missing` : ''}`;
+  setLive('shown', `${count} ${count === 1 ? 'row' : 'rows'}${missing && missing < count ? `, ${missing} missing` : ''}`);
 }
 
 /** The Go to translation cell (Open translation once the row is translated). */
@@ -561,7 +585,8 @@ function goCell(i) {
  */
 function translationCell(i, names) {
   if (i.translated) {
-    const td = el('td', 'master', i.translation);
+    const td = el('td', 'master');
+    td.append(inLanguage(el('div', null, i.translation), i.language));
     if (i.saved) {
       const b = el('span', 'badge ok', 'Saved');
       b.title = 'Saved from this report and read back from Salesforce';
@@ -584,7 +609,7 @@ function translationCell(i, names) {
   }
   const key = rowKey(i);
   const td = el('td', 'edit');
-  const box = el('textarea');
+  const box = inLanguage(el('textarea'), i.language);
   box.rows = 1;
   // No maxLength: it would cut pasted text without a word. Over the limit, Save turns off and the row says why.
   box.placeholder = 'Missing: type the translation';
@@ -607,6 +632,7 @@ function translationCell(i, names) {
     count.classList.toggle('over', over);
     if (!busy) save.disabled = over;
     if (over) {
+      if (typed && msg.textContent !== tooLongMessage(target)) announce(tooLongMessage(target));
       msg.textContent = tooLongMessage(target);
       msg.classList.add('error');
     } else if (typed && msg.textContent === tooLongMessage(target)) {
@@ -692,10 +718,13 @@ function saveRow(item, target, value) {
   const key = rowKey(item);
   if (rowStates.get(key) && rowStates.get(key).state !== 'error') return;
   const bad = checkValue(target, value);
+  // The row is drawn again on each step, so its message is read out from the page's own live region.
+  const what = `${languageName(target.language) || target.language} translation of ${item.name}`;
   const setState = (state, text) => {
     if (state) rowStates.set(key, { state, text });
     else rowStates.delete(key);
     redrawRow(key);
+    if (state) announce(`${what}: ${text}`);
   };
   const rowOnPage = () => [...$('rows').children].find((r) => r.dataset.key === key);
   if (bad) {
@@ -718,6 +747,7 @@ function saveRow(item, target, value) {
     .then(({ saved, existing }) => {
       drafts.delete(key);
       rowStates.delete(key);
+      announce(`Saved: ${what}`);
       if (forReport === report) applySaved(new Map([[key, { value: saved, existing }]]));
       imported?.rowSaved.add(key); // an import saved after this keeps the row's text
       log('info', `Report: saved ${target.language} translation of ${item.type} ${item.name}`, { type: item.type, name: item.name, lang: target.language, length: value.length });
@@ -725,6 +755,7 @@ function saveRow(item, target, value) {
     })
     .catch((e) => {
       rowStates.set(key, { state: 'error', text: e.message || String(e) });
+      announce(`Not saved: ${what}: ${e.message || e}`);
       log('error', `Report: save failed: ${e.message || e}`, { type: item.type, name: item.name, lang: target.language, code: e.code || null });
     })
     .finally(() => {
@@ -848,6 +879,7 @@ async function readImport(file) {
     $('import-status').textContent = '';
     showImport();
     $('import').hidden = false;
+    announce($('import-summary').textContent);
     $('import').scrollIntoView({ block: 'nearest' });
     const c = countStatuses(imported.rows);
     log('info', `Report import: ${imported.records.length} rows with a translation (${c.new} new, ${c.changed} changed, ${c.same} same, ${c.skipped} skipped), ${read.empty} empty`, { encoding });
@@ -891,7 +923,7 @@ function showImport() {
     ...page.map((r) => {
       const tr = el('tr');
       const res = imported.results?.get(r.row);
-      const tl = el('td', 'master');
+      const tl = inLanguage(el('td', 'master'), r.language);
       if (r.status === STATUS.CHANGED) tl.append(el('span', 'was', r.old));
       tl.append(document.createTextNode(r.translation));
       const savedText = res?.signedOut ? 'Saved, not checked: the session ended' : 'Saved';

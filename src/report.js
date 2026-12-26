@@ -14,6 +14,17 @@ import { TextList, placeByRank } from './textRanks.js';
  * translation). `rows`: Translation records { Language, IsActive } (dev org: fr, de active; en_US default).
  * Returns [{ code, name }] sorted by name.
  */
+// Salesforce codes that differ from the language tags a browser knows.
+const LANG_TAGS = { iw: 'he', in: 'id', ji: 'yi' };
+const RTL_LANGUAGES = new Set(['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'dv', 'sd', 'ug']);
+
+/** The `lang` and `dir` of text in a Salesforce language, for spellcheck, screen readers and right-to-left layout. */
+export function textLanguage(code) {
+  const [base, ...rest] = String(code || '').split('_');
+  const tag = LANG_TAGS[base] || base;
+  return { lang: [tag, ...rest].join('-'), dir: RTL_LANGUAGES.has(tag) ? 'rtl' : 'ltr' };
+}
+
 export function activeLanguages(rows, orgDefault) {
   const seen = new Set();
   const out = [];
