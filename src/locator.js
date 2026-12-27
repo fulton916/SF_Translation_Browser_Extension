@@ -2454,6 +2454,7 @@ function unreadMetricResult(tile) {
       'The Pipeline Inspection metric names could not be read.',
       `See the metric's name in Setup → Pipeline Inspection Setup → Define How Metrics Are Grouped → Edit → ${tile}.`,
       'A name an admin gave it is translated in Setup → Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration (column "Pipeline Inspection Metric Custom Label").',
+      'A metric with no name of its own has no row there: give it one first with Edit Metric.',
     ],
     url: SETUP.pipelineInspection,
     notes: [],
@@ -2475,7 +2476,7 @@ function unreadForecastCategoryResult(org, tile, value) {
     steps: [
       "The Opportunity's Forecast Category values could not be read.",
       ...steps,
-      `Object: Opportunity, field: Forecast Category, the value with API name "${value}"`,
+      `Object: Opportunity, field: Forecast Category, the value with API name "${value}" (the row shows its label, "${value}" unless an admin changed it)`,
     ],
     url: SETUP.workbench,
     notes: [],
@@ -3835,7 +3836,9 @@ function addPipelineResults(areas, results, add, hints = {}, needle = '', org = 
   // metric stays possible, so the tile is Salesforce text only as context and the renamed metrics are listed.
   const unresolved = translations ? [] : renamed;
   const renamedElsewhere = unresolved.length > 0;
-  const r = standardTextResult('pipelineInspection', areas.has('pipelineStatus') || orgName || renamedElsewhere ? 'context' : 'confirmed');
+  // Metric names not read (issue #128): a tile's text may be a name an admin gave it.
+  const namesUnread = areas.has('pipelineMetric') && !Array.isArray(org.pipelineMetrics);
+  const r = standardTextResult('pipelineInspection', areas.has('pipelineStatus') || orgName || renamedElsewhere || namesUnread ? 'context' : 'confirmed');
   if (areas.has('pipelineStatus')) {
     r.notes = ['"items" and "Filtered by" are Salesforce text. The filter names after them are field labels and values from your org.'];
   }
@@ -3844,6 +3847,7 @@ function addPipelineResults(areas, results, add, hints = {}, needle = '', org = 
   if (areas.has('pipelineMetric') && !(Array.isArray(org.pipelineMetrics) && !org.pipelineMetrics.length)) {
     r.notes = ['A metric name an admin set in Pipeline Inspection Setup → Define How Metrics Are Grouped is translated in Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration (column "Pipeline Inspection Metric Custom Label"). Salesforce\'s own metric names are not listed there.'];
   }
+  if (namesUnread) r.notes = ['The Pipeline Inspection metric names could not be read.', ...(r.notes || [])];
   add(r);
   for (const m of unresolved) {
     const mr = pipelineMetricResult(org, m);

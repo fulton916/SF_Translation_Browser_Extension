@@ -13,6 +13,8 @@ const org = {
   userLanguage: 'en_US',
   defaultLanguage: 'en_US',
   labelTranslations: [],
+  // Metric names read: one renamed metric, not the text of any tile below.
+  pipelineMetrics: [{ Id: '0ZZ000000000999', DeveloperName: 'Example_Other', MasterLabel: 'Example Other Metric', Language: 'en_US', Metric: 'MostLikely' }],
   objects: [{ name: 'Opportunity', label: 'Opportunity', labelPlural: 'Opportunities', custom: false }],
   tabs: [{ Name: 'standard-Opportunity', Label: 'Opportunities', IsCustom: false, SobjectName: 'Opportunity' }],
   apps: [],
@@ -314,6 +316,12 @@ test('#128: metric names not read: the card names them and says nothing about a 
   assert.equal(r.source, SOURCE.CONTEXT);
   assert.equal(r.steps[0], 'The Pipeline Inspection metric names could not be read.');
   assert.doesNotMatch(JSON.stringify(r), /none yet|own name|Until then/);
+});
+
+test('#128: metric names not read: a tile with no marker is not confirmed Salesforce text', () => {
+  const r = locate({ text: 'Example Open Deals', org: { ...org, pipelineMetrics: null }, describes: [opp], hints: kpi }).results[0];
+  assert.equal(r.confidence, 'context');
+  assert.equal(r.notes[0], 'The Pipeline Inspection metric names could not be read.');
 });
 
 test('#128: Forecast Category values not read: Commit, Best Case and Open Pipeline stay translatable', () => {
