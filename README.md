@@ -82,7 +82,8 @@ Edition org by giving a Minimum Access user one permission at a time (December 2
     translator for the target language).
   - Rename Tabs and Labels, and custom label translations: **Customize Application**.
   - Data Translation (record data): **Manage Translation** and **Create Documents** to export and import
-    the translation files. Turning data translation on for a field needs **Customize Application** and
+    the translation files. Finding a record's text needs **Read** access on its object (e.g.
+    Product2). Turning data translation on for a field needs **Customize Application** and
     **Modify All Data**.
 
 ## Reading the panel
