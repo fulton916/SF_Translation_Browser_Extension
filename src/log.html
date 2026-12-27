@@ -25,6 +25,7 @@
     .lvl { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; }
     .lvl.error { color: var(--risk); background: var(--risk-bg); } .lvl.warn { color: var(--warn); background: var(--warn-bg); } .lvl.info { color: var(--good); background: var(--good-bg); }
     .time, .where, .page { color: var(--muted); font-size: 12px; }
+    .page { overflow-wrap: anywhere; }
     .msg { flex: 1 1 300px; overflow-wrap: anywhere; }
     pre { margin: 6px 0 0; padding: 6px 8px; background: var(--bg); border-radius: 4px; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
     .status { color: var(--good); min-height: 1em; }
@@ -33,9 +34,10 @@
 <body>
   <main>
     <h1>Test log</h1>
-    <p class="sub">Lookups, Go to translation, and auto-fill steps, newest first. Kept on this computer only (last 500 entries). No session IDs or query strings are stored.</p>
+    <p class="sub">Lookups, Go to translation, and auto-fill steps, newest first. Kept on this computer only (last 500 entries). No session IDs or query strings are stored. The log can hold record data: for a GitHub issue or another public place, use <b>Copy for a public issue</b>.</p>
     <div class="bar">
-      <button id="copy" class="primary" title="Copy as text to paste into a chat or ticket">Copy all</button>
+      <button id="copy" class="primary" title="Copy every entry as text to paste into a private chat or ticket">Copy all</button>
+      <button id="copy-public" title="Copy without looked-up text, record titles and Ids, names, email addresses or web addresses">Copy for a public issue</button>
       <button id="download" title="Save as a JSON file">Download</button>
       <button id="clear" title="Delete every entry">Clear</button>
       <label><input type="checkbox" id="only-problems"> Errors and warnings only</label>
