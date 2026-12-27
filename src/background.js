@@ -652,7 +652,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     ? []
     : (
         await Promise.all(
-          objects.map((o) => loadDataTranslation(session, org, o, rec && rec[1] === o ? rec[2] : null).catch(() => null))
+          objects.map((o) => loadDataTranslation(session, org, o, rec && rec[1] === o ? rec[2] : null))
         )
       ).filter(Boolean);
   // Label translations are searched per lookup (too many to cache in big orgs).
@@ -661,7 +661,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const needle = needleWith();
   const labelIds = (org.customLabels || []).filter((l) => matchType(needle, l.Value)).map((l) => l.Id);
   let labelTranslations = null;
-  const warnings = [...(org.warnings || [])];
+  const warnings = [...(org.warnings || []), ...dataTranslations.map((d) => d.warning).filter(Boolean)];
   if (org.customLabels) {
     labelTranslations = await loadLabelTranslations(session, pageText(text, [org, describes]), labelIds).catch((e) => {
       warnings.push(`Custom label translations not searched: ${plainReadError(e)}`);

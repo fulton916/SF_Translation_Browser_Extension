@@ -500,24 +500,36 @@ export async function loadLabelTranslations(session, text, labelIds = []) {
 /**
  * Data Translation for one record. The feature creates a "<Object>DataTranslation" object
  * (e.g. Product2DataTranslation) once it is enabled; its text fields are the translatable ones.
- * Returns null when the object has no data translation in this org.
+ * Returns null when the object has no data translation in this org. A read that fails gives `warning` (issue #132), and
+ * `rowsUnread` when the record's translations are not known; only an ended session throws.
  */
 export async function loadDataTranslation(session, org, objectName, recordId) {
   const dtObject = `${objectName}DataTranslation`;
   if (!(org.objects || []).some((o) => o.name === dtObject)) return null;
   const base = `/services/data/${API_VERSION}/sobjects`;
-  const dt = await sfFetch(session, `${base}/${dtObject}/describe`);
+  const out = { object: objectName, dtObject, fields: [], recordId: null, parent: null, rows: [] };
+  // Read access on the object is what shows its DataTranslation object to a user (tested on the dev org, December 2026).
+  // One record's NOT_FOUND says the record is gone or not shared, not that the object is closed to the user.
+  const unread = (e, oneRecord = false) => {
+    if (sessionEnded(e)) throw e;
+    const refused = /^(INSUFFICIENT_ACCESS|INVALID_TYPE|NOT_FOUND)/.test(e?.code || '') && !(oneRecord && e.code === 'NOT_FOUND');
+    // Of two failed reads, the one that names a permission is kept.
+    if (refused || !out.warning) out.warning = `Data Translation for ${objectName} not read: ${refused ? `this needs Read access on ${objectName}.` : plainReadError(e)}`;
+    return null;
+  };
+  const dt = await sfFetch(session, `${base}/${dtObject}/describe`).catch((e) => unread(e));
+  if (!dt) return out;
   const SYSTEM = /^(Id|ParentId|Language|IsOutOfDate|IsDeleted|OwnerId|CreatedDate|CreatedById|LastModifiedDate|LastModifiedById|SystemModstamp)$/;
-  const fields = dt.fields.filter((f) => !SYSTEM.test(f.name) && ['string', 'textarea', 'url'].includes(f.type)).map((f) => ({ name: f.name, label: f.label }));
-  const out = { object: objectName, dtObject, fields, recordId: null, parent: null, rows: [] };
+  out.fields = dt.fields.filter((f) => !SYSTEM.test(f.name) && ['string', 'textarea', 'url'].includes(f.type)).map((f) => ({ name: f.name, label: f.label }));
+  const { fields } = out;
   if (!fields.length || !/^[a-zA-Z0-9]{15,18}$/.test(recordId || '')) return out;
   const names = fields.map((f) => f.name);
   const hasLanguage = dt.fields.some((f) => f.name === 'Language');
   const [parent, rows] = await Promise.all([
-    sfFetch(session, `${base}/${objectName}/${recordId}?fields=${names.join(',')}`).catch(() => null),
-    queryAll(session, `SELECT Id, ${hasLanguage ? 'Language, ' : ''}${names.join(', ')} FROM ${dtObject} WHERE ParentId = '${recordId}'`).catch(() => []),
+    sfFetch(session, `${base}/${objectName}/${recordId}?fields=${names.join(',')}`).catch((e) => unread(e, true)),
+    queryAll(session, `SELECT Id, ${hasLanguage ? 'Language, ' : ''}${names.join(', ')} FROM ${dtObject} WHERE ParentId = '${recordId}'`).catch((e) => unread(e)),
   ]);
-  return { ...out, recordId, parent, rows };
+  return { ...out, recordId, parent, rows: rows || [], ...(rows ? {} : { rowsUnread: true }) };
 }
 
 const flexiCache = hostCache();

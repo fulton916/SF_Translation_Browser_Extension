@@ -1087,7 +1087,8 @@ const DATA_TRANSLATION_FIELDS = { Product2: ['Name', 'Description'], ProductCate
 function dataResult(org, dt, f, confidence, row) {
   const notes = [];
   if (row?.Language) notes.push(`Matched the existing ${languageName(row.Language)} translation.`);
-  if (dt.recordId) {
+  if (dt.rowsUnread) notes.push('The translations of this record were not read.');
+  else if (dt.recordId) {
     const langs = [...new Set(dt.rows.map((r) => r.Language).filter(Boolean))];
     notes.push(langs.length ? `This record is translated into: ${langs.map(languageName).join(', ')}.` : 'This record has no translations yet.');
   }
