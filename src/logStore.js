@@ -4,6 +4,11 @@
 // Local activity/error log for testing. Stored in chrome.storage.local only; never sent anywhere.
 // All writes go through the background service worker so entries are never lost to races.
 
+import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
+import { MESSAGES as LANGUAGE_MESSAGES } from './myLanguage.js';
+import { READ_MESSAGES } from './readErrors.js';
+import { WORKBENCH_MESSAGES } from './sfApi.js';
+
 export const LOG_KEY = 'sftl:log';
 export const LOG_MAX = 500;
 const LEVELS = new Set(['error', 'warn', 'info']);
@@ -119,6 +124,9 @@ const KEPT_MESSAGES = [
   `${LANG} is not an active language here\\. Pick one, then Save\\.`,
   `Language ${LANG} is not available on this page\\. Pick it manually\\.`,
   'Opened the Translations tab\\. Add or edit the row for your language, then Save\\.',
+  'Your text is in the (?:Plural|Singular) name \\(marked\\)\\. Fill in the other name, check the gender and other choices, then Save\\.',
+  'No "Translations" tab on this record page\\. An admin adds it in Lightning App Builder\\. Or use Workbench Export/Import \\(Data\\)\\.',
+  'This record page did not finish loading, so its Translations tab was not found\\. Reload the page, then click its Translations tab\\.',
 ].map((s) => new RegExp(`^${s}$`));
 
 /** Messages with a name or a text in them: rebuilt without it. [pattern, what is kept] */
@@ -133,11 +141,18 @@ const REBUILT_MESSAGES = [
   [/^Found [\s\S]*\(marked\)/, () => `Found the row ${OUT} (marked).`],
   [/^Filters are set\. /, (m) => (/ was not found; scroll to it\./.test(m.input) ? 'Filters are set. The row was not found.' : 'Filters are set. Pick the row in the list.')],
   [/^Could not find the "[\s\S]*" (row|field)/, (m) => `Could not find the ${OUT} ${m[1]}.`],
+  [/^Your text is in "[\s\S]*" \(marked\)/, () => `Your text is in ${OUT} (marked).`],
+  [/^This (bot|bot template|bot block) has one language, so it has no Dialog Translations tab yet\./, (m) => `This ${m[1]} has one language, so it has no Dialog Translations tab yet.`],
+  [/ is the primary language of this (bot|bot template|bot block): /, (m) => `The picked language is the primary language of this ${m[1]}.`],
+  [/^The Dialog Translations tab is open, but row (\d+) is not there\./, (m) => `The Dialog Translations tab is open, but row ${m[1]} is not there.`],
   [
-    /^(Stopped|Auto-fill stopped|Go to translation failed|Go to translation|Workbench save failed|Workbench Remove failed|Report: save failed|Report import|Report scope|Report compare: (?:earlier runs not read|unused lists not removed|run not kept)|The list could not be kept for a new tab|Experience Cloud sites|Clear menus|Create selection menu|Create element menu|Label (?:load|save|remove) failed|(?:load|save|remove|reread|switch|back) failed): ([\s\S]*)$/,
+    /^(Stopped|Auto-fill stopped|Go to translation failed|Go to translation|Workbench save failed|Workbench Remove failed|Report: save failed|Could not read the tabs of this record page|Report import|Report scope|Report compare: (?:earlier runs not read|unused lists not removed|run not kept)|The list could not be kept for a new tab|Experience Cloud sites|Clear menus|Create selection menu|Create element menu|Label (?:load|save|remove) failed|(?:load|save|remove|reread|switch|back) failed): ([\s\S]*)$/,
     (m) => `${m[1]}: ${publicError(m[2])}`,
   ],
 ];
+
+// The extension's own error sentences: fixed words, kept whole.
+const FIXED_ERRORS = [LABEL_MESSAGES, LANGUAGE_MESSAGES, READ_MESSAGES, WORKBENCH_MESSAGES].flatMap((m) => Object.values(m));
 
 // Error words that are the browser's or this extension's own, and Salesforce's error codes.
 const SAFE_ERRORS = new RegExp(
@@ -151,6 +166,24 @@ const SAFE_ERRORS = new RegExp(
     'page did not finish loading',
     'No direct page for this result',
     'No Translate page for this translation',
+    'No Salesforce session found in this tab',
+    'Could not find an API session',
+    'This site belongs to another org',
+    'Sign in to the org in this Chrome first',
+    'Salesforce did not answer within \\d+(?:\\.\\d+)? (?:seconds|minutes)',
+    'Salesforce did not answer the save',
+    'Salesforce refused the save',
+    'This (?:kind of translation|row) cannot be saved from the (?:panel|report)',
+    'This (?:prompt|bot|messaging component|report type|flow) text cannot be saved',
+    'There is no translation to remove',
+    'Pick a language',
+    'Unexpected (?:custom label Id|translation Id|object|field|description|version|step|steps|label|name|text|constant|lookup filter message|name form|flow)\\b',
+    'Saved, but the read-back did not return it',
+    'Saved, but Salesforce shows no name yet',
+    'The retrieved (?:file is not a zip file|zip file is damaged)',
+    'Salesforce left (?:it|them|that language|those languages) out of the (?:translation )?files it sent',
+    'each has a version newer than its active one',
+    'the active version was not read',
     'is not listed on the Override page',
     "is not in this org's list",
     'this needs the (?:Modify Metadata Through Metadata API Functions|View Setup and Configuration|View All Data|Customize Application) permission',
@@ -163,8 +196,31 @@ const SAFE_ERRORS = new RegExp(
 );
 
 function publicError(text) {
-  const kept = [...new Set(String(text).match(SAFE_ERRORS) || [])];
+  const s = String(text);
+  if (FIXED_ERRORS.includes(s)) return s;
+  const kept = [...new Set([...FIXED_ERRORS.filter((f) => s.includes(f)), ...(s.match(SAFE_ERRORS) || [])])];
   return kept.length ? `${kept.join(', ')} ${OUT}` : OUT;
+}
+
+// What the report's warnings start with (reportApi.js). The rest of that part can name the org's own items.
+const REPORT_PARTS = [
+  'Custom labels', 'Object names', 'Tabs', 'Validation messages', "Items with your org's own namespace", 'Field labels', 'Record types',
+  'Global value set values', 'Global value sets', 'Quick actions', 'Buttons and links', 'Layout sections', 'Flow text',
+  'Renamed standard objects and fields', 'App names', 'Timeline names', 'Identity verification fields', 'Product specification types',
+  'Explanation message templates', 'Field set labels', 'Record alert categories and templates', 'Workflow task subjects',
+  'Data connector texts', 'Pipeline Inspection metric names', 'Report type texts', 'Report types', 'In-App Guidance texts',
+  'In-App Guidance prompts', 'Home page custom links', 'Global quick actions', 'Web tabs', 'Values of global value sets',
+  'Values of standard value sets', 'Standard picklist values', 'Bot and messaging component text', 'Bot text', 'Master texts',
+  'Languages no longer active',
+];
+
+/** "Flow text of My_Flow not checked: <reason>" → "Flow text not checked: <reason, without names>". */
+function publicWarning(warning) {
+  const s = String(warning);
+  const part = REPORT_PARTS.find((p) => s.startsWith(p));
+  if (!part) return OUT;
+  const m = / not (checked|read)\b[^:]*: ([\s\S]*)$/.exec(s);
+  return m ? `${part} not ${m[1]}: ${publicError(m[2])}` : `${part} ${OUT}`;
 }
 
 function publicMessage({ message = '', where, level }) {
@@ -203,8 +259,9 @@ function publicPage(page) {
     .join('/');
 }
 
-const STANDARD_TAG = /^(?:lightning|records|record_flexipage|force|one|lst|flexipage|runtime|forcegenerated|flowruntime|laf|slds|emailui|builder_)/;
-const STANDARD_AURA = /^(?:runtime_|force|flexipage|flowruntime|lst|one|ui|slds|emailui|records|lightning)/;
+// Salesforce's namespaces, each up to its boundary: "onespan-card" and "uiacmeCard" are not "one" and "ui".
+const STANDARD_TAG = /^(?:(?:lightning|records|record_flexipage|force|forcegenerated|one|lst|flexipage|flowruntime|laf|slds|emailui)-|(?:runtime|builder)_[a-z0-9_]+-)[a-z0-9-]+$/;
+const STANDARD_AURA = /^(?:(?:force(?:Chatter)?|flexipage|flowruntime|lst|one|ui|slds|emailui|records|lightning)[A-Z]|runtime_[a-z]+_)[A-Za-z0-9_]*$/;
 
 /**
  * Plain HTML and Salesforce's own components are kept; a custom component's tag names the org's own code. A tag
@@ -213,7 +270,7 @@ const STANDARD_AURA = /^(?:runtime_|force|flexipage|flowruntime|lst|one|ui|slds|
 function publicTag(tag) {
   const generated = /^(forcegenerated-[a-z]+)_/.exec(tag)?.[1];
   if (generated) return generated;
-  const standard = tag.includes('-') ? STANDARD_TAG.test(tag) && /^(?:record_)?[a-z0-9-]+$/.test(tag) : /^[a-z][a-z0-9]*$/.test(tag);
+  const standard = tag.includes('-') ? STANDARD_TAG.test(tag) : /^[a-z][a-z0-9]*$/.test(tag);
   return standard ? tag : 'custom-element';
 }
 
@@ -231,13 +288,13 @@ function publicPath(path) {
   return out;
 }
 
-/** Stored details (a JSON string): numbers, yes/no, codes and page markers. A cut-off string cannot be read: nothing. */
+/** Stored details (a JSON string): numbers, yes/no, codes and page markers. A cut-off string cannot be read: it says so. */
 function publicDetails(details) {
   let d;
   try {
     d = JSON.parse(details);
   } catch {
-    return null;
+    return `${OUT}: too long to read`;
   }
   if (!d || typeof d !== 'object') return null;
   const out = {};
@@ -262,6 +319,7 @@ function publicDetails(details) {
   if (Array.isArray(d.top)) out.top = d.top.map((t) => String(t).split(' | ').slice(0, 2).join(' | '));
   if (d.path) out.path = publicPath(d.path);
   if (d.hints) out.path = publicPath(pathDetails(d.hints));
+  if (Array.isArray(d.warnings)) out.warnings = d.warnings.map(publicWarning);
   if (typeof d.file === 'string') out.file = d.file.split('/').pop();
   return Object.keys(out).length ? JSON.stringify(out) : null;
 }

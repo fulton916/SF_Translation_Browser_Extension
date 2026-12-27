@@ -40,7 +40,7 @@ body:
       description: |
         Click the extension's toolbar icon. In the menu, choose **Test log**, then click **Copy for a public issue** and paste here.
         This repository is public. That copy leaves out looked-up text, record titles and Ids, names, email addresses and web addresses.
-        Do not paste **Copy all** or a downloaded log here: they hold record data.
+        Do not paste **Copy all**, a downloaded log or the panel's **Report a problem** text here: they hold record data.
       render: text
   - type: textarea
     id: screenshots

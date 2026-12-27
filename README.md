@@ -391,7 +391,8 @@ Only the language changes, not the locale (date and number formats).
 In the panel, click **Report a problem**. A report of the lookup is copied. Paste it into an email or chat
 to the person who sent you the extension, and add a sentence about what was wrong. Or open the test log
 (toolbar icon → **Test log**, or **Test log** at the bottom of the panel), click **Copy all**, and send that.
-**Copy all** and **Download** hold record data, looked-up text and page addresses: do not paste them in public places.
+The **Report a problem** text, **Copy all** and **Download** hold record data, looked-up text and page addresses: do
+not paste them in public places.
 For a public place, such as a GitHub issue, use **Copy for a public issue**.
 
 ## How it works
@@ -653,7 +654,8 @@ Get the code: on GitHub click **Code → Download ZIP**, or run
 `git clone https://github.com/fulton916/SF_Translation_Browser_Extension.git`.
 Bugs and test findings: open a [new issue](https://github.com/fulton916/SF_Translation_Browser_Extension/issues/new/choose)
 (**Bug report** or **Test finding**) and paste the test log. Labels: `bug`, `test-finding`, `enhancement`.
-The repository is public: paste what **Test log → Copy for a public issue** copies, never **Copy all** or a downloaded log.
+The repository is public: paste what **Test log → Copy for a public issue** copies, never **Copy all**, a downloaded log or
+the **Report a problem** text.
 
 Needs Node.js 22 or newer (the version CI uses). No dependencies to install.
 

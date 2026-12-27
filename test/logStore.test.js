@@ -3,6 +3,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { READ_MESSAGES } from '../src/readErrors.js';
+import { WORKBENCH_MESSAGES } from '../src/sfApi.js';
 import { sanitize, makeEntry, addEntry, getEntries, clearEntries, formatEntries, pathDetails, publicEntry, formatPublicEntries, LOG_KEY, LOG_MAX } from '../src/logStore.js';
 
 function fakeStorage() {
@@ -185,7 +187,44 @@ test('formatPublicEntries names itself a public copy, holds no org data, and tak
   const txt = formatPublicEntries([cut], '0.1.0');
   assert.match(txt, /^SF Translation Locator log v0\.1\.0 \(1 entries\) \(public copy\)\nLeft out: /);
   assert.match(txt, /No text found under the right-click/);
-  assert.ok(!txt.includes('details:'));
+  assert.match(txt, /details: \[left out\]: too long to read/);
   assertClean(txt);
   assert.match(formatPublicEntries([], '0.1.0'), /\(0 entries\) \(public copy\)\nLeft out: /);
+});
+
+test('a package namespace that starts like a Salesforce one is left out of the element path', () => {
+  const out = publicEntry(stored({ details: { path: pathDetails({
+    tags: ['onespan-sign-card', 'forceacme-card', 'one-record-home-flexipage2', 'runtime_sales_activities-timeline'],
+    auraClasses: ['uiacmeCard', 'onespanCard', 'oneContent', 'runtime_sales_pathassistantPathAssistantInfo'],
+  }) } }));
+  assert.deepEqual(JSON.parse(out.details).path, {
+    tags: 'custom-element < custom-element < one-record-home-flexipage2 < runtime_sales_activities-timeline',
+    aura: 'oneContent < runtime_sales_pathassistantPathAssistantInfo',
+  });
+});
+
+test("the extension's own error sentences and toasts stay readable", () => {
+  const message = (m) => publicEntry(stored({ where: 'auto-fill', message: m })).message;
+  assert.equal(message(`Stopped: ${WORKBENCH_MESSAGES.notFound}`), `Stopped: ${WORKBENCH_MESSAGES.notFound}`);
+  assert.equal(message('Salesforce did not answer within 30 seconds'), 'Salesforce did not answer within 30 seconds [left out]');
+  assert.match(message('No Salesforce session found in this tab. Log in, reload the page, and try again.'), /^No Salesforce session found in this tab/);
+  const toast = 'Your text is in the Plural name (marked). Fill in the other name, check the gender and other choices, then Save.';
+  assert.equal(message(toast), toast);
+  assert.equal(message(`Your text is in "${TITLE}" (marked). Check its gender and other choices, then Save.`), 'Your text is in [left out] (marked).');
+});
+
+test("a report's warnings say which part was not checked, without the org's names", () => {
+  const out = publicEntry(stored({ level: 'warn', where: 'report', details: { seconds: 6, warnings: [
+    `Flow text of ${TITLE} not checked: each has a version newer than its active one.`,
+    `Custom labels not checked: ${READ_MESSAGES.noAccess}`,
+    `Report types ${TITLE} not checked: Salesforce left it out of the translation files it sent.`,
+    `${TITLE} is something new`,
+  ] } }));
+  assert.deepEqual(JSON.parse(out.details).warnings, [
+    'Flow text not checked: each has a version newer than its active one [left out]',
+    `Custom labels not checked: ${READ_MESSAGES.noAccess}`,
+    'Report types not checked: Salesforce left it out of the translation files it sent [left out]',
+    '[left out]',
+  ]);
+  assertClean(out.details);
 });
