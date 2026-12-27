@@ -92,9 +92,11 @@ test('a failed readMetadata of the layouts comes back in plain words', async () 
   await assert.rejects(loadWorkbenchEditor(session, SECTION), (e) => e instanceof SfError && e.status === 500 && e.message === 'An unexpected error occurred.');
 });
 
-test('an expired session during the layout read stays a 401 with the message Salesforce sent; a lost reply is passed on as the same error', async () => {
-  org({ soap: () => soapFault(401, 'INVALID_SESSION_ID', 'Invalid Session ID found in SessionHeader') });
-  await assert.rejects(loadWorkbenchEditor(session, SECTION), (e) => e.status === 401 && e.message === 'Invalid Session ID found in SessionHeader');
+test('an expired session during the layout read (HTTP 500 fault) is a 401 that says so, on load and on save; a lost reply is passed on as the same error', async () => {
+  org({ soap: () => soapFault(500, 'INVALID_SESSION_ID', 'INVALID_SESSION_ID: Invalid Session ID found in SessionHeader: Illegal Session') });
+  const ended = (e) => e.status === 401 && e.code === 'INVALID_SESSION_ID' && /^Session expired .* Sign in to Salesforce again/.test(e.message);
+  await assert.rejects(loadWorkbenchEditor(session, SECTION), ended);
+  await assert.rejects(saveWorkbenchEdit(session, FIELD, 'fr', 'Couleur'), ended);
 
   const lost = new TypeError('Failed to fetch');
   org({

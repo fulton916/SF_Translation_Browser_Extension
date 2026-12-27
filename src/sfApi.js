@@ -34,7 +34,7 @@ export class SfError extends Error {
   }
 }
 
-/** The org session ended. REST answers 401; a SOAP call answers HTTP 500 with the fault INVALID_SESSION_ID. Pure. */
+/** The org session ended. REST answers 401; a SOAP call answers HTTP 500 with the fault INVALID_SESSION_ID, which soapCall turns into a 401. Pure. */
 export const sessionEnded = (e) => e?.status === 401 || e?.code === 'INVALID_SESSION_ID';
 
 /**
@@ -197,11 +197,16 @@ async function sfErrorFrom(res, session) {
   } catch {}
   // userinfo answers an expired session with 403 and the plain text Bad_OAuth_Token (dev org, Nov 2026).
   if (body.trim() === 'Bad_OAuth_Token') code = 'INVALID_SESSION_ID';
-  if (res.status === 401 || body.trim() === 'Bad_OAuth_Token') msg = 'Session expired or API access is off for your user (needs "API Enabled"). Reload Salesforce and retry.';
-  // From a site page (issue #84) reloading does not help: the session that ended is the org's, in another tab or none.
-  if (session.site && (res.status === 401 || body.trim() === 'Bad_OAuth_Token')) msg = `${signInFirst(session.host)} If you are signed in, your user needs "API Enabled".`;
+  if (res.status === 401 || body.trim() === 'Bad_OAuth_Token') msg = expiredMessage(session);
   return new SfError(res.status, String(msg).slice(0, 300), code);
 }
+
+/** What an ended session reads as, for REST and SOAP alike. */
+const expiredMessage = (session) =>
+  // From a site page (issue #84) reloading does not help: the session that ended is the org's, in another tab or none.
+  session.site
+    ? `${signInFirst(session.host)} If you are signed in, your user needs "API Enabled".`
+    : 'Session expired or API access is off for your user (needs "API Enabled"). Sign in to Salesforce again and retry.';
 
 /**
  * The object a TabDefinition row's tab shows, or null for a tab of no object (web, Visualforce, Lightning
@@ -1241,7 +1246,12 @@ async function sendSoap(session, kind, header, body) {
     return [r, await r.text()];
   });
   // faultcode "sf:INSUFFICIENT_ACCESS" → code INSUFFICIENT_ACCESS, as REST replies name it.
-  if (!res.ok) throw new SfError(res.status, (xmlValue(text, 'faultstring') || text).slice(0, 300), (xmlValue(text, 'faultcode') || '').replace(/^\w+:/, '') || null);
+  if (!res.ok) {
+    const code = (xmlValue(text, 'faultcode') || '').replace(/^\w+:/, '') || null;
+    // An ended session comes as HTTP 500 (issue #130): a 401 like REST's, so every `status === 401` check sees it.
+    if (code === 'INVALID_SESSION_ID') throw new SfError(401, expiredMessage(session), code);
+    throw new SfError(res.status, (xmlValue(text, 'faultstring') || text).slice(0, 300), code);
+  }
   return text;
 }
 

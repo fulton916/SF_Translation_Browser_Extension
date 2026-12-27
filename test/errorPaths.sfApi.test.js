@@ -128,7 +128,7 @@ test('sfFetch: an ended session says to sign in to the org on a site page, and t
     for (const [status, body] of [[401, '[{"message":"Session expired or invalid","errorCode":"INVALID_SESSION_ID"}]'], [403, 'Bad_OAuth_Token']]) {
       globalThis.fetch = async () => ({ ok: false, status, text: async () => body });
       await assert.rejects(sfFetch({ host: SITE_ORG, sid: 'x', site: true }, '/x'), { message: new RegExp(`^Sign in to the org in this Chrome first: open https://${SITE_ORG}`) });
-      await assert.rejects(sfFetch({ host: SITE_ORG, sid: 'x' }, '/x'), { message: /Reload Salesforce and retry/ });
+      await assert.rejects(sfFetch({ host: SITE_ORG, sid: 'x' }, '/x'), { message: /Sign in to Salesforce again and retry/ });
     }
   } finally {
     globalThis.fetch = real;
