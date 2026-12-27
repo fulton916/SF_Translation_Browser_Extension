@@ -391,7 +391,9 @@ Only the language changes, not the locale (date and number formats).
 In the panel, click **Report a problem**. A report of the lookup is copied. Paste it into an email or chat
 to the person who sent you the extension, and add a sentence about what was wrong. Or open the test log
 (toolbar icon → **Test log**, or **Test log** at the bottom of the panel), click **Copy all**, and send that.
-Do not paste logs in public places: they contain field names and page addresses.
+The **Report a problem** text, **Copy all** and **Download** hold record data, looked-up text and page addresses: do
+not paste them in public places.
+For a public place, such as a GitHub issue, use **Copy for a public issue**.
 
 ## How it works
 
@@ -534,8 +536,13 @@ auto-fill runs, it keeps going, and retries a failed step when you come back.
 Click the extension's icon in the toolbar and choose **Test log** (or use **Test log** at the bottom of the panel) to open the log.
 It records each lookup, its top results and the page element behind it (tags, component names, dialog title), each Go to translation, every auto-fill step and message,
 and all errors with details. It updates live while you test. **Copy all** gives plain text to send
-to the person who sent you the extension. **Download** saves JSON. Stored only in this browser (last 500 entries);
-session IDs and URL query strings are removed before saving.
+to the person who sent you the extension. **Download** saves JSON. Both hold every entry, also with **Errors and
+warnings only** ticked. Stored only in this browser (last 500 entries); session IDs and URL query strings are removed
+before saving.
+
+**Copy for a public issue** gives the same entries without org data: looked-up text, record titles and Ids, names,
+email addresses and web addresses are left out. It keeps only the extension's own messages, counts, language codes,
+Salesforce error codes, standard object names, page markers and code line numbers. Anything else reads `[left out]`.
 
 ## Roadmap
 
@@ -647,7 +654,8 @@ Get the code: on GitHub click **Code → Download ZIP**, or run
 `git clone https://github.com/fulton916/SF_Translation_Browser_Extension.git`.
 Bugs and test findings: open a [new issue](https://github.com/fulton916/SF_Translation_Browser_Extension/issues/new/choose)
 (**Bug report** or **Test finding**) and paste the test log. Labels: `bug`, `test-finding`, `enhancement`.
-The repository is public, and test logs contain org details (field names, page addresses): remove those before you paste.
+The repository is public: paste what **Test log → Copy for a public issue** copies, never **Copy all**, a downloaded log or
+the **Report a problem** text.
 
 Needs Node.js 22 or newer (the version CI uses). No dependencies to install.
 
@@ -659,7 +667,7 @@ Tests run on every push and pull request (GitHub Actions). They cover:
 
 - `test/locator.test.js`: matching and classification in `src/locator.js`, using fake org data and cases found while testing.
 - `test/sfApi.test.js`: the per-lookup custom label translation query.
-- `test/logStore.test.js`: the test log (redaction, size cap, export).
+- `test/logStore.test.js`: the test log (redaction, size cap, export, the public copy).
 - `test/pipeline.test.js`: Pipeline Inspection.
 - The other files in `test/`: mostly one test per finding from test runs in a large test sandbox and a Developer Edition org,
   including dialog picklists, the utility bar, the Files upload area, the Alt+Shift+T pointer logic in
