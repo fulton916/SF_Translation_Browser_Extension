@@ -50,6 +50,12 @@ test('a failure that is not about access keeps its own message', async () => {
   assert.equal(dt.warning, 'Data Translation for Product2 not read: refused');
 });
 
+test('a record that is not found is not blamed on access; a named permission is kept over another failure', async () => {
+  assert.equal((await load({ parent: refused(404, 'NOT_FOUND') })).warning, 'Data Translation for Product2 not read: refused');
+  const both = await load({ parent: refused(403, 'INSUFFICIENT_ACCESS'), rows: refused(403, 'REQUEST_LIMIT_EXCEEDED') });
+  assert.equal(both.warning, NEEDS);
+});
+
 test('401 is thrown from each read', async () => {
   for (const part of ['describe', 'parent', 'rows']) {
     await assert.rejects(load({ [part]: refused(401, 'INVALID_SESSION_ID') }), { status: 401 }, part);

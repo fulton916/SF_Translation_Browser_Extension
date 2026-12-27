@@ -509,13 +509,15 @@ export async function loadDataTranslation(session, org, objectName, recordId) {
   const base = `/services/data/${API_VERSION}/sobjects`;
   const out = { object: objectName, dtObject, fields: [], recordId: null, parent: null, rows: [] };
   // Read access on the object is what shows its DataTranslation object to a user (tested on the dev org, December 2026).
-  const unread = (e) => {
+  // One record's NOT_FOUND says the record is gone or not shared, not that the object is closed to the user.
+  const unread = (e, oneRecord = false) => {
     if (sessionEnded(e)) throw e;
-    const refused = /^(INSUFFICIENT_ACCESS|INVALID_TYPE|NOT_FOUND)/.test(e?.code || '');
-    out.warning = `Data Translation for ${objectName} not read: ${refused ? `this needs Read access on ${objectName}.` : plainReadError(e)}`;
+    const refused = /^(INSUFFICIENT_ACCESS|INVALID_TYPE|NOT_FOUND)/.test(e?.code || '') && !(oneRecord && e.code === 'NOT_FOUND');
+    // Of two failed reads, the one that names a permission is kept.
+    if (refused || !out.warning) out.warning = `Data Translation for ${objectName} not read: ${refused ? `this needs Read access on ${objectName}.` : plainReadError(e)}`;
     return null;
   };
-  const dt = await sfFetch(session, `${base}/${dtObject}/describe`).catch(unread);
+  const dt = await sfFetch(session, `${base}/${dtObject}/describe`).catch((e) => unread(e));
   if (!dt) return out;
   const SYSTEM = /^(Id|ParentId|Language|IsOutOfDate|IsDeleted|OwnerId|CreatedDate|CreatedById|LastModifiedDate|LastModifiedById|SystemModstamp)$/;
   out.fields = dt.fields.filter((f) => !SYSTEM.test(f.name) && ['string', 'textarea', 'url'].includes(f.type)).map((f) => ({ name: f.name, label: f.label }));
@@ -524,8 +526,8 @@ export async function loadDataTranslation(session, org, objectName, recordId) {
   const names = fields.map((f) => f.name);
   const hasLanguage = dt.fields.some((f) => f.name === 'Language');
   const [parent, rows] = await Promise.all([
-    sfFetch(session, `${base}/${objectName}/${recordId}?fields=${names.join(',')}`).catch(unread),
-    queryAll(session, `SELECT Id, ${hasLanguage ? 'Language, ' : ''}${names.join(', ')} FROM ${dtObject} WHERE ParentId = '${recordId}'`).catch(unread),
+    sfFetch(session, `${base}/${objectName}/${recordId}?fields=${names.join(',')}`).catch((e) => unread(e, true)),
+    queryAll(session, `SELECT Id, ${hasLanguage ? 'Language, ' : ''}${names.join(', ')} FROM ${dtObject} WHERE ParentId = '${recordId}'`).catch((e) => unread(e)),
   ]);
   return { ...out, recordId, parent, rows: rows || [], ...(rows ? {} : { rowsUnread: true }) };
 }
