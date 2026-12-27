@@ -4,7 +4,7 @@
 import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
-import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
+import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, dropCount, pageText, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
 import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, withDataConnectorTranslations } from './dataConnectors.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, loadHomeLinkTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
@@ -656,13 +656,14 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         )
       ).filter(Boolean);
   // Label translations are searched per lookup (too many to cache in big orgs).
-  const needle = normalize(text);
+  // The text as compared with what is read so far; `needleWith` also looks at data read later (locator.js pageText).
+  const needleWith = (source) => normalize(pageText(text, [org, describes, source]));
+  const needle = needleWith();
   const labelIds = (org.customLabels || []).filter((l) => matchType(needle, l.Value)).map((l) => l.Id);
   let labelTranslations = null;
   const warnings = [...(org.warnings || [])];
   if (org.customLabels) {
-    // Drop a card's record count ("Demo Gadgets (0)"), as normalize() does.
-    labelTranslations = await loadLabelTranslations(session, text.replace(/\s*\(\d+\+?\)\s*$/, ''), labelIds).catch((e) => {
+    labelTranslations = await loadLabelTranslations(session, pageText(text, [org, describes]), labelIds).catch((e) => {
       warnings.push(`Custom label translations not searched: ${plainReadError(e)}`);
       return null;
     });
@@ -724,7 +725,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   const liveDescribes = describes.filter(Boolean);
   // Reports, dashboards and the report type picker (#138): the report or dashboard the page marker names.
-  const analytics = hints?.analytics?.part ? await loadAnalytics(session, hints.analytics, needle, org, refresh, warnings) : null;
+  const analytics = hints?.analytics?.part ? await loadAnalytics(session, hints.analytics, text, org, refresh, warnings) : null;
   // A report column that is a field ("Amount"): the field's own label, in any language (the describe names it).
   if (analytics?.field) {
     const [o, f] = analytics.field.split('.');
@@ -835,7 +836,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
         const bars = [];
         for (const app of apps.slice(0, 8)) {
           bars.push(await loadUtilityBar(session, app, { refresh }).catch(() => null));
-          if (findUtilityItem(bars, needle, hints.componentIds || [])) break;
+          if (findUtilityItem(bars, needleWith(bars), hints.componentIds || [])) break;
         }
         return bars.filter(Boolean);
       })
@@ -980,7 +981,8 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // Viewing another language: a renamed metric's tile shows its translation (Translation Workbench), which
   // PipelineInspMetricConfig never holds. Read it only when the org has a renamed metric.
   let pipelineMetricTranslations = null;
-  const isMasterLabel = (pipelineMetrics || []).some((m) => m.MasterLabel && normalize(m.MasterLabel) === needle);
+  const metricNeedle = needleWith(pipelineMetrics);
+  const isMasterLabel = (pipelineMetrics || []).some((m) => m.MasterLabel && normalize(m.MasterLabel) === metricNeedle);
   if (pipelineMetrics?.length && !isMasterLabel && org.userLanguage && org.defaultLanguage && org.userLanguage !== org.defaultLanguage) {
     pipelineMetricTranslations = await loadPipelineMetricTranslations(session, org.userLanguage, { refresh }).catch((e) => {
       warnings.push(`Pipeline Inspection metric translations not read: ${plainReadError(e)}`);
@@ -1037,7 +1039,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // A matched category or template: its translations' aspects (label, subject…) are named only in the Translations
   // file, read for the languages it has a translation in (one retrieve, kept 5 minutes).
   // A failed retrieve (no Metadata API access) is kept 5 minutes, so lookups do not wait on it each time.
-  const alertLanguages = recordAlerts ? recordAlertLanguagesToRead(recordAlertHits(recordAlerts, needle), org.userLanguage) : [];
+  const alertLanguages = recordAlerts ? recordAlertLanguagesToRead(recordAlertHits(recordAlerts, needleWith(recordAlerts)), org.userLanguage) : [];
   if (alertLanguages.length && !(Date.now() - (alertFieldsUnread.get(session.host) || 0) < 300000)) {
     const byLanguage = await loadRecordAlertFields(session, recordAlerts, alertLanguages, { refresh }).catch((e) => {
       keepUnread(alertFieldsUnread, session.host, e);
@@ -1054,7 +1056,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // answers with an empty list, kept 5 minutes. Not warned here: on an unrelated page a failed read only means no card.
   if (orgWide && needle) {
     let dataConnectors = await loadDataConnectors(session, { refresh }).catch(() => null);
-    const hits = dataConnectors?.items.length ? dataConnectorHits(dataConnectors, needle, { contains: isConnectorSetupPage(urls) }) : [];
+    const hits = dataConnectors?.items.length ? dataConnectorHits(dataConnectors, needleWith(dataConnectors), { contains: isConnectorSetupPage(urls) }) : [];
     // A matched text: which text a translation is, and which languages translate it, are named only in the
     // connector's file (one retrieve of the org's own connectors, kept 5 minutes). A failed retrieve (no Metadata API
     // access) is kept 5 minutes, so lookups do not wait on it each time.
@@ -1085,17 +1087,18 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       // subject in its assignee's language, whatever the viewer's (issue #20): every active language is searched,
       // whenever no master subject matches. The reads run at the same time.
       const viewingOther = !!org.userLanguage && !!org.defaultLanguage && org.userLanguage !== org.defaultLanguage;
-      const isMasterSection = (orgIndex.layouts || []).some((l) => [...l.sections, ...(l.standardSections || [])].some((s) => normalize(s) === needle));
-      const isMasterFieldSet = (orgIndex.fieldSets || []).some((f) => normalize(f.label) === needle);
-      const isMasterReason = (orgIndex.sharingReasons || []).some((s) => normalize(s.label) === needle);
-      const isMasterTask = (orgIndex.workflowTasks || []).some((w) => normalize(w.subject) === needle);
+      const master = needleWith(orgIndex);
+      const isMasterSection = (orgIndex.layouts || []).some((l) => [...l.sections, ...(l.standardSections || [])].some((s) => normalize(s) === master));
+      const isMasterFieldSet = (orgIndex.fieldSets || []).some((f) => normalize(f.label) === master);
+      const isMasterReason = (orgIndex.sharingReasons || []).some((s) => normalize(s.label) === master);
+      const isMasterTask = (orgIndex.workflowTasks || []).some((w) => normalize(w.subject) === master);
       // A Classic home page custom link shows its translation on the Home tab (issue #23): read from the language's
       // Translations file (shared with the flows' translations) when the org has one and no master label matches.
       // Only for the text of a link on a Classic page (the file is large in a big org): a Links component shows on
       // the Home tab, and in the sidebar of every Classic page when the org shows custom sidebar components there.
       const classicLink = (hints?.tags || []).includes('a') && (urls || []).some((u) => /^https:\/\/[^/]+\.my\.salesforce\.com\//.test(u || '') && !/\/lightning\//.test(u));
       const homeLinks = classicLink ? (orgIndex.buttons || []).filter((b) => b.object === HOME_PAGE_OBJECT && !b.namespace) : [];
-      const isMasterButton = (orgIndex.buttons || []).some((b) => normalize(b.label) === needle);
+      const isMasterButton = (orgIndex.buttons || []).some((b) => normalize(b.label) === master);
       const none = Promise.resolve({ list: null, warning: null });
       const [sectionTr, fieldSetTr, reasonTr, taskTr, homeTr] = await Promise.all([
         orgIndex.layouts && !isMasterSection && viewingOther
@@ -1153,7 +1156,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
  * field; relationship: the lookup's relationship name when the column shows a related record's field. unread: why
  * the report or dashboard could not be read (the card then names the Workbench page without the row).
  */
-async function loadAnalytics(session, a, needle, org, refresh, warnings) {
+async function loadAnalytics(session, a, text, org, refresh, warnings) {
   const out = { report: null, dashboard: null, reportType: null, reportTypes: null, folder: null, field: null, relationship: null, unread: null };
   const fail = (what) => (e) => {
     warnings.push(`${what} not read: ${plainReadError(e)}`);
@@ -1171,10 +1174,13 @@ async function loadAnalytics(session, a, needle, org, refresh, warnings) {
   if (a.part === 'reportType' && out.report?.reportType) out.reportType = await withMaster(out.report.reportType);
   // The picker row is the label; the line above the report name ends with it ("Report: Opportunities") when the
   // report itself could not be read.
-  const byLabel = a.part === 'reportTypeRow' ? (t) => normalize(t.label) === needle : a.part === 'reportType' && !out.report ? (t) => needle.endsWith(normalize(t.label)) : null;
-  if (byLabel && needle) {
+  const byLabel = a.part === 'reportTypeRow' ? (t, key) => normalize(t.label) === key : a.part === 'reportType' && !out.report ? (t, key) => key.endsWith(normalize(t.label)) : null;
+  if (byLabel && normalize(text)) {
     const types = await loadReportTypes(session, org.userLanguage, { refresh }).catch(fail('Report types'));
-    const hits = (types || []).filter((t) => normalize(t.label) && byLabel(t));
+    const found = (key) => (types || []).filter((t) => normalize(t.label) && byLabel(t, key));
+    // A report type whose label ends in a number in brackets first, then the text without a count.
+    let hits = found(normalize(text));
+    if (!hits.length) hits = found(normalize(dropCount(text)));
     // The longest label that ends the line: "Opportunities with Products", not "Products".
     const top = Math.max(0, ...hits.map((t) => normalize(t.label).length));
     if (types) out.reportTypes = await Promise.all(hits.filter((t) => normalize(t.label).length === top).map(withMaster));

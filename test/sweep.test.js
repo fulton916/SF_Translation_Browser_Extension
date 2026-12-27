@@ -5,7 +5,7 @@
 // in the shape Salesforce returns, and made-up names, texts and Ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { locate, normalize, pathStepMatch, SOURCE } from '../src/locator.js';
+import { locate, normalize, dropCount, pathStepMatch, SOURCE } from '../src/locator.js';
 
 const lbl = (Id, Name, Value, NamespacePrefix = null) => ({ Id, Name, MasterLabel: Name, NamespacePrefix, Value, Language: 'en_US' });
 
@@ -132,9 +132,9 @@ test('M-05: pointing at a field label confirms the field and demotes same-text c
 });
 
 test('M-07: a record count "(n)" after a card title is ignored', () => {
-  assert.equal(normalize('Demo Gadgets (0)'), 'demo gadgets');
-  assert.equal(normalize('Cases (10+)'), 'cases');
-  assert.equal(normalize('Step (1) of 3'), 'step (1) of 3');
+  assert.equal(dropCount('Demo Gadgets (0)'), 'Demo Gadgets');
+  assert.equal(dropCount('Cases (10+):'), 'Cases:');
+  assert.equal(dropCount('Step (1) of 3'), 'Step (1) of 3');
   const r = run('Demo Gadgets (0)').results[0];
   assert.equal(r.key, 'label:101S00000000005');
   assert.equal(r.confidence, 'exact');

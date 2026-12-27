@@ -168,7 +168,6 @@ function normalizeText(s) {
     .trim()
     .replace(/^[*\s]+/, '') // required-field asterisk
     .replace(/[\s:*]+$/, '') // trailing colon / asterisk
-    .replace(/\s*\(\d+\+?\)$/, '') // record count on a card title: "Demo Gadgets (0)", "Cases (10+)"
     .toLowerCase();
 }
 
@@ -181,7 +180,7 @@ let kept = new Map();
 let keptBefore = new Map();
 let keptChars = 0;
 
-/** A text as it is compared: one form for case, width, spaces, and the marks and counts a page puts around a label. */
+/** A text as it is compared: one form for case, width, spaces, and the marks around a label (counts: pageText). */
 export function normalize(s) {
   const text = String(s ?? '');
   const known = kept.get(text) ?? keptBefore.get(text);
@@ -196,6 +195,30 @@ export function normalize(s) {
   kept.set(text, out);
   keptChars += chars;
   return out;
+}
+
+/** A page text without the count a page puts after a card title: "Demo Gadgets (0)", "Cases (10+)". */
+export function dropCount(text) {
+  return String(text ?? '').replace(/\s*[(（][\d０-９]+[+＋]?[)）](?=[\s:*：＊\u200B-\u200D\uFEFF]*$)/, '');
+}
+
+/**
+ * The text to look up. A number in brackets at its end is a list count, unless a text of the org ends with it too
+ * ("Revenue (2024)" is not "Revenue (2023)", issue #127). `sources` is the org data: any nesting of arrays and objects.
+ */
+export function pageText(text, sources) {
+  const bare = dropCount(text);
+  if (bare === String(text ?? '')) return text;
+  const whole = normalize(text);
+  const seen = new Set();
+  const has = (v) => {
+    // Rich text (path guidance, prompts) is compared line by line, as it is matched.
+    if (typeof v === 'string') return /[)）]/.test(v) && (/[<\n]/.test(v) ? htmlLines(v) : [v]).some((line) => normalize(line) === whole);
+    if (!v || typeof v !== 'object' || seen.has(v)) return false;
+    seen.add(v);
+    return (v instanceof Map || v instanceof Set ? [...v.values()] : Object.values(v)).some(has);
+  };
+  return has(sources) ? text : bare;
 }
 
 /** Returns 'exact', 'partial' or null. `needle` must already be normalized. */
@@ -298,7 +321,7 @@ export function contextObjects(urls, hints = {}) {
  */
 const DATA_CLOUD = /__(dlm|dll|dmo)$/;
 export function objectFromTitle(title, objects = []) {
-  const words = (s) => normalize(s).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+  const words = (s) => normalize(dropCount(s)).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
   const has = (text, n) => wordContains(text, n);
   const parts = String(title ?? '').normalize('NFKC').split(':');
   const whole = ` ${words(parts.join(' '))} `;
@@ -4118,6 +4141,7 @@ function addRecordValueResults(org, d, f, results, add) {
 }
 
 export function locate({ text, hints = {}, org = {}, describes = [], dataTranslations = [], record = null, pageUrls = [], pageComponent = null, listObject = null }) {
+  text = pageText(text, [org, describes, dataTranslations, pageComponent]);
   const needle = normalize(text);
   const results = [];
   const add = (r) => r && results.push(r);
