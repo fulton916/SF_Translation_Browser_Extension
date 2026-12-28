@@ -50,7 +50,11 @@ globalThis.sftlPageTexts = (() => {
     return false;
   }
 
-  /** Lowercase, spaces collapsed, no record count "(3)" and no trailing colon: how texts are de-duplicated. */
+  /**
+   * Lowercase, spaces collapsed, no trailing colon: how texts are de-duplicated. A number in brackets at the end stays:
+   * "Tier (1)" and "Tier (2)" can be two labels (issue #188). background.js knows the org's texts, and counts a
+   * list's "Contacts (3)" and "Contacts" as one text (pageCheck.js mergeCounted).
+   */
   function textKey(t) {
     return String(t || '')
       .normalize('NFKC')
@@ -58,7 +62,6 @@ globalThis.sftlPageTexts = (() => {
       .trim()
       .replace(/^[*\s]+/, '')
       .replace(/[\s:*]+$/, '')
-      .replace(/\s*\(\d+\+?\)$/, '')
       .toLowerCase();
   }
 

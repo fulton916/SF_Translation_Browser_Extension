@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { READ_MESSAGES } from '../src/readErrors.js';
 import { WORKBENCH_MESSAGES } from '../src/sfApi.js';
-import { sanitize, makeEntry, addEntry, getEntries, clearEntries, formatEntries, pathDetails, publicEntry, formatPublicEntries, LOG_KEY, LOG_MAX } from '../src/logStore.js';
+import { sanitize, makeEntry, addEntry, getEntries, clearEntries, formatEntries, pathDetails, publicEntry, formatPublicEntries, publicCopy, PUBLIC_COPY_MAX, LOG_KEY, LOG_MAX } from '../src/logStore.js';
 
 function fakeStorage() {
   const data = {};
@@ -190,6 +190,35 @@ test('formatPublicEntries names itself a public copy, holds no org data, and tak
   assert.match(txt, /details: \[left out\]: too long to read/);
   assertClean(txt);
   assert.match(formatPublicEntries([], '0.1.0'), /\(0 entries\) \(public copy\)\nLeft out: /);
+});
+
+test('a full log of 500 long entries: the public copy fits in a GitHub issue and says how many were left out (#192)', () => {
+  const GITHUB_MAX = 65536;
+  const long = Array.from({ length: LOG_MAX }, (_, i) =>
+    makeEntry({ level: 'warn', where: 'check-page', message: `Checked ${i} of 500 texts in 9.5 s`, page: '/lightning/r/Account/001A000001abcdeAAA/view', details: { counts: { ok: i }, objects: Array.from({ length: 120 }, (_, n) => `Object${'x'.repeat(20)}${n}`) }, stack: 'Error: x\n    at a (chrome-extension://abc/src/background.js:1:1)' }, Date.UTC(2026, 0, 1) + i * 1000)
+  );
+  assert.ok(formatEntries(long).length > GITHUB_MAX, 'the test log is longer than GitHub takes');
+  const { text, shown, total } = publicCopy(long, '0.1.0');
+  assert.ok(text.length <= PUBLIC_COPY_MAX && PUBLIC_COPY_MAX < GITHUB_MAX - 10000, `${text.length} characters, with room for the rest of the template`);
+  assert.equal(total, LOG_MAX);
+  assert.ok(shown > 0 && shown < total);
+  const lines = text.split('\n');
+  assert.equal(lines[0], 'SF Translation Locator log v0.1.0 (500 entries) (public copy)');
+  assert.equal(lines[2], `Too long for one GitHub issue, so the ${total - shown} oldest of the 500 entries are left out too: these are the newest ${shown}.`);
+  // The newest entries, oldest first, the last one whole.
+  const kept = lines.filter((l) => /^2026-/.test(l));
+  assert.equal(kept.length, shown);
+  assert.match(kept.at(-1), /Checked 499 of 500/);
+  assert.match(kept[0], new RegExp(`Checked ${total - shown} of 500`));
+  // One more entry would not fit.
+  assert.ok(publicCopy(long.slice(total - shown - 1), '0.1.0').shown === shown);
+  assert.equal(formatPublicEntries(long, '0.1.0'), text);
+  // A log that fits is whole, with no such line; "Copy all" stays complete.
+  const few = publicCopy(long.slice(0, 20), '0.1.0');
+  assert.deepEqual([few.shown, few.total, /Too long/.test(few.text)], [20, 20, false]);
+  assert.equal(formatEntries(long).split('\n').filter((l) => /^2026-/.test(l)).length, LOG_MAX);
+  // Even a tiny limit keeps the heading and says what is left out.
+  assert.deepEqual([publicCopy(long, '0.1.0', 10).shown, /the 500 oldest of the 500/.test(publicCopy(long, '0.1.0', 10).text)], [0, true]);
 });
 
 test('a package namespace that starts like a Salesforce one is left out of the element path', () => {

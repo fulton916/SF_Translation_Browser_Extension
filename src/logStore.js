@@ -351,21 +351,50 @@ export function publicEntry(e) {
   return out;
 }
 
-/** The "Copy for a public issue" text: every entry, with no org data. */
-export function formatPublicEntries(entries, version = '') {
-  const [head, ...rest] = formatEntries(entries.map(publicEntry), version).split('\n');
-  return [`${head} (public copy)`, 'Left out: looked-up text, record titles and Ids, names, email addresses, web addresses.', ...rest].join('\n');
+/**
+ * The longest "Copy for a public issue" text, in characters (issue #192). GitHub refuses an issue over 65,536
+ * characters: the rest is room for the other fields of the issue template.
+ */
+export const PUBLIC_COPY_MAX = 50_000;
+
+/**
+ * The "Copy for a public issue" text, with no org data: { text, shown, total }. Every entry when they fit in
+ * `max` characters; else the newest that fit, oldest first, and a line that says how many were left out.
+ */
+export function publicCopy(entries, version = '', max = PUBLIC_COPY_MAX) {
+  const total = entries.length;
+  const lines = entries.map((e) => entryText(publicEntry(e)));
+  const head = (cut) =>
+    [
+      `SF Translation Locator log${version ? ' v' + version : ''} (${total} entries) (public copy)`,
+      'Left out: looked-up text, record titles and Ids, names, email addresses, web addresses.',
+      ...(cut ? [`Too long for one GitHub issue, so the ${cut} oldest of the ${total} entries are left out too: these are the newest ${total - cut}.`] : []),
+    ].join('\n');
+  const size = (from) => head(from).length + lines.slice(from).reduce((n, l) => n + 1 + l.length, 0);
+  let from = 0;
+  if (size(0) > max) {
+    // Newest first, as many as fit under the heading with its "left out" line.
+    let used = head(total).length;
+    from = total;
+    while (from > 0 && used + 1 + lines[from - 1].length <= max) used += 1 + lines[--from].length;
+  }
+  return { text: [head(from), ...lines.slice(from)].join('\n'), shown: total - from, total };
+}
+
+/** The "Copy for a public issue" text (publicCopy). */
+export const formatPublicEntries = (entries, version = '', max = PUBLIC_COPY_MAX) => publicCopy(entries, version, max).text;
+
+/** One entry as text. */
+function entryText(e) {
+  const parts = [`${e.at} ${e.level.toUpperCase()} [${e.where}] ${e.message}`];
+  if (e.page) parts.push(`  page: ${e.page}`);
+  if (e.details) parts.push(`  details: ${e.details}`);
+  if (e.stack) parts.push(`  stack: ${e.stack.split('\n').slice(0, 4).join(' | ')}`);
+  return parts.join('\n');
 }
 
 /** Plain-text export for pasting into a chat or ticket. */
 export function formatEntries(entries, version = '') {
   const head = `SF Translation Locator log${version ? ' v' + version : ''} (${entries.length} entries)`;
-  const lines = entries.map((e) => {
-    const parts = [`${e.at} ${e.level.toUpperCase()} [${e.where}] ${e.message}`];
-    if (e.page) parts.push(`  page: ${e.page}`);
-    if (e.details) parts.push(`  details: ${e.details}`);
-    if (e.stack) parts.push(`  stack: ${e.stack.split('\n').slice(0, 4).join(' | ')}`);
-    return parts.join('\n');
-  });
-  return [head, ...lines].join('\n');
+  return [head, ...entries.map(entryText)].join('\n');
 }

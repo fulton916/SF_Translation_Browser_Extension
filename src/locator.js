@@ -4658,7 +4658,8 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   }
 
   const idx = org.orgIndex;
-  return finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons, workflowTasks: !!idx?.workflowTasks });
+  // lookedUp: the text as compared, without a list count (pageText): Check this page tells counts from numbered labels by it.
+  return { ...finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons, workflowTasks: !!idx?.workflowTasks }), lookedUp: text };
 }
 
 // ---------- reports, dashboards and report types (#138) ----------

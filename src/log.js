@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { LOG_KEY, getEntries, clearEntries, formatEntries, formatPublicEntries } from './logStore.js';
+import { LOG_KEY, getEntries, clearEntries, formatEntries, publicCopy } from './logStore.js';
 
 const $ = (id) => document.getElementById(id);
 const version = chrome.runtime.getManifest().version;
@@ -64,15 +64,17 @@ async function load() {
   render();
 }
 
-// Both copies hold every entry, as Download does: "Errors and warnings only" only changes what is shown.
+// "Copy all" holds every entry, as Download does: "Errors and warnings only" only changes what is shown.
+// "Copy for a public issue" holds the newest entries that fit in a GitHub issue (issue #192).
 $('copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(formatEntries(entries, version));
   flash(`Copied ${entries.length} entries.`);
 });
 
 $('copy-public').addEventListener('click', async () => {
-  await navigator.clipboard.writeText(formatPublicEntries(entries, version));
-  flash(`Copied ${entries.length} entries without org data.`);
+  const { text, shown, total } = publicCopy(entries, version);
+  await navigator.clipboard.writeText(text);
+  flash(shown < total ? `Copied the newest ${shown} of ${total} entries without org data: all ${total} are too long for one GitHub issue.` : `Copied ${total} entries without org data.`);
 });
 
 $('download').addEventListener('click', () => {

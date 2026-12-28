@@ -28,7 +28,7 @@
   });
 
   const HINT_ATTRS = ['data-target-selection-name', 'field-name', 'data-field-api-name', 'data-api-name', 'object-api-name', 'data-id'];
-  const { KIND_TEXT, NO_ENTRY, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText; // src/panelText.js
+  const { KIND_TEXT, NO_ENTRY, NOT_ALL_READ, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText; // src/panelText.js
   const { gotoBlock, linkBlock, canTranslate, requestText, refusedText } = globalThis.sftlGotoAccess; // src/gotoAccess.js
   let lastTarget = null;
   let lastRequest = null;
@@ -807,6 +807,8 @@
       el('div', 'muted', p.cancelled ? `Stopped: ${rows.length} of ${p.total} texts checked in ${p.seconds} s.` : `${rows.length} text${rows.length === 1 ? '' : 's'} checked in ${p.seconds} s.`)
     );
     if (p.overLimit) panel.append(el('div', 'muted', `The page shows ${p.found} texts: the first ${p.total} were checked.`));
+    // What the lookups could not read (issue #188): a text that is only there shows as "No match found".
+    if (p.warnings?.length) panel.append(el('div', 'warn', NOT_ALL_READ), ...p.warnings.map((w) => el('div', 'warn', w)));
     const gaps = [
       c.admin && `${c.admin} Admin work required`,
       c.missing && `${c.missing} not translated into ${langName(viewing)}`,
@@ -1563,7 +1565,8 @@
       /* Salesforce Capability Pack's light colors and our orange --accent (theme.css), the orange of the "Update this" arrow: the panel stays light, as Salesforce pages are. */
       .panel { --bg: #f6f3ec; --panel: #fffdf8; --raised: #efeadf; --text: #1f1b16; --muted: #5f574b; --line: rgba(31,27,22,.14); --edge: rgba(31,27,22,.35);
         --accent: #ff9a3c; --accent-text: #3a1d00; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
-      .panel { width: 400px; max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
+      /* 400px wide, less in a window narrower than 432px (or zoomed in), so the left edge stays on screen (issue #187). */
+      .panel { width: 400px; max-width: calc(100vw - 32px); max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
         border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
         font: 13px/1.4 "SFTL Plex Sans", system-ui, "Segoe UI", Arial, sans-serif; padding: 12px; box-sizing: border-box; }
       .head { display: flex; justify-content: space-between; align-items: center; }
@@ -1571,7 +1574,7 @@
       .query { margin: 6px 0; font-style: italic; word-break: break-word; }
       .muted { color: var(--muted); font-size: 12px; margin: 2px 0; word-break: break-word; }
       .error { color: var(--risk); margin-top: 8px; word-break: break-word; }
-      .warn { color: var(--warn); background: var(--warn-bg); border-radius: 4px; padding: 4px 6px; font-size: 12px; margin-top: 6px; }
+      .warn { color: var(--warn); background: var(--warn-bg); border-radius: 4px; padding: 4px 6px; font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
       .list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
       .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
       .card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }

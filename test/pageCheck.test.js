@@ -3,7 +3,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageItems, valueObjects, runPool, textCache, pageScope, masterTexts, masterObjects, languageGap, rowFor, orderRows, countRows, CHECK_LIMIT } from '../src/pageCheck.js';
+import { locate } from '../src/locator.js';
+import { mergeCounted, checkWarnings, pageItems, valueObjects, runPool, textCache, pageScope, masterTexts, masterObjects, languageGap, rowFor, orderRows, countRows, CHECK_LIMIT } from '../src/pageCheck.js';
 import { SOURCE } from '../src/locator.js';
 
 const t = (text, kind = 'label', field = null) => ({ text, kind, field, hints: {} });
@@ -190,4 +191,34 @@ test('orderRows: Admin work required and no translation first, then no match, fo
   assert.deepEqual(orderRows(rows).map((r) => r.text), ['c', 'e', 'g', 'd', 'h', 'a', 'f', 'b']);
   assert.deepEqual(countRows(rows), { admin: 1, missing: 2, nomatch: 1, error: 1, ok: 2, salesforce: 1 });
   assert.deepEqual(orderRows(null), []);
+});
+
+// ---------- issue #188: numbered labels and list counts, and what was not read ----------
+
+test('a page with "Tier (1)" and "Tier (2)" lists both, each with its own result; a list count is one text with its name', () => {
+  const lbl = (n, value) => ({ Id: `101S0000000000${n}`, Name: `L${n}`, MasterLabel: `L${n}`, Value: value, Language: 'en_US' });
+  const org = { userLanguage: 'en_US', defaultLanguage: 'en_US', customLabels: [lbl(1, 'Tier (1)'), lbl(2, 'Tier (2)'), lbl(5, 'Contacts')] };
+  const frames = [{ frameId: 0, url: 'https://x.lightning.force.com/lightning/page/home', texts: ['Tier (1)', 'Tier (2)', 'Contacts (3)', 'Contacts', 'Contacts (10+)', 'Unknown (4)'].map((text) => ({ text, kind: 'label' })) }];
+  const { items } = pageItems(frames);
+  assert.equal(items.length, 6, 'each text is looked up');
+  const looked = items.map((item) => [item, locate({ text: item.text, org })]);
+  assert.deepEqual(looked.map(([, r]) => r.lookedUp), ['Tier (1)', 'Tier (2)', 'Contacts', 'Contacts', 'Contacts', 'Unknown']);
+  const checked = mergeCounted(looked);
+  const rows = checked.map(([item, r]) => rowFor(item, r));
+  assert.deepEqual(rows.map((r) => [r.text, r.status, r.card?.key || null]), [
+    ['Tier (1)', 'ok', 'label:101S00000000001'],
+    ['Tier (2)', 'ok', 'label:101S00000000002'],
+    ['Contacts (3)', 'ok', 'label:101S00000000005'],
+    ['Unknown (4)', 'nomatch', null],
+  ]);
+  // A lookup that failed has no looked-up text: it keeps its own row.
+  assert.equal(mergeCounted([[{ text: 'A (1)' }, { error: 'x' }], [{ text: 'A' }, { error: 'x' }], [{ text: 'a:' }, { error: 'x' }]]).length, 2);
+  assert.deepEqual(mergeCounted(null), []);
+});
+
+test('checkWarnings: what the lookups could not read, each once, in the order met', () => {
+  const a = 'Custom label translations not searched: Salesforce did not answer.';
+  const b = 'Flows not read: no access.';
+  assert.deepEqual(checkWarnings([{ warnings: [a] }, { error: 'x' }, null, { warnings: [b, a] }, { warnings: [] }]), [a, b]);
+  assert.deepEqual(checkWarnings([]), []);
 });

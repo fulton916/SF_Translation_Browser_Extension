@@ -121,7 +121,13 @@ test('walks open shadow roots and keeps one row per text (first wins)', () => {
   const host = E('records-record-layout', {});
   host.shadowRoot = { children: [E('span', { class: 'test-id__field-label' }, 'Account Name')] };
   const d = doc(host, E('label', {}, 'Account Name:'), E('h2', { class: 'slds-card__header-title' }, 'Contacts (3)'), E('span', {}, 'contacts'), E('button', {}, '  Account   name '));
-  assert.deepEqual(texts(d), ['label:Account Name', 'header:Contacts (3)']);
+  // A list's count stays in the key (issue #188): background.js merges "Contacts (3)" with "Contacts", knowing the org's texts.
+  assert.deepEqual(texts(d), ['label:Account Name', 'header:Contacts (3)', 'text:contacts']);
+});
+
+test('two labels that differ only in a number in brackets are two texts (issue #188)', () => {
+  const d = doc(E('label', {}, 'Tier (1)'), E('label', {}, 'Tier (2)'), E('label', {}, 'tier (1):'));
+  assert.deepEqual(texts(d), ['label:Tier (1)', 'label:Tier (2)']);
 });
 
 test('stops at max texts', () => {
@@ -142,7 +148,7 @@ test('helpers: data-like text, text key, own text, record links', () => {
   assert.equal(isDataText('Société'), false);
   assert.equal(isDataText('取引先'), false);
   assert.equal(textKey('  *Account  Name: '), 'account name');
-  assert.equal(textKey('Cases (10+)'), 'cases');
+  assert.equal(textKey('Cases (10+)'), 'cases (10+)');
   assert.equal(ownText(E('span', {}, ' Hello ', E('b', {}, 'inner'), ' world ')), 'Hello world');
   assert.equal(ownText(E('input', { type: 'text', value: 'typed' })), '');
   assert.equal(isRecordLink(E('a', { href: '/lightning/r/Account/001A000001abcdeAAA/view' })), true);

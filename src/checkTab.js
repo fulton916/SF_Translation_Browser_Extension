@@ -8,7 +8,7 @@ import './gotoAccess.js';
 import { checkCsv, filterRows, kindText, loadCheck, placeText, rowPage, sortRows } from './checkView.js';
 import { orgOrigin } from './hosts.js';
 
-const { NO_ENTRY, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText;
+const { NO_ENTRY, NOT_ALL_READ, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText;
 const { gotoBlock, linkBlock, requestText } = globalThis.sftlGotoAccess;
 const $ = (id) => document.getElementById(id);
 
@@ -204,6 +204,14 @@ if (!check || !origin) {
   if (check.page.title) document.title = `Texts: ${check.page.title}`;
   if (check.cancelled) notice(`Stopped: ${n} of ${check.total} texts were checked.`);
   if (check.overLimit) notice(`The page shows ${check.found} texts: the first ${check.total} were checked.`);
+  // What the lookups could not read (issue #188).
+  if (check.warnings?.length) {
+    const box = el('div', 'notice', NOT_ALL_READ);
+    const list = el('ul');
+    list.append(...check.warnings.map((w) => el('li', null, w)));
+    box.append(list);
+    $('notices').append(box);
+  }
   if (viewing && viewing === orgDefault) {
     $('notices').append(el('p', 'sub', `You viewed the org default language (${langName(viewing)}). Switch to the language you test and check again to see which texts have no translation in it.`));
   }
@@ -218,6 +226,11 @@ if (!check || !origin) {
     drawRows();
   });
   drawAccess();
+  // The table scrolls sideways in a narrow window (issue #191). Chrome does not scroll a control that the keyboard
+  // reaches fully into view there, so the page does. A mouse click scrolls nothing.
+  $('table-wrap').addEventListener('focusin', (e) => {
+    if (e.target !== e.currentTarget && e.target.matches(':focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
   $('search').addEventListener('input', drawRows);
   $('csv').addEventListener('click', exportCsv);
   $('back').addEventListener('click', backToPage);

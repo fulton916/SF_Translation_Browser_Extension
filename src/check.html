@@ -15,14 +15,17 @@
     h1 { font-size: 20px; margin: 0 0 4px; }
     .sub { color: var(--muted); margin: 0 0 12px; overflow-wrap: anywhere; }
     button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+    select, input { border-color: var(--field); } /* at least 3:1 on the page (WCAG 1.4.11), as on the report */
+    select { max-width: 100%; min-width: 0; }
     button { cursor: pointer; }
     button:disabled { opacity: .6; cursor: default; }
     button:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
     .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-    .bar label { display: inline-flex; gap: 6px; align-items: center; }
+    .bar label { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
     input[type=search] { flex: 1 1 240px; min-width: 0; }
     .muted { color: var(--muted); }
-    .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; color: var(--warn); background: var(--warn-bg); }
+    .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; color: var(--warn); background: var(--warn-bg); overflow-wrap: anywhere; }
+    .notice ul { margin: 4px 0 0; padding-left: 20px; }
     .notice.error { color: var(--risk); background: var(--risk-bg); }
     #counts b { font-weight: 600; margin-left: 4px; }
     #counts button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
@@ -41,7 +44,7 @@
     td.go { width: 1%; }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; }
     td.go .actions { flex-wrap: nowrap; justify-content: flex-end; white-space: nowrap; }
-    .actions button, .actions a { padding: 3px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; }
+    .actions button, .actions a { max-width: 100%; overflow-wrap: anywhere; text-align: left; padding: 3px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; }
     .status { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--raised); color: var(--muted); }
     .s-admin, .s-missing { background: var(--warn-bg); color: var(--warn); }
     .s-ok { background: var(--good-bg); color: var(--good); }
@@ -51,7 +54,17 @@
     .msg { font-size: 12px; margin-top: 4px; color: var(--muted); }
     .msg.error { color: var(--risk); }
     .empty { padding: 24px; color: var(--muted); }
-    @media (max-width: 800px) { .table-wrap { overflow-x: auto; } th { position: static; } }
+    .table-wrap:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+    /* Narrow windows (issue #191): the table scrolls sideways inside its box, the Text column keeps a readable width,
+       and the buttons of a row stack so the last column stays narrow. */
+    @media (max-width: 800px) {
+      .table-wrap { overflow-x: auto; }
+      th { position: static; }
+      th, td { padding: 8px 6px; }
+      td.text { min-width: 9em; }
+      td.go .actions { flex-wrap: wrap; justify-content: flex-start; white-space: normal; }
+      tr.more td > * { max-width: calc(100vw - 48px); }
+    }
   </style>
 </head>
 <body>
@@ -69,7 +82,7 @@
         <button id="back" title="Shows the Salesforce tab this list was made from">Back to Salesforce</button>
         <span class="muted" id="shown" role="status"></span>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" id="table-wrap" tabindex="0" role="region" aria-label="Texts">
         <table>
           <thead><tr>
             <th><button class="sort" data-key="text">Text</button></th>
