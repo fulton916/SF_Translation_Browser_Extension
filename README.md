@@ -440,7 +440,7 @@ For a public place, such as a GitHub issue, use **Copy for a public issue**.
 ```
 Right-click
 (or Alt+Shift+T)
-           ─► content.js records the element + its Lightning metadata
+           ─► targetCapture.js records the element + its Lightning metadata
                (e.g. data-target-selection-name="sfdc:RecordField.Account.Industry")
            ─► background.js gets your session from the sid cookie (same method as
                Salesforce Inspector), then calls the REST, Tooling and Metadata APIs
@@ -623,7 +623,7 @@ The repository is public: paste what **Test log → Copy for a public issue** co
 the **Report a problem** text.
 
 Needs Node.js 22.22.2 or newer (CI uses the newest 22). The first `npm test` installs jsdom, the
-simulated page the tests of `src/content.js` and of the extension's own pages run in. The extension itself has no dependencies, and jsdom is not in the zip.
+simulated page the tests of the content scripts and of the extension's own pages run in. The extension itself has no dependencies, and jsdom is not in the zip.
 
 ```bash
 npm test
@@ -668,7 +668,7 @@ Panels that were open stop working: open them again. The server only listens on 
 `dev.json` (gitignored, not in the zip). Without that file the extension does not poll anything.
 After a change to the reload code itself (in `src/background.js`), reload once by hand.
 
-The tests run `src/content.js` in a simulated page: what a right-click sends, the panel's states and editors, and auto-fill
+The tests run the content scripts in a simulated page: what a right-click sends, the panel's states and editors, and auto-fill
 on a saved Translation Workbench page and on made-up Rename Tabs, bot, label and record pages. The report, the Check this
 page tab, the test log and the toolbar menu run the same way, on a made-up org. A made-up page does not show a change
 Salesforce makes to its own pages: those, and everything about layout, are tested by hand on live Salesforce pages. Record what you test in an issue.
@@ -688,7 +688,10 @@ Salesforce makes to its own pages: those, and everything about layout, are teste
 | `src/checkView.js` | Check this page in a new tab: keeps the finished check; filter, sort and CSV (unit tested) |
 | `src/check.html`, `src/checkTab.js` | Check this page in a new tab: the page itself |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
-| `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages (tested in a simulated page) |
+| `src/pageTools.js` | What the next three share on the page: test log, messages to the background, message box, search through shadow roots |
+| `src/targetCapture.js` | Remembers the right-clicked or Alt+Shift+T element and reads its text and Lightning metadata (tested in a simulated page) |
+| `src/autofill.js` | Go to translation: auto-fills the page it opened, saves nothing (tested in a simulated page) |
+| `src/content.js` | Shows the panel, answers the background's messages, starts the two above (tested in a simulated page) |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
 | `src/readErrors.js` | Why a source could not be read, in plain words: names the missing permission (unit tested) |
 | `src/sfApi.js` | REST, Tooling and Metadata API calls, the write helper (`sfWrite`) and the Workbench save (`saveWorkbenchTranslation`) |

@@ -6,7 +6,7 @@
 // fields, custom summary and row-level formulas, chart title) and of a dashboard (title, description, component
 // header, subtitle and footer), also when the user views another language (dev org, French, checked live Dec 2026).
 // Translations metadata cannot read those translations: a retrieve lists the report and dashboard with no text at
-// API 67.0 and 68.0 (dev org, after saving French ones in Translation Workbench). The page markers (content.js
+// API 67.0 and 68.0 (dev org, after saving French ones in Translation Workbench). The page markers (targetCapture.js
 // analyticsTarget) say which part was clicked, so the translations are not needed.
 // /analytics/reportTypes answers in the user's language: a custom report type's translated label is there.
 

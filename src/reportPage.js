@@ -3,7 +3,7 @@
 
 // Missing-translations report page (issue #14), opened from the toolbar popup with ?org=<Salesforce origin>.
 // Running the report only reads (reportApi.js). "Go to translation" opens the same screens as the panel button
-// (buildGotoUrl), and content.js auto-fills them from the same pending entry background.js writes.
+// (buildGotoUrl), and autofill.js auto-fills them from the same pending entry background.js writes.
 // Save on a missing row (issue #84, reportSave.js) writes that one translation with the panel's own save.
 // Import CSV (issue #3, reportImport.js) reads a filled-in export in the browser, shows a preview, and saves on Save only.
 

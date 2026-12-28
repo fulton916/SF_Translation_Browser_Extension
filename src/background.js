@@ -47,7 +47,7 @@ const MENU_SELECTION = 'sftl-selection';
 const MENU_ELEMENT = 'sftl-element';
 
 // The content scripts: the same files as manifest.json content_scripts.
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/gotoAccess.js', 'src/content.js'];
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/gotoAccess.js', 'src/pageTools.js', 'src/targetCapture.js', 'src/autofill.js', 'src/content.js'];
 
 // ---------- Experience Cloud site pages (issue #84) ----------
 // *.my.site.com is an optional host: the toolbar popup asks for it. While Chrome grants it, the content scripts are
@@ -168,7 +168,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   findTranslation(tab, info.frameId ?? 0, info.selectionText, info.frameUrl);
 });
 
-// Alt+Shift+T in the page (content.js): same lookup as the right-click menu.
+// Alt+Shift+T in the page (targetCapture.js): same lookup as the right-click menu.
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === 'sftl:shortcut' && sender.tab?.id) findTranslation(sender.tab, sender.frameId ?? 0, msg.selectionText, sender.url, true);
 });
@@ -218,7 +218,7 @@ const panelFonts = () =>
     return { weight, data: btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')) };
   }));
 
-// ---------- "Go to translation": open the exact page, then content.js auto-fills it ----------
+// ---------- "Go to translation": open the exact page, then autofill.js auto-fills it ----------
 
 // Long enough to click "Go to translation", switch to another tab, and come back later.
 const PENDING_TTL_MS = 30 * 60 * 1000;
@@ -253,7 +253,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (!grid) return null;
             const range = grid.getStore().getRange();
             const idOf = (r) => String(r.data?.id || r.id || '');
-            // No record holds a record Id: the row cannot be found by Id (null: content.js matches the text).
+            // No record holds a record Id: the row cannot be found by Id (null: autofill.js matches the text).
             if (!range.some((r) => /^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/.test(idOf(r)))) return null;
             return { index: range.findIndex((r) => idOf(r).slice(0, 15) === id), count: range.length };
           } catch {
@@ -511,12 +511,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 const isSite = (url) => !!siteOrgHost(new URL(url || 'about:blank').hostname);
 
-/** A site page's record forms: each field's name written on its element for content.js (sitePage.js). Nothing elsewhere. */
+/** A site page's record forms: each field's name written on its element for targetCapture.js (sitePage.js). Nothing elsewhere. */
 async function markFields(url, target) {
   if (isSite(url)) await chrome.scripting.executeScript({ target, world: 'MAIN', func: markSiteFields }).catch(() => {}); // the lookup goes on without them
 }
 
-/** Every frame's texts (content.js __sftlCollectPage): [{ frameId, url, texts, cut }]. Frames it cannot reach are left out. */
+/** Every frame's texts (targetCapture.js __sftlCollectPage): [{ frameId, url, texts, cut }]. Frames it cannot reach are left out. */
 async function collectFrames({ id: tabId, url }) {
   await markFields(url, { tabId, allFrames: true });
   const run = () =>
@@ -708,7 +708,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   }
   // Lightning App Builder text read from the page metadata: a Dynamic Forms field section label, a
   // related list title (header only, not its rows), or a record page tab title. The nearest component
-  // id is the clicked one (content.js lists them nearest first).
+  // id is the clicked one (targetCapture.js lists them nearest first).
   let pageComponent = null;
   const areas = detectAreas(hints);
   // A flow on a Lightning page: the Flow component names the flow (flowruntime:interview, prop flowName).
@@ -752,7 +752,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   };
   if (otherLanguage && pageComponent?.flow) pageComponent = { ...pageComponent, flow: withFlowTranslations(pageComponent.flow, org.userLanguage, await readFlowTranslations()) };
   // The standard Related Lists component (force:relatedListContainer, one card per page layout related list)
-  // holds no list of its own in the page metadata: the title's link names the relationship (content.js).
+  // holds no list of its own in the page metadata: the title's link names the relationship (targetCapture.js).
   if (areas.has('relatedList') && !pageComponent && /^[A-Za-z0-9_]+$/.test(hints.relatedListApi || '')) {
     pageComponent = { page: null, id: null, component: 'force:relatedListSingleContainer', label: null, props: { relatedListApiName: hints.relatedListApi } };
   }
@@ -794,7 +794,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   const listComponentId = (hints.componentIds || []).find((c) => /^(lst_|force_relatedList)/.test(c));
   if (areas.has('relatedListRow')) {
     // The standard Related Lists component (force_relatedListContainer) names no list in the page metadata:
-    // then the list's own title link names it (content.js, #98).
+    // then the list's own title link names it (targetCapture.js, #98).
     const pc = hints.flexipage && listComponentId ? await loadFlexiPageComponent(session, hints.flexipage, listComponentId, objects).catch(() => null) : null;
     const name = rowListName(pc, hints);
     const child = name ? await relatedChild(session, parentDescribe, name, refresh, language) : null;

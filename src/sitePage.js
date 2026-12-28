@@ -70,7 +70,7 @@ export function inSiteLanguage(d, shown) {
 /**
  * Runs in the page itself (chrome.scripting, world MAIN), so it must not use anything outside it. A record form on a
  * site (lightning-record-view-form, lightning-output-field) has no field name in its markup: only the page's own
- * scripts can read the elements' properties. Writes "Object.Field" on each field element, for content.js to read.
+ * scripts can read the elements' properties. Writes "Object.Field" on each field element, for targetCapture.js to read.
  */
 export function markSiteFields(root = document) {
   const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;

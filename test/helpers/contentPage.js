@@ -156,7 +156,8 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
   window.chrome = { runtime };
   before?.(window);
   const context = dom.getInternalVMContext();
-  for (const s of scripts) s.runInContext(context)(location);
+  const inject = () => scripts.forEach((s) => s.runInContext(context)(location));
+  inject();
 
   return {
     window,
@@ -166,6 +167,8 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
     scrolled,
     went,
     errors,
+    /** Loads the scripts again into the same page, as background.js does for a tab it cannot reach. */
+    inject,
     /** What the scripts wrote to the test log: "level: message". */
     logs: () => sent.filter((m) => m.type === 'sftl:log').map((m) => `${m.level}: ${m.message}`),
     /** Auto-fill's message on the page, or null. */

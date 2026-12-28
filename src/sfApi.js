@@ -707,7 +707,7 @@ export async function loadFlexiPageComponent(session, flexipageTag, componentId,
 
 /**
  * The nearest of the pointed element's component ids (nearest first) that the page metadata knows.
- * content.js keeps every identifier-shaped name, since a page deployed from metadata can use any
+ * targetCapture.js keeps every identifier-shaped name, since a page deployed from metadata can use any
  * identifier (dev org: sftl_tab_greetingTab, sftl_tabset). One FlexiPage query, cached.
  * `kind` (optional RegExp on componentName): components of another kind are skipped, so a nearer one
  * (e.g. the tab set around a field section) does not hide the one the text belongs to.
