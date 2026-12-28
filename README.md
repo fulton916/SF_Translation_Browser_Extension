@@ -10,7 +10,7 @@ filters. You type the translation and click Save.
 
 ## Demo
 
-[![Four scenes: a custom field label opens Translation Workbench, a standard field opens Rename Tabs and Labels, a tab title opens its Custom Label, and a text Owned by Salesforce has nothing to translate](media/sf-translation-locator-tour.gif)](media/sf-translation-locator-tour.mp4)
+[![Four scenes: a custom field label opens Translation Workbench, a standard field opens Rename Tabs and Labels, a tab title opens its Custom Label, and a text Owned by Salesforce has nothing to translate](https://github.com/fulton916/SF_Translation_Browser_Extension/raw/main/media/sf-translation-locator-tour.gif)](https://github.com/fulton916/SF_Translation_Browser_Extension/blob/main/media/sf-translation-locator-tour.mp4)
 
 Click the picture for the full-quality video (98 seconds, no sound): Translation Workbench, Rename Tabs and Labels,
 Custom Labels, and text Owned by Salesforce. The web address is a placeholder. Setup loading is replaced by still

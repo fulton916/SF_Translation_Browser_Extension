@@ -3,7 +3,8 @@
 
 // Release zip: `npm run zip` writes SF-Translation-Locator-<manifest version>.zip next to manifest.json.
 // It holds one folder, SF-Translation-Locator/, with what Chrome loads (manifest.json and src/) plus
-// LICENSE and README.md. Not test/, dev/, dev.json, media/ (no page loads it), .claude/ or .github/.
+// LICENSE and README.md. Not test/, dev/, dev.json, media/ (no page loads it; README.md links to it on GitHub),
+// .claude/ or .github/.
 // No dependencies: Node's zlib deflates each file and this file writes the zip records.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
