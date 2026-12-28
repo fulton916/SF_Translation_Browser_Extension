@@ -107,6 +107,16 @@ test('Check this page: progress keeps the Cancel button, so one click stops and 
   page.close();
 });
 
+test('Check this page: a Cancel that did not stop the check can be pressed again (issue #145)', async () => {
+  const page = await openPage({ replies: { 'sftl:checkPageCancel': () => ({ ok: false }) } });
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 1, total: 4 });
+  const cancel = button(page, 'Cancel');
+  cancel.click();
+  await page.advance(10);
+  assert.deepEqual([cancel.textContent, cancel.disabled], ['Cancel', false]);
+  page.close();
+});
+
 test('Check this page: a page too large to read to its end is named and read out (issue #145)', async () => {
   const page = await openPage();
   page.showPanel({ state: 'pageCheck', phase: 'done', rows: [], total: 0, seconds: 1, counts: {}, cut: true });

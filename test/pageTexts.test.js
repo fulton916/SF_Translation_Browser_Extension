@@ -102,7 +102,25 @@ test('a plain table of records: its td cells are skipped, its headers are kept (
     E('table', { class: 'slds-table' }, row(E('td', {}, 'Big Account'))),
     E('table', { role: 'grid' }, row(E('td', {}, 'Big Contact')))
   );
-  assert.deepEqual(texts(d), ['label:Widget Name', 'text:Widget Color', 'label:Stage', 'label:Owner', 'label:Manager']);
+  assert.deepEqual(texts(d), ['label:Widget Name', 'text:Widget Color', 'button:Red', 'label:Stage', 'label:Owner', 'label:Manager']);
+});
+
+test('in a record cell, buttons and form labels are still read (issue #145)', () => {
+  const d = doc(
+    // A wrapper styled as a label does not turn the record cells inside it into labels.
+    E('div', { class: 'slds-text-title' },
+      E('table', {},
+        E('tr', {},
+          E('th', {}, 'Shipping'),
+          E('td', {}, E('span', {}, 'Acme Freight'), E('button', {}, E('span', {}, 'Recalculate rates'))),
+          E('td', {}, E('label', {}, 'Delivery speed'), E('span', { class: 'slds-form-element__label' }, 'Carrier'), E('input', { type: 'submit', value: 'Remove' }))
+        )
+      )
+    ),
+    // An empty corner header heads nothing: the table is a layout.
+    E('table', {}, E('tr', {}, E('th', {}), E('td', {}, E('h2', {}, 'Payment options'))))
+  );
+  assert.deepEqual(texts(d), ['label:Shipping', 'button:Recalculate rates', 'label:Delivery speed', 'label:Carrier', 'button:Remove', 'header:Payment options']);
 });
 
 test('layout tables keep their cells: no headers, section titles, Classic detail pages (issue #145)', () => {
@@ -124,6 +142,8 @@ test('a page too large to read to its end says so (issue #145)', () => {
   assert.equal(collect(d, { isVisible: visible, maxNodes: 10 }).cut, true);
   assert.equal(collect(d, { isVisible: visible, max: 5 }).cut, true);
   assert.equal(collect(d, { isVisible: visible, maxNodes: 21 }).cut, false, 'the body and its 20 labels');
+  const tail = doc(E('label', {}, 'Last label'), E('script', {}), E('div', { id: 'sftl-panel-host' }));
+  assert.equal(collect(tail, { isVisible: visible, max: 1 }).cut, false, 'only what is never read is left');
 });
 
 test('flow screens: labels and display text drawn as rich text are kept (seen live)', () => {

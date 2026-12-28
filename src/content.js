@@ -964,9 +964,15 @@
       const actions = el('div', 'actions');
       actions.append(
         button('Cancel', 'btn secondary', 'Stop checking. The texts checked so far are listed.', (ev) => {
-          ev.currentTarget.disabled = true;
-          ev.currentTarget.textContent = 'Stopping…';
-          ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
+          const b = ev.currentTarget;
+          b.disabled = true;
+          b.textContent = 'Stopping…';
+          // Not stopped: the panel stays, so Cancel has to come back for another try.
+          const again = () => {
+            b.disabled = false;
+            b.textContent = 'Cancel';
+          };
+          ask({ type: 'sftl:checkPageCancel' }, 3000).then((r) => r?.ok === false && again(), again);
         })
       );
       panel.append(el('div', 'muted progress'), bar, actions);
