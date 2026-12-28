@@ -4659,7 +4659,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
 
   const idx = org.orgIndex;
   // lookedUp: the text as compared, without a list count (pageText): Check this page tells counts from numbered labels by it.
-  return { ...finalize(results, areas, { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons, workflowTasks: !!idx?.workflowTasks }), lookedUp: text };
+  return { ...finalize(results, areas, describes.map((d) => d.name), { layouts: !!idx?.layouts, buttons: !!idx?.buttons, flows: !!idx?.flows, fieldSets: !!idx?.fieldSets, sharingReasons: !!idx?.sharingReasons, workflowTasks: !!idx?.workflowTasks }), lookedUp: text };
 }
 
 // ---------- reports, dashboards and report types (#138) ----------
@@ -5185,7 +5185,7 @@ const MAX_MANAGED_WITH_CONFIRMED = 2;
 const isManagedLabel = (r) => r.source === SOURCE.CUSTOM_LABEL && !!r.pkg;
 const sourceRank = (r) => (isManagedLabel(r) && r.confidence === 'exact' ? MANAGED_EXACT_RANK : SOURCE_RANK[r.source]);
 
-function finalize(results, areas, orgWide = {}) {
+function finalize(results, areas, pageObjects, orgWide = {}) {
   // One card per key, the best-ranked one (bug: Account "Phone" kept a 'partial' field card added
   // first and dropped it, losing the 'context' card for the clicked field).
   // 'partial' loses even to 'context' here, because partial cards are hidden when anything better exists.
@@ -5242,20 +5242,18 @@ function finalize(results, areas, orgWide = {}) {
     more.push(r);
     return false;
   });
-  // Org-wide matches (#24): at most MAX_ORG_WIDE cards of one kind, the confirmed one among them (they are sorted).
-  // The rest are kept with their count, for the panel to show on request (issue #137).
-  const kinds = new Map();
-  unique = unique.filter((r) => {
-    const { group } = r;
-    if (!group) return true;
-    delete r.group;
-    if (!kinds.has(group)) kinds.set(group, { kind: group, total: 0, cards: [] });
-    const kind = kinds.get(group);
-    if (++kind.total <= MAX_ORG_WIDE) return true;
-    kind.cards.push(r);
-    return false;
-  });
-  const overflow = [...kinds.values()].filter((k) => k.cards.length);
+  // Org-wide matches (#24): at most MAX_ORG_WIDE cards of one kind. The rest are kept with their count, for the
+  // panel to show on request (issue #137). A confirmed one is kept first, then those on the page's objects.
+  const onPage = (r) => Number(pageObjects.includes(r.goto?.object));
+  const overflow = [];
+  for (const [kind, cards] of groupBy(unique.filter((r) => r.group), 'group')) {
+    const held = new Set([...cards].sort((a, b) => CONFIDENCE_RANK[a.confidence] - CONFIDENCE_RANK[b.confidence] || onPage(b) - onPage(a)).slice(MAX_ORG_WIDE));
+    if (held.size) overflow.push({ kind, total: cards.length, cards: cards.filter((r) => held.has(r)) });
+  }
+  const heldBack = new Set(overflow.flatMap((k) => k.cards));
+  unique = unique.filter((r) => !heldBack.has(r));
+  unique.forEach((r) => delete r.group);
+  heldBack.forEach((r) => delete r.group);
   // Org-wide sources searched (#24) are named as searched, and no longer as places to check.
   const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets', orgWide.sharingReasons && 'Apex sharing reasons', orgWide.workflowTasks && 'workflow task subjects'].filter(Boolean);
   const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Apex Sharing Reason', 'sharingReasons'], ['Workflow Task', 'workflowTasks'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);

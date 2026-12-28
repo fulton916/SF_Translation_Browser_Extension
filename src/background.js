@@ -616,7 +616,9 @@ async function checkPage(tab, fresh = false) {
 
 function logLookup(text, url, hints, result) {
   const top = (result.results || []).slice(0, 5).map((r) => `${r.confidence} | ${r.source} | ${r.title}`);
-  log(result.results?.length ? 'info' : 'warn', 'lookup', `"${text}": ${result.results?.length || 0} result(s)`, {
+  // All that was found: the panel holds some org-wide matches back until asked (issue #137).
+  const found = (result.results?.length || 0) + (result.overflow || []).reduce((n, k) => n + k.cards.length, 0);
+  log(found ? 'info' : 'warn', 'lookup', `"${text}": ${found} result(s)`, {
     page: pathOf(url),
     details: { objects: result.contextObjects, selectionNames: hints?.selectionNames, top, hidden: result.droppedPartial || 0, path: pathDetails(hints) },
   });

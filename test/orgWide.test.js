@@ -406,3 +406,12 @@ test('every org-wide kind has its own count: sections, flows, field sets, sharin
   ]);
   assert.equal(out.results.length, 25);
 });
+
+test("a match on the page's object is among the 5 shown, however late it sorts (#137)", () => {
+  const others = many(8, (i) => ({ name: `Details_${i}`, label: 'Details', object: `AAA_${i}__c`, namespace: null }));
+  const out = run('Details', {}, withIndex({ buttons: [...others, { name: 'Details_9', label: 'Details', object: 'Account', namespace: null }] }));
+  assert.equal(out.results.length, 5);
+  assert.ok(out.results.some((r) => r.key === 'btn:Account.Details_9'));
+  assert.equal(out.overflow[0].total, 9);
+  assert.equal(out.overflow[0].cards.length, 4);
+});
