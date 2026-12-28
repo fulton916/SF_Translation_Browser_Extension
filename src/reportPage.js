@@ -396,7 +396,7 @@ async function compareAndKeep(forReport, forScope) {
       forgotten: () => forgotten,
       dropFailed: (e) => log('warn', `Report compare: unused lists not removed: ${e.message || e}`),
     });
-    if (written) $('forget').disabled = false;
+    if (written && !forgotten) $('forget').disabled = false; // not when forgotten while the unused lists were removed
   } catch (e) {
     notice('warn', `This run is not kept, so the next run cannot show what changed: ${e.message || e}`);
     log('warn', `Report compare: run not kept: ${e.message || e}`);

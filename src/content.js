@@ -1677,6 +1677,8 @@
 
   /** A footer link that opens a page of the extension: says why when it did not open. */
   function openFromPanel(b, type) {
+    const drop = () => b.parentElement.querySelector('.foot-error')?.remove();
+    drop(); // an earlier link's failure no longer says anything
     ask({ type }, 3000)
       .then((r) => {
         if (!r?.ok) throw new Error('This page did not give the address of its org, so the report did not open. Open it from the extension icon on a Salesforce page.');
@@ -1684,7 +1686,7 @@
       .catch((e) => {
         const line = errorLine(e.message);
         line.classList.add('foot-error');
-        b.parentElement.querySelector('.foot-error')?.remove(); // one line, however often it was clicked
+        drop(); // one line, however often it was clicked
         b.parentElement.append(line); // below the links, not between them
       });
   }

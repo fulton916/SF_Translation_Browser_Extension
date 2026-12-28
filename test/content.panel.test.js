@@ -209,6 +209,17 @@ test('footer links say why when their page did not open (#147)', async () => {
   page.close();
 });
 
+test('a footer link that works takes the earlier error line away (#147)', async () => {
+  const page = await openPage({ replies: { 'sftl:openLog': { ok: true }, 'sftl:openReport': { ok: false } } });
+  page.showPanel(RESULTS);
+  button(page, 'Missing translations').click();
+  await page.until(() => q(page, '.foot-error'), 'the error line');
+  button(page, 'Test log').click();
+  await page.advance(100);
+  assert.equal(q(page, '.foot-error'), null);
+  page.close();
+});
+
 test('footer links show nothing more when their page opened', async () => {
   const page = await openPage({ replies: { 'sftl:openLog': { ok: true }, 'sftl:openReport': { ok: true } } });
   page.showPanel(RESULTS);
