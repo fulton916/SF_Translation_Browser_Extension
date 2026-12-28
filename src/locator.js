@@ -1998,13 +1998,6 @@ function hintResults(org, hints, describes, areas, text, pageHandled = false, pa
 
 // ---------- main entry ----------
 
-/**
- * @param {object} input
- * @param {string} input.text   selected or clicked text
- * @param {object} input.hints  page metadata collected by content.js
- * @param {object} input.org    org-wide data (labels, objects, tabs, apps, validation rules, languages)
- * @param {object[]} input.describes  sObject describes for context objects (with quickActions)
- */
 /** True when the click happened on a Salesforce Setup page (Lightning Setup or a classic Setup frame). */
 export function isSetupPage(urls = []) {
   return urls.filter(Boolean).some((u) => {
@@ -3751,10 +3744,6 @@ function pipelineViewResult() {
   };
 }
 
-/**
- * Pipeline Inspection: Salesforce's own page. The object name, view name, status line and list rows show org text.
- * Same-text custom labels and quick actions are coincidences everywhere on it.
- */
 function pipelineRecordDataResult() {
   return {
     key: 'value:pipelineList',
@@ -3768,6 +3757,10 @@ function pipelineRecordDataResult() {
   };
 }
 
+/**
+ * Pipeline Inspection: Salesforce's own page. The object name, view name, status line and list rows show org text.
+ * Same-text custom labels and quick actions are coincidences everywhere on it.
+ */
 function addPipelineResults(areas, results, add, hints = {}, needle = '', org = {}, describes = []) {
   const why = `custom labels are not used in ${STANDARD_AREAS.pipelineInspection.what}.`;
   // A tile known by its page marker (issue #137): a pipeline change metric (Moved In, Increased…) cannot be
@@ -4207,6 +4200,13 @@ function addRecordValueResults(org, d, f, results, add) {
   demoteSameTextLabels(results, 'you pointed at a value on the record, not at a label.');
 }
 
+/**
+ * @param {object} input
+ * @param {string} input.text   selected or clicked text
+ * @param {object} input.hints  page metadata collected by content.js
+ * @param {object} input.org    org-wide data (labels, objects, tabs, apps, validation rules, languages)
+ * @param {object[]} input.describes  sObject describes for context objects (with quickActions)
+ */
 export function locate({ text, hints = {}, org = {}, describes = [], dataTranslations = [], record = null, pageUrls = [], pageComponent = null, listObject = null }) {
   text = pageText(text, [org, describes, dataTranslations, pageComponent]);
   const needle = normalize(text);
