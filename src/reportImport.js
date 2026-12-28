@@ -8,7 +8,7 @@
 // Parsing, matching and grouping are pure and unit tested; saveImport gets its Salesforce calls passed in.
 
 import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
-import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue, sessionEnded } from './sfApi.js';
+import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, SfError, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue, sessionEnded } from './sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
 import { parseObjectTranslation, shownName, tabName } from './report.js';
 import { htmlToText } from './locator.js';
@@ -238,7 +238,8 @@ export function countStatuses(rows) {
 
 /**
  * What the org holds now for a Workbench row's target. `record`: the XML of its translation record, '' when none.
- * Returns { raw: the text the save would overwrite, shown: the text a report run would show }, '' for none.
+ * Returns { raw: the text the save would overwrite, shown: the text a report run would show }, '' for none;
+ * `quote`: the text to tell the user, when `raw` is rich text.
  */
 export function orgText(target, language, record) {
   const raw = workbenchEntry(target, language).read(record) ?? '';
@@ -249,8 +250,9 @@ export function orgText(target, language, record) {
     const shown = target.kind === 'renamedField' ? shownName(field()) : (target.form === 'plural' ? tabName : shownName)(t?.caseValues);
     return { raw, shown: shown ?? '' };
   }
-  // A prompt's body is rich text, and the report shows it as plain text.
-  return { raw, shown: target.kind === 'prompt' && target.tag === 'body' ? htmlToText(raw) : raw };
+  // A prompt's body is rich text: compared as it is, quoted as plain text.
+  if (target.kind === 'prompt' && target.tag === 'body') return { raw, shown: raw, quote: htmlToText(raw) };
+  return { raw, shown: raw };
 }
 
 const compared = (v) => lines(v).trim();
@@ -261,7 +263,9 @@ const compared = (v) => lines(v).trim();
  */
 export function checkCurrent(row, { raw, shown = raw }) {
   if (compared(raw) === compared(row.translation)) return 'same';
-  const run = compared(row.item.translated ? row.item.translation : '');
+  // A rich prompt body is shown as plain text: the run's own copy is compared. A saved row holds the text read back.
+  const { item } = row;
+  const run = compared(item.translated ? (item.saved ? null : item.prompt?.raw) ?? item.translation : '');
   return run === compared(raw) || run === compared(shown) ? 'write' : 'changed';
 }
 
@@ -391,7 +395,8 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   const previous = new Map(); // row → the text in the org just before its write
   // `wrote`: the text reached Salesforce, so the one it replaced is kept.
   const finish = (r, result, wrote = result.ok && !result.unchanged) => {
-    const was = wrote ? previous.get(r.row) : null;
+    // `unchanged` after an earlier read that differed: the group's write (or someone) put the text there since.
+    const was = wrote || result.unchanged ? previous.get(r.row) : null;
     out.set(r.row, was ? { ...result, previous: was } : result);
     onProgress(++done, todo.length);
   };
@@ -400,8 +405,8 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   // True when the row is not written, as the org's text `now` (orgText) says; the row is then finished.
   const leave = (r, now) => {
     const verdict = checkCurrent(r, now);
-    if (verdict === 'same') finish(r, { ok: true, saved: now.raw, existing: null, unchanged: true });
-    else if (verdict === 'changed') finish(r, { ok: false, reason: IMPORT_MESSAGES.changedSince(now.shown || now.raw), changed: true });
+    if (verdict === 'same') finish(r, { ok: true, saved: now.raw, existing: now.existing ?? null, unchanged: true });
+    else if (verdict === 'changed') finish(r, { ok: false, reason: IMPORT_MESSAGES.changedSince(now.quote || now.shown || now.raw), changed: true });
     else {
       if (compared(now.raw)) previous.set(r.row, now.raw);
       return false;
@@ -435,12 +440,12 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       if (res.skipped) return;
       if (res.signedOut) return unread(r);
       if (!res.readBack) return unconfirmed(r, IMPORT_MESSAGES.notReadBack);
-      if (res.saved == null) return fail(r, RENAME_KINDS.has(r.target.target.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
+      if (res.saved == null) return unconfirmed(r, RENAME_KINDS.has(r.target.target.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
       finish(r, { ok: true, saved: res.saved, existing: null });
     } catch (e) {
       if (sessionEnded(e)) return void (signedOut = true); // this row and the rest are marked at the end
       if (isWorkbenchNoAccess(e)) workbenchStop = WORKBENCH_MESSAGES.noPermission;
-      fail(r, e.message || String(e));
+      finish(r, { ok: false, reason: e.message || String(e) }, !!e.written);
     }
   };
 
@@ -514,16 +519,30 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
           }
           const record = back.get(rec.fullName);
           const value = record == null ? undefined : e.read(record);
-          if (value == null) fail(r, WORKBENCH_MESSAGES.notKept);
+          if (value == null) unconfirmed(r, WORKBENCH_MESSAGES.notKept);
           else finish(r, { ok: true, saved: value, existing: null });
         }
       } else if (rec.entries.length === 1) {
-        fail(byRow.get(rec.entries[0].id), plainWorkbenchError(err));
+        // Not Salesforce's answer (a lost connection): the write may have happened.
+        finish(byRow.get(rec.entries[0].id), { ok: false, reason: plainWorkbenchError(err) }, !(err instanceof SfError));
       } else {
-        // The record was refused as a whole: each row alone, so each gets its own answer.
+        // The record was refused as a whole: each row alone, so each gets its own answer. Each is read again first:
+        // these saves take time, and someone may change a text meanwhile.
         for (const e of rec.entries) {
           if (halted()) break;
-          await saveSingle(byRow.get(e.id));
+          const r = byRow.get(e.id);
+          let again;
+          try {
+            again = await readRecords(call.type, [rec]);
+          } catch (e2) {
+            if (sessionEnded(e2)) {
+              signedOut = true;
+              break;
+            }
+            fail(r, IMPORT_MESSAGES.notChecked(plainWorkbenchError(e2)));
+            continue;
+          }
+          if (!leave(r, orgText(r.target.target, r.target.language, again.get(rec.fullName) || ''))) await saveSingle(r);
         }
       }
     }
@@ -542,7 +561,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       continue;
     }
     try {
-      const res = await api.saveLabel({ labelId: r.target.labelId, language: r.target.language, value: r.translation, check: (current) => leave(r, { raw: current ?? '' }) });
+      const res = await api.saveLabel({ labelId: r.target.labelId, language: r.target.language, value: r.translation, check: (current, id) => leave(r, { raw: current ?? '', existing: id ? { [r.target.language]: id } : null }) });
       if (res.skipped) continue;
       if (res.saved == null) {
         unconfirmed(r, IMPORT_MESSAGES.notReadBack);

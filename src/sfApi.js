@@ -2175,6 +2175,6 @@ export async function saveWorkbenchTranslation(session, target, language, value,
   } catch (err) {
     return { language, saved: null, readBack: false, ...(sessionEnded(err) ? { signedOut: true } : {}) }; // saved: only the read-back failed
   }
-  if (back === undefined) throw new SfError(400, WORKBENCH_MESSAGES.notKept);
+  if (back === undefined) throw Object.assign(new SfError(400, WORKBENCH_MESSAGES.notKept), { written: true }); // Salesforce took the save
   return { language, saved: back, readBack: true };
 }

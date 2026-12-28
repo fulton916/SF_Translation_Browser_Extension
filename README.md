@@ -250,7 +250,7 @@ Metadata API call holds up to 10 records), Rename Tabs and Labels names and cust
 Save first reads each of those texts in the org again. One that someone changed (or removed) after your run is **not
 overwritten**: its row shows the text the org has now; run the report again, then import again to replace it. After the
 save, **Export previous values** gives a CSV of the texts the import replaced, in the import format, so importing that
-file puts them back. It is there until you close the preview, and it leaves out rows that had no text before (an import
+file puts them back. It is there until you close the preview (the report asks first if you have not exported it), and it leaves out rows that had no text before (an import
 removes nothing).
 **Cancel** stops before the next group; the result says which rows were saved and why the others were not. If your
 session ends during the save, it stops there: the saved rows stay marked, the others show **Not saved: sign in again**.

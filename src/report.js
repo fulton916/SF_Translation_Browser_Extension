@@ -784,7 +784,8 @@ export function promptItems({ language, translation, prompts, own = null }) {
           master: shown,
           translated: !!translationText,
           translation: translationText && rich ? htmlToText(translationText) : translationText,
-          prompt: { name: p.DeveloperName, version: trv.name || label, step, tag: t.tag },
+          // `raw`: the rich body as the org holds it; the import compares it, so a change of formatting only is seen (#142).
+          prompt: { name: p.DeveloperName, version: trv.name || label, step, tag: t.tag, ...(rich && translationText ? { raw: translationText } : {}) },
           goto,
         });
       }

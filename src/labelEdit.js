@@ -106,14 +106,15 @@ export async function loadLabelEditor(session, labelId) {
  * Saves (or, with remove, deletes) one language's translation, then reads the label back.
  * The record Id is read fresh here, so a translation added elsewhere in the meantime is updated, not duplicated.
  * Returns { editor, language, saved } where `saved` is the value now in the org (null after a remove).
- * `check(current)`: called with the value just read (null when none); true leaves it as it is, and `skipped` is true.
+ * `check(current, id)`: called with the value just read and its record Id (null when none); true leaves it as it is,
+ * and `skipped` is true.
  */
 export async function saveLabelTranslation(session, { labelId, language, value, remove = false, check }) {
   const before = await loadLabelEditor(session, labelId);
   const lang = before.languages.find((l) => l.code === language);
   if (!lang) throw new Error(MESSAGES.notOffered);
   if (remove && !lang.id) return { editor: before, language, saved: null };
-  if (check?.(lang.value)) return { editor: before, language, saved: lang.value, skipped: true };
+  if (check?.(lang.value, lang.id)) return { editor: before, language, saved: lang.value, skipped: true };
   const req = translationRequest({ labelId, language, value, existingId: lang.id, remove });
   try {
     await sfWrite(session, req.method, req.path, req.body);

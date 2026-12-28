@@ -179,7 +179,7 @@ const chosen = () => pickBoxes().filter((b) => b.checked).map((b) => b.value);
 async function run() {
   if (!choices) return loadChoices();
   const only = chosen();
-  if (!only.length) return;
+  if (!only.length || !mayDrop()) return;
   setBusy(true);
   $('notices').replaceChildren();
   $('langs').replaceChildren();
@@ -854,18 +854,23 @@ function exportPrevious() {
   if (!imported?.results) return;
   const items = previousItems(imported.rows, imported.results);
   downloadCsv(items, 'previous-translations');
+  imported.unexported = false;
   log('info', `Report import: exported ${items.length} previous values as CSV`);
 }
 
 // ---------- Import CSV (issue #3): read in the browser, preview, save on Save only ----------
 
-// The import shown: { file, encoding, records, empty, total, rows (matchImport), results (Map row → saveImport result) }.
+// The import shown: { file, encoding, records, empty, total, rows (matchImport), results (Map row → saveImport result),
+// unexported (its replaced texts are not in a file yet) }.
 let imported = null;
 let importing = false; // its saves are going on
 let importStop = false; // Cancel was clicked during them
 let importShown = PAGE_SIZE; // preview rows drawn (issue #112)
 
 const STATUS_WORDS = { [STATUS.NEW]: 'New', [STATUS.CHANGED]: 'Changed', [STATUS.SAME]: 'Same', [STATUS.SKIPPED]: 'Skipped' };
+
+/** False to keep the preview: it holds the only copy of the texts its import replaced, and the user wants them. */
+const mayDrop = () => !imported?.unexported || confirm('The texts this import replaced are not exported yet, and are lost if you go on. To keep them, click Cancel, then Export previous values. Go on?');
 
 function closeImport() {
   if (importing) return;
@@ -876,7 +881,7 @@ function closeImport() {
 
 /** Reads the chosen file and shows what it would save. Nothing is sent anywhere. */
 async function readImport(file) {
-  if (!file || !report || importing) return;
+  if (!file || !report || importing || !mayDrop()) return;
   try {
     const { text, encoding } = decodeCsvBytes(new Uint8Array(await file.arrayBuffer()));
     const read = readImportRows(text);
@@ -1010,6 +1015,7 @@ function saveImported() {
   task
     .then((results) => {
       mine.results = results;
+      mine.unexported = previousItems(rows, results).length > 0;
       const ok = rows.filter((r) => results.get(r.row)?.ok);
       const written = ok.filter((r) => !results.get(r.row).unchanged);
       const unchanged = ok.length - written.length;
@@ -1023,7 +1029,7 @@ function saveImported() {
       // A row not read back still shows its old text in the report, so the previous values would read as Same.
       const stale = rows.some((r) => results.get(r.row)?.previous && (!results.get(r.row).ok || results.get(r.row).signedOut));
       const undo = replaced
-        ? ` To undo, click Export previous values before you close this.${added ? ` ${added} saved ${added === 1 ? 'row had' : 'rows had'} no text before, so the file does not hold ${added === 1 ? 'it' : 'them'}.` : ''}${stale ? ' Run the report again before you import that file.' : ''}`
+        ? ` To undo, click Export previous values before you close this or run again.${added ? ` ${added} saved ${added === 1 ? 'row had' : 'rows had'} no text before, so the file does not hold ${added === 1 ? 'it' : 'them'}.` : ''}${stale ? ' Run the report again before you import that file.' : ''}`
         : '';
       const counts = [
         `Saved ${written.length} of ${rows.length}`,
@@ -1072,7 +1078,7 @@ function saveImported() {
 addEventListener('beforeunload', (e) => {
   // Only the rows with typed text count, so leaving a large report does not wait either.
   const typed = tables ? [...drafts.keys()].map((k) => tables.all.get(k)).filter(Boolean) : [];
-  if (!importing && !saves.size && !hasTypedText(drafts, typed)) return;
+  if (!importing && !imported?.unexported && !saves.size && !hasTypedText(drafts, typed)) return;
   e.preventDefault();
   e.returnValue = true; // Chrome before 119 asks only with this
 });
@@ -1102,7 +1108,7 @@ $('import-stop').addEventListener('click', () => {
   $('import-status').textContent += ' Cancel: stops before the next group.';
 });
 $('import-undo').addEventListener('click', exportPrevious);
-$('import-close').addEventListener('click', closeImport);
+$('import-close').addEventListener('click', () => mayDrop() && closeImport());
 $('import-show').addEventListener('change', () => imported && ((importShown = PAGE_SIZE), showImport()));
 $('forget').addEventListener('click', () => {
   if (confirm('Forget the runs of this org kept on this computer? The next run then has nothing to compare with.')) forgetRuns();
