@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify, or distribute this software without written permission. -->
+<!-- Setup → Translation Workbench → Translate, saved from a dev org on 2026-12-27 and cut down to what auto-fill uses:
+     the list ids, the ViewState field, one grid row, one tree node and the pager are the page's own markup. The rows and
+     their texts are made up. The two templates are filled in by test/helpers/translatePage.js. -->
+<html>
+<body class="hasMotif setupTab sfdcBody ext-webkit ext-safari">
+<form id="twb:theForm">
+<input type="hidden" id="com.salesforce.visualforce.ViewState" name="com.salesforce.visualforce.ViewState" value="1" autocomplete="off">
+<div id="twb:theForm:filterBlock" class="bPageBlock brandSecondaryBrd apexDefaultPageBlock secondaryPalette">
+<div class="pbBody">
+<div id="lists"></div>
+<div id="twb:theForm:filterBlock:resultBlock"><div id="gridDiv"><div id="gridID" class="x-panel gridPanel x-grid-panel">
+<div class="x-grid3"><div class="x-grid3-viewport">
+<div class="x-grid3-header"><table><thead><tr class="x-grid3-hd-row"><td class="x-grid3-hd x-grid3-cell x-grid3-td-masterLabel x-grid3-cell-first sort-asc"><div class="x-grid3-hd-inner x-grid3-hd-masterLabel" unselectable="on">Master Field Label</div></td><td class="x-grid3-hd x-grid3-cell x-grid3-td-translation"><div class="x-grid3-hd-inner x-grid3-hd-translation" unselectable="on">Field Label Translation</div></td></tr></thead></table></div>
+<div class="x-grid3-scroller"><div id="rows" class="x-grid3-body"></div></div>
+</div></div>
+<table id="nextBtn" cellspacing="0" class="x-btn  x-btn-icon x-item-disabled"><tbody class="x-btn-small x-btn-icon-small-left"><tr><td class="x-btn-ml"><i>&nbsp;</i></td><td class="x-btn-mc"><em class="" unselectable="on"><button type="button" class=" x-btn-text x-btn-icon">&nbsp;</button></em></td><td class="x-btn-mr"><i>&nbsp;</i></td></tr></tbody></table>
+</div></div></div>
+</div>
+</div>
+</form>
+<template id="grid-row"><div class="x-grid3-row"><table class="x-grid3-row-table" border="0" cellspacing="0" cellpadding="0"><tbody><tr><td class="x-grid3-col x-grid3-cell x-grid3-td-masterLabel x-grid3-cell-first " tabindex="0"><div class="x-grid3-cell-inner x-grid3-col-masterLabel" unselectable="on"></div></td><td class="x-grid3-col x-grid3-cell x-grid3-td-translation " tabindex="0"><div class="x-grid3-cell-inner x-grid3-col-translation" unselectable="on">&nbsp;</div></td><td class="x-grid3-col x-grid3-cell x-grid3-td-2 " tabindex="0"><div class="x-grid3-cell-inner x-grid3-col-2" unselectable="on"></div></td><td class="x-grid3-col x-grid3-cell x-grid3-td-outOfDate x-grid3-cell-last " tabindex="0"><div class="x-grid3-cell-inner x-grid3-col-outOfDate" unselectable="on"><div class="outOfDateChkbx"><input type="checkbox" disabled="true"></div></div></td></tr></tbody></table></div></template>
+<template id="tree-node"><li class="x-tree-node" unselectable="on"><div class="x-tree-node-el x-tree-node-collapsed" unselectable="on"><div class="x-tree-col" unselectable="on"><span class="x-tree-node-indent" unselectable="on"></span><img class="x-tree-ec-icon x-tree-elbow-plus" unselectable="on"><a hidefocus="on" class="x-tree-node-anchor" href="#" tabindex="1" unselectable="on"><span unselectable="on"></span></a><img class="x-tree-node-icon  " unselectable="on"></div><div class="x-tree-col translation" unselectable="on"><div class="x-tree-col-text" unselectable="on"></div></div><div class="x-clear" unselectable="on"></div></div><ul class="x-tree-node-ct" style="display:none;" unselectable="on"></ul></li></template>
+</body>
+</html>

@@ -667,7 +667,8 @@ Bugs and test findings: open a [new issue](https://github.com/fulton916/SF_Trans
 The repository is public: paste what **Test log → Copy for a public issue** copies, never **Copy all**, a downloaded log or
 the **Report a problem** text.
 
-Needs Node.js 22 or newer (the version CI uses). No dependencies to install.
+Needs Node.js 22.22.2 or newer (CI uses the newest 22). Run `npm ci --ignore-scripts` once: it installs jsdom, the
+simulated page the tests of `src/content.js` run in. The extension itself has no dependencies, and jsdom is not in the zip.
 
 ```bash
 npm test
@@ -710,7 +711,9 @@ Panels that were open stop working: open them again. The server only listens on 
 `dev.json` (gitignored, not in the zip). Without that file the extension does not poll anything.
 After a change to the reload code itself (in `src/background.js`), reload once by hand.
 
-Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by hand. Record what you test in an issue.
+The tests run `src/content.js` in a simulated page: what a right-click sends, the panel's states, and auto-fill on a saved
+Translation Workbench page. Rename Tabs, bot, label and Data Translation auto-fill, and everything about layout, are tested
+by hand on live Salesforce pages. Record what you test in an issue.
 
 ### Files
 
@@ -725,7 +728,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/checkView.js` | Check this page in a new tab: keeps the finished check; filter, sort and CSV (unit tested) |
 | `src/check.html`, `src/checkTab.js` | Check this page in a new tab: the page itself |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
-| `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages |
+| `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages (partly tested in a simulated page) |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
 | `src/readErrors.js` | Why a source could not be read, in plain words: names the missing permission (unit tested) |
 | `src/sfApi.js` | REST, Tooling and Metadata API calls, the write helper (`sfWrite`) and the Workbench save (`saveWorkbenchTranslation`) |
