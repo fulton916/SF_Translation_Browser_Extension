@@ -265,7 +265,7 @@ standard fields the org has not renamed have **Go to translation** only. Running
 "CSV UTF-8"; plain "CSV" and files with `;` between cells also work), then click **Import CSV** next to it.
 The list next to **Export CSV** picks what goes between the columns: a comma, or a semicolon for Excel set to French,
 German, Polish and other regions, where a comma file opens in one column. It starts from your browser's language and
-keeps your pick. The file is read
+keeps your pick. If a file opens in one column, pick the other one and export again. The file is read
 on this computer only. Each row with a translation is matched to a report row by language code, type, object and API name,
 and a preview lists them, 500 at a time (**Show more** adds the next 500; the counts are for the whole file), before anything is saved: **New**, **Changed** (the old text struck through), **Same**, and
 **Skipped** with the reason (no matching row, a language not in this run, the master text changed since the export, over the

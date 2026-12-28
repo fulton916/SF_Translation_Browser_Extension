@@ -51,3 +51,16 @@ test('the pick is kept and wins over the language; a bad kept value does not', a
   await bindSeparator(bad, storage, 'en-US');
   assert.equal(bad.value, ',');
 });
+
+test('no text starts a formula when Excel splits at the other separator, and import gets the text back', () => {
+  const master = 'x,=1+1,y; =2\n=3,@SUM(A1),-cmd|x!A0';
+  const fine = 'Oui, -5 % ; +33 1 23, @nom';
+  for (const separator of [',', ';']) {
+    const csv = toCsv([{ language: 'fr', type: 'Custom label', name: 'A_b', master, translation: fine }], { separator });
+    assert.doesNotMatch(csv, /[,;\n][\t ]*(=|@SUM|-cmd)/);
+    assert.ok(csv.includes(fine), 'ordinary - + @ text stays as it is');
+    const [record] = readImportRows(csv).records;
+    assert.equal(record.master, master);
+    assert.equal(record.translation, fine);
+  }
+});

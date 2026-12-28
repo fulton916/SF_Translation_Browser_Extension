@@ -10,7 +10,7 @@
 import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
 import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, SfError, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue, sessionEnded } from './sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
-import { parseObjectTranslation, shownName, tabName } from './report.js';
+import { MID_FORMULA, parseObjectTranslation, shownName, tabName } from './report.js';
 import { htmlToText } from './locator.js';
 
 export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
@@ -115,8 +115,8 @@ export function parseCsv(text) {
   return rows;
 }
 
-/** A cell as the report wrote it before report.js csvCell guarded it: "'=x" → "=x" (also +, -, @, tab, CR). */
-export const unguard = (v) => (/^'[=+\-@\t\r]/.test(v) ? v.slice(1) : v);
+/** A cell as the report wrote it before report.js csvCell guarded it: "'=x" → "=x" (also +, -, @, tab, CR), and "a,'=x" → "a,=x". */
+export const unguard = (v) => (/^'[=+\-@\t\r]/.test(v) ? v.slice(1) : v).replace(new RegExp(`([,;\r\n][\t ]*)'${MID_FORMULA}`, 'g'), '$1');
 
 // Languages whose letters Windows-1252 holds. A file that is not UTF-8 is read as Windows-1252, the code page of
 // Excel's plain "CSV" in Western Europe and the Americas; other code pages (1250 Polish, 1251 Cyrillic, Shift-JIS…)

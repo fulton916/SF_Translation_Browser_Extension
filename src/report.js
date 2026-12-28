@@ -1309,10 +1309,17 @@ export function masterItems(items, orgDefault) {
 
 export const CSV_COLUMNS = ['Language code', 'Language', 'Type', 'Object', 'API name', 'Master text', 'Translation', 'Translation page', 'Change', 'Grammar'];
 
-/** One CSV cell: quoted when needed, and text a spreadsheet would run as a formula (=, +, -, @) starts with '. */
+/**
+ * Where a formula could start inside a text: after a , ; or line break, an Excel that splits at the other separator
+ * (a shared file, issue #143) starts a new cell there, quoted or not. = always; + - @ only when a call follows.
+ */
+export const MID_FORMULA = String.raw`(?==|[+\-@][^\s,;]*[(|!])`;
+
+/** One CSV cell: quoted when needed, and text a spreadsheet would run as a formula (=, +, -, @) has a ' before it. */
 export function csvCell(value) {
   let s = String(value ?? '');
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  s = s.replace(new RegExp(`([,;\r\n][\t ]*)${MID_FORMULA}`, 'g'), "$1'");
   return /[",;\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
