@@ -358,6 +358,8 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   ]);
   const unreadSources = (org.warnings || [])
     .filter((w) => /^(Custom labels|Object names|Tabs|Validation messages|Path guidance|Paths) not searched/.test(w))
+    // The paths were read and none is the org's own and active: there is no guidance to check.
+    .filter((w) => !w.startsWith('Path guidance') || !org.paths || ownActivePaths(org.paths, own).length)
     .map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(/^Paths /, 'Path guidance ').replace(' not searched', ' not checked'));
   // Paths and their guidance are two reads: refused for one reason, they are named once.
   warnings.push(...new Set(unreadSources));
@@ -664,12 +666,15 @@ async function dataConnectorStage({ session, codes, soft, part, pollMs }, setup)
   return codes.flatMap((c) => dataConnectorItems(read, c));
 }
 
+/** The org's own active paths (PathAssistant rows), named with its namespace `own`. */
+const ownActivePaths = (paths, own) => (ownRows(paths, own, 'DeveloperName') || []).filter((p) => p.IsActive && !p.NamespacePrefix && API_NAME.test(p.DeveloperName || ''));
+
 /**
  * The rows of path guidance (issue #146). The steps and paths come with the org data; an org without an active path of
  * its own reads nothing more. LocalizedValue holds the translations, in one read for every language.
  */
 async function pathGuidanceStage({ session, org, own, codes, soft, partly, part }) {
-  const paths = ownRows(org.paths, own, 'DeveloperName')?.filter((p) => p.IsActive && !p.NamespacePrefix && API_NAME.test(p.DeveloperName || '')) || [];
+  const paths = ownActivePaths(org.paths, own);
   if (!paths.length || !org.pathSteps?.length) return [];
   part('paths', 'path guidance');
   const links = await queryAll(session, "SELECT PathAssistantId, ItemId FROM PathAssistantStepItem WHERE Type = 'Information'", { tooling: true }).catch(soft('Path guidance'));

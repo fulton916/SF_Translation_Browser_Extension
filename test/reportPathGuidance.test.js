@@ -136,6 +136,8 @@ test('the report: a path read that fails is one warning; without stage names the
     assert.deepEqual(out.warnings, ['Path guidance not checked: no access'], String(failOn));
     assert.deepEqual(out.rows, []);
   }
+  // No active path of its own: nothing was left unchecked.
+  assert.deepEqual((await run({ failOn: /FROM PathAssistantStepInfo/, orgPaths: paths.slice(1) })).warnings, []);
   const out = await run({ failSoap: true });
   assert.deepEqual(out.warnings, ['Stage names of path guidance not checked: no access']);
   assert.ok(out.rows.some((i) => i.name === `Demo_Path: step (${ID.call})`));
