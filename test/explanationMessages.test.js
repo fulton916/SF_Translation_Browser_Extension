@@ -9,6 +9,7 @@ import { locate, explanationMatch, needsOrgWideSearch, SOURCE } from '../src/loc
 import { groupExplanationTemplates, loadExplanationTemplates } from '../src/sfApi.js';
 import { ITEM_TYPE, ITEM_TYPES, summarize, explanationItems } from '../src/report.js';
 import { itemScope } from '../src/accessScope.js';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 
 const tpl = (Id, DeveloperName, Message, translations = [], extra = {}) => ({
   Id, DeveloperName, MasterLabel: DeveloperName.replace(/_/g, ' '), Message, ResultType: 'Failed', ExpressionSetStepType: 'Condition',
@@ -175,7 +176,7 @@ test('#25: groupExplanationTemplates and loadExplanationTemplates; an org withou
   globalThis.fetch = async (u) => (urls.push(u), { ok: true, json: async () => ({ done: true, records: [] }) });
   assert.deepEqual(await loadExplanationTemplates({ host: 'emt-empty.my.salesforce.com', sid: 's' }), []);
   assert.equal(urls.length, 1);
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"INVALID_TYPE: Cannot use: ExplainabilityMsgTemplate in this organization","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('INVALID_TYPE: Cannot use: ExplainabilityMsgTemplate in this organization');
   assert.deepEqual(await loadExplanationTemplates({ host: 'emt-none.my.salesforce.com', sid: 's' }), []);
   // Templates read, translations refused: an error, not every message untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')

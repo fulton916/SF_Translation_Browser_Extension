@@ -9,6 +9,7 @@ import { locate, detectAreas, needsOrgWideSearch, SOURCE } from '../src/locator.
 import { groupTimelines, loadTimelines } from '../src/sfApi.js';
 import { ITEM_TYPE, ITEM_TYPES, summarize, timelineItems } from '../src/report.js';
 import { itemScope } from '../src/accessScope.js';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 
 const tl = (Id, DeveloperName, MasterLabel, translations = [], extra = {}) => ({ Id, DeveloperName, MasterLabel, BaseObject: 'Account', IsActive: true, NamespacePrefix: null, translations, ...extra });
 const timelines = [
@@ -114,7 +115,7 @@ test('#31: groupTimelines and loadTimelines; an org without an Industries cloud 
   const loaded = await loadTimelines({ host: 'tl.my.salesforce.com', sid: 's' });
   assert.equal(loaded[0].translations[0].Value, 'Af');
   assert.equal(urls.length, 2);
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'TimelineObjectDefinition\' is not supported.","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('sObject type \'TimelineObjectDefinition\' is not supported.');
   assert.deepEqual(await loadTimelines({ host: 'tl-none.my.salesforce.com', sid: 's' }), []);
   // Setups read, translations refused: an error, not every name untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')

@@ -72,11 +72,19 @@ Log in to Salesforce. Your user needs:
     area instead of confirming one, and a translated message at the top of the page is not found.
   - For the parts of the missing translations report that come from the Metadata API (for example field labels and
     picklist values). Without it, the report says those parts were not checked.
-- **Customize Application**: to search custom buttons and links, in the panel and the report.
+- **View Setup and Configuration** also reads In-App Guidance prompt texts, Forecasts custom columns and Timeline
+  names, in the panel and the report.
+- **Customize Application**: to search custom buttons and links, and to read renamed Pipeline Inspection metric
+  names, in the panel and the report.
 - **View All Data**: for the report to find custom fields on standard objects.
 
 When a source can't be read, the panel and the report name the permission it needs. Each was tested on a Developer
 Edition org by giving a Minimum Access user one permission at a time (December 2026).
+- Salesforce gives the same answer for a feature the org does not have and one your user can't use. With Modify
+  Metadata, the extension asks which features the org has, and says nothing about one it does not have. Without it, the
+  note says "or this org does not have the feature".
+- Product specification types, identity verification fields and Decision Explainer messages need access that comes with
+  the feature's license, so their note names no permission.
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
   refuses the save (for example a validation rule on User), the panel shows the reason and nothing is written.
 - For **Go to translation**, the permissions of the screen it opens. When your user can't use that screen in the
