@@ -344,7 +344,7 @@ const ORG_SOURCES = {
   paths: {
     what: 'Paths',
     load: (s, failed) =>
-      queryAll(s, 'SELECT Id, DeveloperName, MasterLabel, SobjectType, SobjectProcessField, RecordTypeId, IsActive FROM PathAssistant', { tooling: true }).then((paths) =>
+      queryAll(s, 'SELECT Id, DeveloperName, NamespacePrefix, MasterLabel, SobjectType, SobjectProcessField, RecordTypeId, IsActive FROM PathAssistant', { tooling: true }).then((paths) =>
         withObjectIds(s, paths, failed)
       ),
   },
@@ -481,6 +481,29 @@ const PATH_TRANSLATION_CHUNK = 100; // step Ids per query: keeps the request add
 const PATH_TRANSLATION_PARALLEL = 3; // queries at once: an org with many steps stays under the API's concurrent limit
 const PATH_TRANSLATION_REFUSED_MS = 60 * 1000; // a read Salesforce refused or could not do is kept this long, so each lookup does not repeat it
 
+const STEP_ID = /^[a-zA-Z0-9]{15,18}$/;
+
+/**
+ * The LocalizedValue rows of path steps in some languages: [{ ParentId (the step's Id), Language, Value (rich text
+ * HTML) }]. Not cached. `languages`: codes the caller checked.
+ */
+export async function readPathStepTranslations(session, stepIds, languages) {
+  const ids = [...new Set((stepIds || []).filter((id) => STEP_ID.test(id || '')))].sort();
+  if (!ids.length || !languages?.length) return [];
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += PATH_TRANSLATION_CHUNK) chunks.push(ids.slice(i, i + PATH_TRANSLATION_CHUNK));
+  const rows = [];
+  for (let i = 0; i < chunks.length; i += PATH_TRANSLATION_PARALLEL) {
+    const pages = await Promise.all(
+      chunks
+        .slice(i, i + PATH_TRANSLATION_PARALLEL)
+        .map((c) => queryAll(session, `SELECT ParentId, Language, Value FROM LocalizedValue WHERE Language IN ('${languages.join("','")}') AND ParentId IN ('${c.join("','")}')`, { tooling: true }))
+    );
+    for (const page of pages) rows.push(...page);
+  }
+  return rows.filter((r) => r.Value);
+}
+
 /**
  * The translated path guidance (Translation Workbench → Path Step Rich Text) in one language, read once per
  * org and language and kept 5 minutes: { step Id → translated rich text HTML }. The Tooling API object LocalizedValue
@@ -489,21 +512,10 @@ const PATH_TRANSLATION_REFUSED_MS = 60 * 1000; // a read Salesforce refused or c
  * the language is absent. A read Salesforce refused is kept for a minute, then read again.
  */
 export function loadPathStepTranslations(session, steps, language, { refresh = false } = {}) {
-  const ids = [...new Set((steps || []).map((s) => s.Id).filter((id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '')))].sort();
+  const ids = [...new Set((steps || []).map((s) => s.Id).filter((id) => STEP_ID.test(id || '')))].sort();
   if (!ids.length || !/^[a-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve({});
   const key = `${session.host}|${language}|${ids.join(',')}`;
-  const chunks = [];
-  for (let i = 0; i < ids.length; i += PATH_TRANSLATION_CHUNK) chunks.push(ids.slice(i, i + PATH_TRANSLATION_CHUNK));
-  const load = async () => {
-    const rows = [];
-    for (let i = 0; i < chunks.length; i += PATH_TRANSLATION_PARALLEL) {
-      const pages = await Promise.all(
-        chunks.slice(i, i + PATH_TRANSLATION_PARALLEL).map((c) => queryAll(session, `SELECT ParentId, Value FROM LocalizedValue WHERE Language = '${language}' AND ParentId IN ('${c.join("','")}')`, { tooling: true }))
-      );
-      rows.push(...pages.flat());
-    }
-    return Object.fromEntries(rows.filter((r) => r.Value).map((r) => [r.ParentId, r.Value]));
-  };
+  const load = async () => Object.fromEntries((await readPathStepTranslations(session, ids, [language])).map((r) => [r.ParentId, r.Value]));
   return cached(pathTranslationCache, key, refresh, load, { refusedTtl: PATH_TRANSLATION_REFUSED_MS });
 }
 

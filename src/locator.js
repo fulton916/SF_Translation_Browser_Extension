@@ -1596,6 +1596,15 @@ export function pathOfStep(dn, paths = [], objects = []) {
   return i > 0 ? { path: null, object: rest.slice(0, i), field: rest.slice(i + 1) } : { path: null, object: rest, field: null };
 }
 
+/**
+ * The Go to translation target of a path step's guidance: Translation Workbench → Path Step Rich Text. The grid's
+ * master cell holds the raw Info HTML (checked live: every row equals Info exactly).
+ */
+export function pathStepGoto(org, step) {
+  const lines = htmlLines(step.Info);
+  return { ...workbench(org, { component: 'Path Step Rich Text' }).goto, rows: [step.Info, lines.join(' ')], rowMatch: 'richText', rowLabel: truncate(lines[0], 80) };
+}
+
 function pathStepResult(org, step, where, describes, confidence, translated = false) {
   const lines = htmlLines(step.Info);
   // The guidance as the user sees it: its translation when that is the text pointed at (issue #82).
@@ -1624,8 +1633,7 @@ function pathStepResult(org, step, where, describes, confidence, translated = fa
       `Find the row that starts with "${truncate(step.Info, 50)}". The list shows the raw HTML; the text starts "${truncate(lines[0], 60)}".`,
       'Double-click its translation cell. The whole guidance block is one translation: keep its formatting (lists, bold, links).',
     ],
-    // The grid's master cell holds the raw Info HTML (checked live: every row equals Info exactly).
-    goto: { ...base.goto, rows: [step.Info, lines.join(' ')], rowMatch: 'richText', rowLabel: truncate(lines[0], 80) },
+    goto: pathStepGoto(org, step),
     copy: step.DeveloperName,
     notes,
   };

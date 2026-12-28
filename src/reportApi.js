@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, askMetadataAgain, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, askMetadataAgain, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, readPathStepTranslations, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -35,6 +35,8 @@ import {
   reportTypeItems,
   parseReportType,
   promptItems,
+  parsePathStages,
+  pathGuidanceItems,
   GLOBAL_ACTION_OBJECT,
   homeLinkItems,
   HOME_PAGE_OBJECT,
@@ -354,18 +356,22 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     // An org without In-App Guidance has none: an empty list, no warning.
     loadPrompts(session, { refresh: true }).catch(soft('In-App Guidance texts')),
   ]);
-  warnings.push(...(org.warnings || []).filter((w) => /^(Custom labels|Object names|Tabs|Validation messages) not searched/.test(w)).map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(' not searched', ' not checked')));
+  const unreadSources = (org.warnings || [])
+    .filter((w) => /^(Custom labels|Object names|Tabs|Validation messages|Path guidance|Paths) not searched/.test(w))
+    .map((w) => w.replace('Validation messages', `Validation messages ${NO_FIELDS}`).replace(/^Paths /, 'Path guidance ').replace(' not searched', ' not checked'));
+  // Paths and their guidance are two reads: refused for one reason, they are named once.
+  warnings.push(...new Set(unreadSources));
 
   // The object files, the flow text and web tabs, and the global value sets are read at the same time: one status line
   // says how far each of them is.
-  const parts = { objects: '', files: '', sets: '', chat: '', standard: '', alerts: '', connectors: '' };
+  const parts = { objects: '', files: '', sets: '', chat: '', standard: '', alerts: '', connectors: '', paths: '' };
   const part = (key, text) => {
     parts[key] = text;
     const now = Object.values(parts).filter(Boolean);
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
   const stages = { session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs };
-  const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows] = await Promise.all([
+  const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows, pathRows] = await Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
     flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null, prompts),
     valueSetStage(stages, valueSets),
@@ -373,6 +379,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     standardValueSetStage(stages, standardSetFiles),
     recordAlertStage(stages, recordAlerts),
     dataConnectorStage(stages, dataConnectors),
+    pathGuidanceStage(stages),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
@@ -381,7 +388,7 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
   if (reportTypes?.salesforce.length) notes.push(`Report types Salesforce made and no one changed, left out: ${reportTypes.salesforce.length} (${reportTypes.salesforce.join(', ')}).`);
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, fileRows.prompts, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, chatRows);
+  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, fileRows.prompts, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, pathRows, chatRows);
   // Go to translation then looks for an own name without the namespace too (locator.js withOwnNames).
   const shown = own ? items.map((i) => (i.goto?.page === 'workbench' ? { ...i, goto: { ...i.goto, ownNamespace: own } } : i)) : items;
   return { orgId, orgDefault, namespace: own, active, ...summarize(languages, shown), warnings, notes };
@@ -655,6 +662,34 @@ async function dataConnectorStage({ session, codes, soft, part, pollMs }, setup)
   if (!files) return [];
   const read = withDataConnectorTranslations(setup, files);
   return codes.flatMap((c) => dataConnectorItems(read, c));
+}
+
+/**
+ * The rows of path guidance (issue #146). The steps and paths come with the org data; an org without an active path of
+ * its own reads nothing more. LocalizedValue holds the translations, in one read for every language.
+ */
+async function pathGuidanceStage({ session, org, own, codes, soft, partly, part }) {
+  const paths = ownRows(org.paths, own, 'DeveloperName')?.filter((p) => p.IsActive && !p.NamespacePrefix && API_NAME.test(p.DeveloperName || '')) || [];
+  if (!paths.length || !org.pathSteps?.length) return [];
+  part('paths', 'path guidance');
+  const links = await queryAll(session, "SELECT PathAssistantId, ItemId FROM PathAssistantStepItem WHERE Type = 'Information'", { tooling: true }).catch(soft('Path guidance'));
+  const mine = new Set(paths.map((p) => p.Id));
+  const ownLinks = (links || []).filter((l) => mine.has(l.PathAssistantId));
+  const withText = new Set(ownLinks.map((l) => l.PathAssistantId));
+  const names = paths.filter((p) => withText.has(p.Id)).map((p) => p.DeveloperName);
+  const what = 'Stage names of path guidance';
+  const [translations, xml] = names.length
+    ? await Promise.all([
+        readPathStepTranslations(session, ownLinks.map((l) => l.ItemId), codes).catch(soft('Path guidance')),
+        // Not read: the rows stay, named by the step's Id.
+        readMetadata(session, 'PathAssistant', names, undefined, { onUnread: partly((n) => `${what} ${n}`) }).catch(soft(what)),
+      ])
+    : [null, null];
+  part('paths', '');
+  if (!translations) return [];
+  const stages = new Map(names.map((n) => [n, parsePathStages(xml?.[n])]));
+  const objectLabels = new Map((org.objects || []).map((o) => [o.name, o.label]));
+  return codes.flatMap((language) => pathGuidanceItems({ language, steps: org.pathSteps, paths, links: ownLinks, stages, translations, objectLabels }));
 }
 
 /** The rows of the org's own global value sets. */

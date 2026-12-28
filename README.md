@@ -148,8 +148,8 @@ To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values (custom fields, global value sets, and
 standard picklists such as Lead Source, Opportunity Stage and Forecast Category, by the label Salesforce shows), related list labels, record types,
-messages of active validation rules, lookup filter messages (error and informational), page layout sections, object and global quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, renamed Pipeline Inspection metric names, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, custom report types (name, description, section names and renamed column names), In-App Guidance prompt and walkthrough texts (title, header, body and button labels), and renamed standard objects and fields. It leaves out Salesforce's own
-section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, Salesforce's standard global actions (NewTask, LogACall…), report types Salesforce made that no one changed (flow orchestration, activity and program report types), the In-App Guidance prompts Salesforce ships, and help texts of standard fields.
+messages of active validation rules, lookup filter messages (error and informational), page layout sections, object and global quick actions, buttons and links, Classic home page custom links, field set labels, Apex sharing reason labels, workflow task subjects, tabs, Lightning and Classic app names, custom objects' Record Name labels, flow text, renamed Pipeline Inspection metric names, Industries Timeline names, identity verification field labels, Decision Explainer message templates, record alert categories and templates, Data Cloud data connector texts, custom report types (name, description, section names and renamed column names), In-App Guidance prompt and walkthrough texts (title, header, body and button labels), path guidance, and renamed standard objects and fields. It leaves out Salesforce's own
+section names and action labels (Salesforce translates them), page layout sections named "Custom Links", managed package items, Salesforce's standard apps, Salesforce's standard global actions (NewTask, LogACall…), report types Salesforce made that no one changed (flow orchestration, activity and program report types), the In-App Guidance prompts Salesforce ships, and help texts of standard fields. It does not list report and dashboard names and descriptions, or the parts of a report (bucket fields, formulas, chart titles) and of a dashboard (component titles, subtitles and footers): look those up in the panel.
 
 A custom object's **Record Name** (its Name field label, such as "Widget Name") is a "Field label" row named `<object>.Name`.
 **Go to translation** opens Rename Tabs and Labels on that object's page with Record Name marked. Objects without a tab
@@ -232,6 +232,14 @@ label too. Translation Workbench shows an error on the connector's Help Text asp
 form (Setup → Data Cloud → Other Connectors → New) show these texts in the user's language (checked in French in a Trailhead
 playground with Data Cloud, Dec 2026). An org without data connectors adds no rows.
 
+**Path guidance** (type "Path guidance") is the Guidance for Success of each step of the org's own active paths (Setup → Path
+Settings), one row per step with text and language: Translation Workbench → Path Step Rich Text. A row is named `<path>: <stage>`,
+for example `Sales_Path: Prospecting`, and its Object column is the path's object. The whole guidance is one translation; the report
+shows it without its formatting. When two stages of a path have the same guidance, both stages and the step's Id are in the name:
+Salesforce does not say which is which, and **Go to translation** finds the row by that Id. Inactive paths, managed package paths and
+steps without text add no rows. No **Save** here: only the Translation Workbench page saves path guidance. Use **Go to translation**,
+which marks the row there.
+
 **Bot text** (type "Bot text") is each dialog name and message of the org's own Einstein bots, bot templates and bot blocks, one
 row per text and language. A bot shows its active version (else its newest). Rows come only for the languages the bot, template or
 block talks in (bot builder → Overview → Languages or Conversation Languages): a language the bot does not have is not a missing
@@ -293,7 +301,7 @@ such as French (Canada) for French) can see. It reads their profiles,
 permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
 labels, help texts, picklist values and related list labels need Read on the field (a standard picklist value, such as a Lead Source, is hidden only when
 none of the fields that share it can be read: Lead, Contact and Opportunity Lead Source and Account Source), and validation and lookup filter messages need Create or Edit on
-the object. Record types and renamed standard objects need Read on the object, and renamed standard fields Read on the field: a record shows its record type's name to everyone who can read it, whether or not
+the object. Record types, path guidance and renamed standard objects need Read on the object, and renamed standard fields Read on the field: a record shows its record type's name to everyone who can read it, whether or not
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
 value set values (standard picklist values are scoped, above), list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
