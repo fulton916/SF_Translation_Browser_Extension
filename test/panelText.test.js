@@ -59,3 +59,10 @@ test('chatApi: blockVersionId needs exactly one block version holding every dial
   assert.equal(blockVersionId(['Z'], rows), null);
   assert.equal(blockVersionId(['A'], undefined), null);
 });
+
+test('panelText: Hebrew is Salesforce\'s iw, listed once even when it is viewed or the org default (issue #123)', () => {
+  for (const [orgDefault, viewing] of [['en_US', null], ['en_US', 'iw'], ['iw', 'iw']]) {
+    const hebrew = P.languageOptions(orgDefault, viewing).filter(([text]) => text.startsWith('Hebrew'));
+    assert.deepEqual(hebrew.map(([, code]) => code), ['iw']);
+  }
+});
