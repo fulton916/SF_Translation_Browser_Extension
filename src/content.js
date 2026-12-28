@@ -8,6 +8,9 @@
   // disconnected (chrome.runtime.id is gone), so a fresh copy must take over.
   // The files before this one can run again on the same page: they do nothing until started from here.
   if (window.__sftlAlive?.()) return;
+  // A site page opened while an update installs can get the old version's list of files (background.js syncSites).
+  // Leave the page unmarked, so the next load, with every file, takes over.
+  if (!globalThis.sftlPageTools || !globalThis.sftlTargetCapture || !globalThis.sftlAutofill) return;
   window.__sftlAlive = () => {
     try {
       return !!chrome.runtime?.id;

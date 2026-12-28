@@ -167,6 +167,14 @@ test('the scripts loaded again into a page that has them: one shortcut message, 
   page.close();
 });
 
+test('a page that got an older list of files works once every file is loaded', async () => {
+  const page = await openPage({ url: RECORD, html: FIELD, missing: ['src/pageTools.js', 'src/targetCapture.js', 'src/autofill.js'] });
+  assert.equal(page.receive({ type: 'sftl:getTarget' }), undefined);
+  page.inject();
+  assert.equal(page.rightClick($(page, 'label')).text, 'Paint Color');
+  page.close();
+});
+
 test('Check this page collects each visible text with the hints a right-click gives', async () => {
   const page = await openPage({ url: RECORD, html: `${FIELD}<button>Save</button><button style="display:none">Hidden</button>` });
   const { url, texts } = structuredClone(page.window.__sftlCollectPage());
