@@ -129,7 +129,7 @@ const flowComponent = {
       ['flowDefSelect', type === 'Flow' ? FLOWS : [['300000000000009', 'Nightly Job']]],
       ['flowCompSelect', [['ver', 'Version Name'], ['scr', 'Screen Info'], ['fld', 'Screen Component']]],
       ...(part === 'scr' ? [['flowVersionSelect', [['1', '1'], ['2', '2'], ['3', '3']]]] : []),
-      ...(part === 'fld' ? [['flowScreenSelect', [['s1', 'Welcome'], ['s2', 'Survey']]], ['flowScreenFieldSelect', screen === 's2' ? [['f3', 'Rating']] : [['f1', 'Intro'], ['f2', 'Name']]]] : []),
+      ...(part === 'fld' ? [['flowScreenSelect', [['s1', 'Welcome'], ['s2', 'Survey']]], ['flowScreenFieldSelect', screen === 's2' ? [['f4', 'Reason'], ['f3', 'Rating']] : [['f1', 'Intro'], ['f2', 'Name']]]] : []),
       ...(part === 'ver' ? [] : [['aspectSelect', [['label', 'Field Label'], ['desc', 'Description']]]]),
     ],
     rows: (picked) => (picked.flowScreenFieldSelect === 'f3' && picked.aspectSelect === 'desc' ? ['How was it?', 'Other'] : ['Finish', 'Back']),
@@ -142,7 +142,7 @@ test('Flow: sets each list in turn, the flow by its Id, then marks the row', asy
   const page = await openTranslatePage({ components: flowComponent, pending: flowText(ON_SCREEN, 'How was it?') });
   assert.match(await page.finished(), /^Found "How was it\?" \(marked\)\. Double-click/);
   assert.deepEqual(page.changes, [
-    'lang=fr', 'component=FlowDefinition', 'flowTypeSelect=Flow', 'flowDefSelect=300000000000002', 'flowCompSelect=fld', 'flowScreenSelect=s2', 'aspectSelect=desc',
+    'lang=fr', 'component=FlowDefinition', 'flowTypeSelect=Flow', 'flowDefSelect=300000000000002', 'flowCompSelect=fld', 'flowScreenSelect=s2', 'flowScreenFieldSelect=f3', 'aspectSelect=desc',
   ]);
   assert.deepEqual(page.marked(), ['How was it?']);
   page.close();

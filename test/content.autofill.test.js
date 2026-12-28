@@ -174,17 +174,23 @@ test('a field: goes on to Step 2 once, then marks its row there', async () => {
   assert.equal(typed.document.getElementById('fbilling_address0').value, 'Adresse');
   typed.close();
 
+  // The page showed the field as "Account Phone": that row, not the one named "Phone".
+  const both = await open(STAGE, stepTwo.replace('</table>', `${input('faccount_phone0', 'Account Phone')}</table>`), pending({ ...ACCOUNT, fieldLabel: 'Phone', fieldName: 'Phone', shownLabels: ['Account Phone'] }));
+  assert.equal(await both.finished(), 'Found "Account Phone" (marked). Change it, then Save.');
+  assert.equal(pointed(both).id, 'faccount_phone0');
+  both.close();
+
   const gone = await open(STAGE, stepTwo, pending({ ...ACCOUNT, fieldLabel: 'Shoe Size', fieldName: 'ShoeSize' }));
   assert.equal(await gone.finished(), 'Could not find the "Shoe Size" field on Step 2. Look for it in the list.');
   assert.equal(pointed(gone), null);
   gone.close();
 });
 
-test("a custom object's Record Name: by its label, else by its text now; not there says so", async () => {
+test("a custom object's Record Name: by its id, its label or its text now; not there says so", async () => {
   const goto = { ...CUSTOM, recordName: true, recordNameLabel: 'Widget Name' };
   const wait = { ...pending(goto), page: 'renameStage' };
   const path = '/_ui/core/i18n/entity/RenameEntityUi/e?id=01I000000000001';
-  for (const [html, id] of [[input('x', 'Singular') + input('y', 'Record Name'), 'y'], [input('x', 'Singulier') + input('y', "Nom de l'enregistrement", 'Widget Name'), 'y']]) {
+  for (const [html, id] of [[input('x', 'Singular') + input('y', 'Record Name'), 'y'], [input('x', 'Singulier') + input('y', "Nom de l'enregistrement", 'Widget Name'), 'y'], [input('x', 'Singulier') + input('entity_namefield', "Nom de l'enregistrement", 'Gadget'), 'entity_namefield']]) {
     const page = await open(path, `<table>${html}</table>`, wait);
     assert.equal(await page.finished(), 'Change the Record Name (marked), then Save.');
     assert.equal(pointed(page).id, id);

@@ -136,7 +136,7 @@ export async function openExtensionPage(file, { search = '', local = {}, session
   window.HTMLElement.prototype.scrollIntoView = () => {};
 
   const timers = new Set(); // stopped when the page closes, as Chrome does
-  const kept = (t) => (timers.add(t), t);
+  const kept = (t) => (timers.add(t), t.unref()); // unref: a test that fails before close() still lets the run end
   const pageTimers = {
     setTimeout: (...a) => kept(node.setTimeout(...a)),
     setInterval: (...a) => kept(node.setInterval(...a)),

@@ -17,11 +17,12 @@ const fault = (message, code) => ({ ok: false, status: 500, text: async () => `<
 
 /**
  * labels: { 'Demo_Bye|fr': 'Au revoir' }, fields: { 'Demo_Size__c|fr': 'Taille' }: the translations the org has.
- * Returns { fetch, labels, fields, writes, fail, hold }. fail: [[pattern, status, message, code]], tried on each call as
+ * Returns { fetch, labels, fields, writes, fail, hold, forgets }. fail: [[pattern, status, message, code]], tried on each call as
  * "<method> <address> <body>"; a call that matches is refused. hold: { test: pattern, until: promise }: a read whose address matches waits for it.
+ * forgets: true: a write is accepted and the next read does not show it.
  */
 export function reportOrg({ languages = ['fr', 'de'], labels = {}, fields = {}, access = {} } = {}) {
-  const org = { labels, fields, writes: [], fail: [], languages };
+  const org = { labels, fields, writes: [], fail: [], forgets: false, languages };
   const nameOf = (id) => Object.keys(LABELS).find((n) => LABELS[n][0] === id);
   // A translation's Id holds its label and language: 01j, the label's number, the language's.
   const codes = ['fr', 'de'];
@@ -62,7 +63,7 @@ export function reportOrg({ languages = ['fr', 'de'], labels = {}, fields = {}, 
         for (const [, entry] of entries.matchAll(/<s:fields>(.*?)<\/s:fields>/gs)) {
           const field = /<s:name>([^<]+)</.exec(entry)[1];
           const text = /<s:label>([^<]*)</.exec(entry)[1];
-          org.fields[`${field}|${lang}`] = text;
+          if (!org.forgets) org.fields[`${field}|${lang}`] = text;
           org.writes.push(`${field} ${lang}: ${text}`);
         }
         return `<result><created>false</created><fullName>${fullName}</fullName><success>true</success></result>`;
@@ -86,7 +87,7 @@ export function reportOrg({ languages = ['fr', 'de'], labels = {}, fields = {}, 
       const known = translations().find((t) => url.endsWith(`/${t.Id}`));
       const name = nameOf(known?.ExternalStringId || body.ExternalStringId);
       const lang = known?.Language || body.Language;
-      org.labels[`${name}|${lang}`] = body.Value;
+      if (!org.forgets) org.labels[`${name}|${lang}`] = body.Value;
       org.writes.push(`${name} ${lang}: ${body.Value}`);
       return known ? { ok: true, status: 204, text: async () => '' } : json({ id: idOf(name, lang), success: true });
     }

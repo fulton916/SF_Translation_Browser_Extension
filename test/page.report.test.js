@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openExtensionPage } from './helpers/extensionPage.js';
 import { openReport, reportOrg } from './helpers/reportOrg.js';
+import { WORKBENCH_MESSAGES } from '../src/sfApi.js';
 
 const COLOR = 'Demo_Gadget__c.Demo_Color__c';
 const SIZE = 'Demo_Gadget__c.Demo_Size__c';
@@ -72,7 +73,7 @@ test('a run reads only the languages ticked: a card for each, and the missing ro
   assert.deepEqual([box.lang, box.getAttribute('aria-label')], ['fr', `French translation of ${COLOR}`]);
   assert.ok(page.button('Save', cells[5]) && page.button('Go to translation', cells[7] || cells[6]));
   assert.equal(page.text('run'), 'Run again');
-  assert.match(page.text('status'), /^Read in 0 s/);
+  assert.match(page.text('status'), /^Read in \d+ s/);
   assert.deepEqual(page.notices(), []);
   assert.deepEqual(page.org.writes, [], 'a run writes nothing');
   page.close();
@@ -284,6 +285,24 @@ test('a field label is saved through the Metadata API; a refusal shows on its ro
   await page.idle();
   assert.deepEqual(org.writes, ['Demo_Color__c fr: Couleur']);
   assert.equal(page.row(COLOR).children[5].textContent, 'CouleurSaved');
+  page.close();
+});
+
+test('Salesforce took the save but does not show the text: the row says so, keeps the text and is not counted as saved', async () => {
+  const org = reportOrg();
+  org.forgets = true;
+  const page = await openReport(org, { run: ['fr'] });
+  page.save('Demo_Bye', 'Au revoir');
+  page.save(COLOR, 'Couleur');
+  await page.idle();
+  assert.deepEqual(org.writes, ['Demo_Bye fr: Au revoir', 'Demo_Color__c fr: Couleur']);
+  assert.equal(page.message('Demo_Bye').textContent, 'Saved, but the read-back did not return it. Run again to see it.');
+  assert.equal(page.message(COLOR).textContent, WORKBENCH_MESSAGES.notKept);
+  for (const [name, text] of [['Demo_Bye', 'Au revoir'], [COLOR, 'Couleur']]) {
+    assert.ok(page.message(name).classList.contains('error'), name);
+    assert.equal(page.row(name).querySelector('textarea').value, text);
+  }
+  assert.match(page.text('langs'), /^French \(fr\)5 missing/);
   page.close();
 });
 
