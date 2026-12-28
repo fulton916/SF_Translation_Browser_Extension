@@ -72,6 +72,45 @@ test('activity fields: Read on the Task or the Event field keeps them', () => {
   assert.equal(itemScope(row(ITEM_TYPE.PICKLIST_VALUE, 'Activity', 'Activity.Kind__c: Call'), taskOnly, SCOPE).keep, true);
 });
 
+// A standard value set row as report.js standardValueSetItems makes it (issue #141): named "<set>: <value>".
+const LEAD_SOURCE = ['Lead.LeadSource', 'Account.AccountSource', 'Contact.LeadSource', 'Opportunity.LeadSource'];
+const sourceRow = (usedBy = LEAD_SOURCE, language = 'fr') => ({ ...row(ITEM_TYPE.PICKLIST_VALUE, 'Lead', 'LeadSource: Web', language), valueSet: 'LeadSource', ...(usedBy ? { usedBy } : {}) });
+const SOURCE_SCOPE = orgScope({ objects: ['Lead', 'Account', 'Contact', 'Opportunity'], fields: LEAD_SOURCE, tabs: [] });
+const readers = (objects, fields) => combineAccess({ objects: objects.map((o) => ({ SobjectType: o, PermissionsRead: true })), fields: fields.map((f) => ({ Field: f, PermissionsRead: true })), tabs: [] });
+const ALL_OBJECTS = ['Lead', 'Account', 'Contact', 'Opportunity'];
+
+test('standard value set values: hidden only when no field that uses the set can be read', () => {
+  assert.deepEqual(itemScope(sourceRow(), readers(ALL_OBJECTS, []), SOURCE_SCOPE), { keep: false, scoped: true, why: null }, 'no field Read');
+  assert.equal(itemScope(sourceRow(), readers([], LEAD_SOURCE), SOURCE_SCOPE).keep, false, 'no object Read');
+  for (const f of LEAD_SOURCE) assert.deepEqual(itemScope(sourceRow(), readers(ALL_OBJECTS, [f]), SOURCE_SCOPE), { keep: true, scoped: true, why: null }, f);
+});
+
+test('standard value set values: a required field follows its object; an undecided one keeps the row', () => {
+  const stage = { ...row(ITEM_TYPE.PICKLIST_VALUE, 'Opportunity', 'OpportunityStage: Prospecting'), valueSet: 'OpportunityStage', usedBy: ['Opportunity.StageName'] };
+  assert.equal(itemScope(stage, readers(['Opportunity'], []), SOURCE_SCOPE).keep, true, 'no field-level security: Read on the object');
+  assert.equal(itemScope(stage, readers(['Lead'], []), SOURCE_SCOPE).keep, false);
+  // Partner has no object permissions and Partner.Role no field-level security: who sees it is not known.
+  assert.deepEqual(itemScope(sourceRow(['Lead.LeadSource', 'Partner.Role']), readers([], []), SOURCE_SCOPE), { keep: true, scoped: false, why: 'No permission decides this field' });
+});
+
+test('standard value set values: kept, not scoped, when their fields or the permissions could not be read', () => {
+  const none = readers([], []);
+  assert.deepEqual(itemScope(sourceRow(null), none, SOURCE_SCOPE), { keep: true, scoped: false, why: 'The fields that use this standard value set are not known' });
+  assert.equal(itemScope(sourceRow(), { ...none, fields: null }, SOURCE_SCOPE).why, 'Field permissions could not be read');
+  assert.equal(itemScope(sourceRow(), { ...none, objects: null }, SOURCE_SCOPE).why, 'Object permissions could not be read');
+});
+
+test('standard value set values: the report hides them per language and reads every object that uses the set', () => {
+  assert.deepEqual(scopeTargets([sourceRow()]).objects, ['Account', 'Contact', 'Lead', 'Opportunity']);
+  const byLanguage = new Map([
+    ['fr', { users: 1, access: readers(ALL_OBJECTS, []), scope: SOURCE_SCOPE, unchecked: [] }],
+    ['de', { users: 1, access: readers(ALL_OBJECTS, ['Contact.LeadSource']), scope: SOURCE_SCOPE, unchecked: [] }],
+  ]);
+  const out = scopeItems([sourceRow(), sourceRow(LEAD_SOURCE, 'de')], byLanguage);
+  assert.deepEqual(out.items.map((i) => i.language), ['de']);
+  assert.deepEqual([...out.hidden], [['fr', 1]]);
+});
+
 test('tabs: object Read and the tab not hidden; web tabs by their visibility', () => {
   const tab = row(ITEM_TYPE.TAB, 'SFTL_Widget__c', 'SFTL_Widget__c');
   assert.equal(itemScope(tab, FRENCH, SCOPE).keep, true);

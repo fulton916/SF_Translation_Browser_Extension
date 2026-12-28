@@ -4,7 +4,7 @@
 // Report rows for standard picklist values (issue #6): StandardValueSetTranslation "<set>-<language>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ITEM_TYPE, STANDARD_VALUE_SETS, metadataRecords, parseValueSetTranslation, standardValueSetField, standardValueSetItems, summarize } from '../src/report.js';
+import { ITEM_TYPE, STANDARD_VALUE_SETS, metadataRecords, parseValueSetTranslation, standardValueSetField, standardValueSetItems, standardValueSetUses, summarize } from '../src/report.js';
 import { saveTarget, savedNote } from '../src/reportSave.js';
 import { workbenchEntry } from '../src/sfApi.js';
 
@@ -35,6 +35,14 @@ test('a standard value set names its picklist field', () => {
   assert.equal(standardValueSetField('Case', OBJECTS), null, 'an object name alone is not a set of it');
   assert.equal(STANDARD_VALUE_SETS.length, 143, '142 from the CLI list, and ForecastCategoryName (issue #8)');
   assert.equal(new Set(STANDARD_VALUE_SETS).size, 143);
+});
+
+test('the fields that use a standard value set, of the org\'s objects (issue #141)', () => {
+  assert.deepEqual(standardValueSetUses('LeadSource', OBJECTS), ['Lead.LeadSource', 'Account.AccountSource', 'Account.PersonLeadSource', 'Contact.LeadSource', 'Opportunity.LeadSource']);
+  assert.deepEqual(standardValueSetUses('LeadSource', ['Contact']), ['Contact.LeadSource'], 'an org without Lead');
+  assert.deepEqual(standardValueSetUses('Industry', OBJECTS), ['Account.Industry', 'Lead.Industry']);
+  assert.deepEqual(standardValueSetUses('CaseStatus', OBJECTS), ['Case.Status'], 'one field: the one the set names');
+  assert.deepEqual(standardValueSetUses('AOIMediaType', OBJECTS), []);
 });
 
 test('standard value set rows: one per value, matched by the label Salesforce shows', () => {
@@ -143,5 +151,7 @@ test('the report reads the standard value sets of the org\'s objects, names each
   ]);
   const closed = rows.find((i) => i.master === 'Closed - Converted');
   assert.equal(closed.goto.parent, 'Lead Status', "the tree's label, not the describe's \"Status\"");
+  assert.deepEqual(closed.usedBy, ['Lead.Status'], 'only fields the org has');
+  assert.equal(rows.find((i) => i.valueSet === 'CareItemStatus').usedBy, undefined);
   assert.deepEqual(out.missing.filter((i) => i.valueSet).map((i) => i.name), ['LeadStatus: Closed - Converted']);
 });

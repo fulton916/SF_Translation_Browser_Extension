@@ -1156,6 +1156,32 @@ const STANDARD_VALUE_SET_FIELDS = {
   WorkTypeGroupAddInfo: ['WorkTypeGroup', 'AdditionalInformation'],
 };
 
+// Sets used by more than one field (Metadata API guide, "StandardValueSet Names and Standard Picklist Fields"), person
+// accounts' own copies of the Contact fields, and Individual.Salutation (not in the guide; same values, dev org). The report's "Only what users can see" hides such a set's values
+// only when none of these is visible (issue #141). Left out: CampaignMember, AccountCleanInfo and LeadCleanInfo
+// fields, which repeat the Lead's, Contact's or Account's value.
+const SHARED_VALUE_SET_FIELDS = {
+  AccountRating: ['Account.Rating', 'Lead.Rating'],
+  Industry: ['Account.Industry', 'Lead.Industry'],
+  LeadSource: ['Lead.LeadSource', 'Account.AccountSource', 'Account.PersonLeadSource', 'Contact.LeadSource', 'Opportunity.LeadSource'],
+  PartnerRole: ['Partner.Role', 'PartnerRole.ReverseRole'],
+  QuantityUnitOfMeasure: ['Product2', 'ProductConsumed', 'ProductItem', 'ProductRequestLineItem', 'ProductRequired', 'ProductTransfer', 'ReturnOrderLineItem'].map((o) => `${o}.QuantityUnitOfMeasure`),
+  SalesTeamRole: ['OpportunityTeamMember', 'UserAccountTeamMember', 'UserTeamMember', 'AccountTeamMember'].map((o) => `${o}.TeamMemberRole`),
+  Salutation: ['Contact.Salutation', 'Lead.Salutation', 'Account.Salutation', 'Individual.Salutation'],
+  ServTerrMemRoleType: ['ServiceTerritoryMember.TerritoryType', 'ServiceTerritoryMember.Role'],
+};
+
+/**
+ * Every field that may use a standard value set, as 'Object.Field', for the objects in `objects`. Whether the org has
+ * each field is for the caller to check (a person account field without person accounts). Pure.
+ */
+export function standardValueSetUses(name, objects) {
+  const have = new Set(objects || []);
+  if (SHARED_VALUE_SET_FIELDS[name]) return SHARED_VALUE_SET_FIELDS[name].filter((f) => have.has(f.split('.')[0]));
+  const one = standardValueSetField(name, objects);
+  return one ? [`${one.object}.${one.field}`] : [];
+}
+
 /**
  * The picklist field of a standard value set: { object, field }, or null when its object is not in `objects` (the
  * org's object API names). "<Object><Field>" names are split at the longest object name that starts them
@@ -1170,8 +1196,8 @@ export function standardValueSetField(name, objects) {
 }
 
 /**
- * Values of one standard value set (`valueSet`: { name, object, objectLabel, fieldLabels }, object null when the set
- * is checked only for its translations; fieldLabels: the field's label in the org default language, then in the
+ * Values of one standard value set (`valueSet`: { name, object, objectLabel, fieldLabels, usedBy }, object null when the set
+ * is checked only for its translations; usedBy: the org's fields that use the set, 'Object.Field'; fieldLabels: the field's label in the org default language, then in the
  * user's, since the Workbench tree names a standard field in the language Setup is shown in (issue #137); `values`: parseValueSetTranslation of its StandardValueSetTranslation).
  * Rows are named "<set>: <master label>" and carry `valueSet` for Save (reportSave.js). Workbench lists the values
  * under Picklist Value → the object → the field.
@@ -1192,6 +1218,7 @@ export function standardValueSetItems({ language, valueSet, values }) {
       objectLabel: valueSet.object ? valueSet.objectLabel || valueSet.object : `Standard value set ${valueSet.name}`,
       name: `${valueSet.name}: ${v.masterLabel}`,
       valueSet: valueSet.name,
+      ...(valueSet.usedBy?.length ? { usedBy: valueSet.usedBy } : {}),
       ...(valueSet.name === 'ForecastCategoryName' ? { noSave: NO_SAVE.forecastCategory } : {}),
       master: v.masterLabel,
       translated: !!v.translation.translation,

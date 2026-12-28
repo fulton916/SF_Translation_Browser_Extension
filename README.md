@@ -288,11 +288,12 @@ read the same parts of the org; otherwise the card says why it is not compared. 
 **Only what [language] users can see** hides rows that no active user with that language (or one of its regional variants,
 such as French (Canada) for French) can see. It reads their profiles,
 permission sets and permission set groups (with muting applied): object tabs need Read on the object and a visible tab, field
-labels, help texts, picklist values and related list labels need Read on the field, and validation and lookup filter messages need Create or Edit on
+labels, help texts, picklist values and related list labels need Read on the field (a standard picklist value, such as a Lead Source, is hidden only when
+none of the fields that share it can be read: Lead, Contact and Opportunity Lead Source and Account Source), and validation and lookup filter messages need Create or Edit on
 the object. Record types and renamed standard objects need Read on the object, and renamed standard fields Read on the field: a record shows its record type's name to everyone who can read it, whether or not
 they can create records of that type. Layout sections, buttons, links and quick actions need Read on the object and a page layout that
 holds them assigned to one of the users' profiles, for any record type (the record you open picks the layout). Custom labels, global
-value set values, list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
+value set values (standard picklist values are scoped, above), list buttons (they show on list views and related lists), objects with no layout assignment, buttons and quick
 actions that a Lightning record page of the object lists (Dynamic Actions), global quick actions (the global publisher layout decides where they show), flow text, field set labels (custom pages and components show them), Apex sharing reason labels (a record's sharing details show them), workflow task subjects (who may see the tasks they create decides), app names (app visibility on profiles and permission sets decides who sees them), home page custom links (home page layouts decide who sees them), Pipeline Inspection metric names, Timeline names, identity verification field labels, explanation messages and record alert categories and templates stay, marked "not scoped". Flow text is not
 scoped because who sees a flow depends on more than user settings: the Run Flows permission, the flow's own access setting, and the
 pages, buttons and actions that start it.
