@@ -164,6 +164,8 @@ test('rowFor: status of each text from its top card', () => {
 
   assert.equal(rowFor(item, result([admin, wb])).status, 'admin');
   assert.equal(rowFor(item, result([admin, wb])).more, 1);
+  // Cards held back by the lookup (issue #137) are more cards too.
+  assert.equal(rowFor(item, { ...result([admin, wb]), overflow: [{ kind: 'field sets', total: 7, cards: [wb, wb] }] }).more, 3);
   const missing = rowFor(item, result([wb]), masters);
   assert.deepEqual([missing.status, missing.note, missing.card.key], ['missing', 'Shows the American English text', wb.key]);
   assert.equal(rowFor({ text: 'Couleur' }, result([wb]), masters).status, 'ok');

@@ -1166,13 +1166,15 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // would show as the whole answer. The session message shows in their place.
   const ended = sessionEndedError(warnings, session);
   if (ended) throw ended;
+  // Translation Workbench cards the panel can save (issue #29): the item to save, for the edit box.
+  const editable = (r) => {
+    const edit = workbenchTarget(r, org.namespace);
+    return edit ? { ...r, edit } : r;
+  };
   return {
     ...located,
-    // Translation Workbench cards the panel can save (issue #29): the item to save, for the edit box.
-    results: (located.results || []).map((r) => {
-      const edit = workbenchTarget(r, org.namespace);
-      return edit ? { ...r, edit } : r;
-    }),
+    results: (located.results || []).map(editable),
+    overflow: (located.overflow || []).map((k) => ({ ...k, cards: k.cards.map(editable) })),
     orgIndex: orgIndex ? { at: orgIndex.at, layouts: !!orgIndex.layouts, buttons: !!orgIndex.buttons, flows: !!orgIndex.flows, fieldSets: !!orgIndex.fieldSets, sharingReasons: !!orgIndex.sharingReasons, workflowTasks: !!orgIndex.workflowTasks } : null,
     hints,
     contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,

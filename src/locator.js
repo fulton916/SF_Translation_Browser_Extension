@@ -4948,6 +4948,7 @@ function addAnalyticsResults(org, needle, text, hints, results, add) {
 
 // ---------- org-wide search (#24) ----------
 
+/** Cards of one kind shown at once; finalize keeps the rest behind "Show the other N" (issue #137). */
 const MAX_ORG_WIDE = 5;
 
 /**
@@ -5023,8 +5024,9 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
     // Pointed at a section header: with one object holding that name, that is its section.
     const single = replace && byObject.size === 1 && area?.confidence === 'confirmed';
     if (area && replace) results.splice(results.indexOf(area), 1);
-    for (const [object, { name, layouts, translated }] of [...byObject].slice(0, MAX_ORG_WIDE)) {
+    for (const [object, { name, layouts, translated }] of byObject) {
       add({
+        group: 'page layout sections',
         key: `section:${object}.${name}`,
         confidence: single ? 'confirmed' : 'exact',
         title: `Page layout section: ${name}`,
@@ -5051,129 +5053,127 @@ function addOrgWideResults(org, needle, text, describes, results, add, pageFlowN
     const flowArea = results.find(
       (r) => r.key === 'area:flow' || (r.key === 'sfdctext:flowNavigation' && r.confidence === 'context' && !FLOW_NAV_DEFAULTS.has(needle))
     );
-    for (const { flow, hit } of hits.slice(0, MAX_ORG_WIDE)) {
+    for (const { flow, hit } of hits) {
       // Pointed at a running flow: with one flow holding the text, it is that one; with several, the one the
       // page names (its screens could not be read).
       const own = hits.length > 1 && flow.name === pageFlowName && hits.filter((h) => h.flow.name === pageFlowName).length === 1;
       const r = flowTextCard(org, flow, hit, text, '');
       r.confidence = flowArea && (hits.length === 1 || own) ? 'confirmed' : 'exact';
       r.notes.push('Found by the org-wide search of screen flows.');
-      add(r);
+      add({ ...r, group: 'screen flows' });
     }
     if (flowArea && hits.length && results.includes(flowArea)) results.splice(results.indexOf(flowArea), 1);
   }
+
+  // The kinds Translate lists by object: a card for each one whose master text is the text, or a translation of it.
+  // `translations(item, name)`: the texts shown for it in other languages; `name` has the package prefix.
+  const addByObject = (group, items, { master = (x) => x.label, translations, of, card }) => {
+    for (const item of items || []) {
+      const name = item.namespace ? `${item.namespace}__${item.name}` : item.name;
+      const own = normalize(master(item)) === needle;
+      const tr = own ? null : translations(item, name).find((t) => normalize(t.text) === needle);
+      if (!own && !tr) continue;
+      const { key, title, subtitle, copy, notes = [], ...row } = card(item, name);
+      add({
+        group,
+        key,
+        confidence: 'exact',
+        title,
+        subtitle,
+        ...workbench(org, { object: item.object, objectLabel: objLabel(item.object), ...row }),
+        copy,
+        notes: [
+          ...(tr ? [`"${tr.text}" is the ${languageName(tr.language || org.userLanguage)} translation of this ${of} "${master(item)}".`] : []),
+          ...notes,
+          `Found by the org-wide search of ${group}.`,
+        ],
+      });
+    }
+  };
+  const sameItem = (list, object, name, field = 'label') => (list || []).filter((t) => t.object === object && t.name === name).map((t) => ({ text: t[field], language: t.language }));
 
   // Custom buttons and links (TW → Button and Link Label lists them by object). Same key as the card the
   // page metadata gives (btn:Object.Name), so a button you pointed at keeps its confirmed card.
   // Classic home page custom links (issue #23) are buttons of the page CustomPageItem, which Translate names "Home".
   // Viewing another language, the Home tab shows a link's translation (idx.homeLinkTranslations: background.js reads them).
-  const homeTranslated = new Map((idx.homeLinkTranslations || []).map((t) => [t.name, t.label]));
-  const btnHits = (idx.buttons || [])
-    .map((b) => {
-      const tr = b.object === HOME_PAGE_OBJECT && !b.namespace ? homeTranslated.get(b.name) || null : null;
-      return { ...b, tr, byTranslation: normalize(b.label) !== needle && !!tr && normalize(tr) === needle };
-    })
-    .filter((b) => normalize(b.label) === needle || b.byTranslation);
-  for (const b of btnHits.slice(0, MAX_ORG_WIDE)) {
-    const name = b.namespace ? `${b.namespace}__${b.name}` : b.name;
-    const home = b.object === HOME_PAGE_OBJECT;
-    add({
-      key: `btn:${b.object}.${name}`,
-      confidence: 'exact',
-      title: home ? `Home page custom link: ${b.label}` : `Custom button/link ${b.object}.${name}`,
-      subtitle: home ? `A custom link on the Classic Home tab (${name})` : `A button or link on ${objLabel(b.object)}`,
-      ...workbench(org, { component: 'Button and Link Label', object: b.object, objectLabel: home ? 'Home' : objLabel(b.object), row: `${b.label} (${name})`, rows: [name, b.label], pkg: b.namespace }),
-      copy: name,
-      notes: [
-        ...(b.byTranslation ? [`"${b.tr}" is the ${languageName(org.userLanguage)} translation of this link's label "${b.label}".`] : []),
-        ...(home ? ['Setup → Home → Custom Links holds this link. The Home tab shows it in a Links component of the home page layout.'] : []),
-        'Found by the org-wide search of custom buttons and links.',
-      ],
-    });
-  }
+  const homeTranslations = (idx.homeLinkTranslations || []).map((t) => ({ ...t, object: HOME_PAGE_OBJECT }));
+  addByObject('custom buttons and links', idx.buttons, {
+    translations: (b) => (b.namespace ? [] : sameItem(homeTranslations, b.object, b.name)),
+    of: "link's label",
+    card: (b, name) => {
+      const home = b.object === HOME_PAGE_OBJECT;
+      return {
+        key: `btn:${b.object}.${name}`,
+        title: home ? `Home page custom link: ${b.label}` : `Custom button/link ${b.object}.${name}`,
+        subtitle: home ? `A custom link on the Classic Home tab (${name})` : `A button or link on ${objLabel(b.object)}`,
+        component: 'Button and Link Label',
+        objectLabel: home ? 'Home' : objLabel(b.object),
+        row: `${b.label} (${name})`,
+        rows: [name, b.label],
+        pkg: b.namespace,
+        copy: name,
+        notes: home ? ['Setup → Home → Custom Links holds this link. The Home tab shows it in a Links component of the home page layout.'] : [],
+      };
+    },
+  });
 
   // Field sets (TW → Field Set lists them by object, one row per master label, issue #18). Viewing another
   // language, a page shows the label's translation (idx.fieldSetTranslations: background.js reads them).
-  const fsTranslated = new Map((idx.fieldSetTranslations || []).map((t) => [`${t.object}.${t.name}`, t.label]));
-  const fsHits = (idx.fieldSets || [])
-    .map((f) => {
-      const name = f.namespace ? `${f.namespace}__${f.name}` : f.name;
-      const tr = fsTranslated.get(`${f.object}.${name}`) || null;
-      return { ...f, name, tr, byTranslation: normalize(f.label) !== needle && !!tr && normalize(tr) === needle };
-    })
-    .filter((f) => normalize(f.label) === needle || f.byTranslation);
-  for (const f of fsHits.slice(0, MAX_ORG_WIDE)) {
-    add({
-      key: `fs:${f.object}.${f.name}`,
-      confidence: 'exact',
+  addByObject('field sets', idx.fieldSets, {
+    translations: (f, name) => sameItem(idx.fieldSetTranslations, f.object, name),
+    of: "field set's label",
+    card: (f, name) => ({
+      key: `fs:${f.object}.${name}`,
       title: `Field set: ${f.label}`,
-      subtitle: `A field set on ${objLabel(f.object)} (${f.name})`,
-      ...workbench(org, { component: 'Field Set', object: f.object, objectLabel: objLabel(f.object), row: f.label, rows: [f.label], pkg: f.namespace }),
-      copy: `${f.object}.${f.name}`,
-      notes: [
-        ...(f.byTranslation ? [`"${f.tr}" is the ${languageName(org.userLanguage)} translation of this field set's label "${f.label}".`] : []),
-        "A field set's label shows where a custom page or component puts it. Salesforce's own pages do not show it.",
-        'Found by the org-wide search of field sets.',
-      ],
-    });
-  }
+      subtitle: `A field set on ${objLabel(f.object)} (${name})`,
+      component: 'Field Set',
+      row: f.label,
+      rows: [f.label],
+      pkg: f.namespace,
+      copy: `${f.object}.${name}`,
+      notes: ["A field set's label shows where a custom page or component puts it. Salesforce's own pages do not show it."],
+    }),
+  });
 
   // Apex sharing reasons (TW → Apex Sharing Reason lists them by object, one row per master label, issue #19). A
   // record's sharing details show the label in their Reason column; viewing another language, its translation
   // (idx.sharingReasonTranslations: background.js reads them). The file names a reason without "__c".
-  const srTranslated = new Map((idx.sharingReasonTranslations || []).map((t) => [`${t.object}.${t.name}`, t.label]));
-  const srHits = (idx.sharingReasons || [])
-    .map((s) => {
-      const tr = srTranslated.get(`${s.object}.${s.name}`) || null;
-      return { ...s, tr, byTranslation: normalize(s.label) !== needle && !!tr && normalize(tr) === needle };
-    })
-    .filter((s) => normalize(s.label) === needle || s.byTranslation);
-  for (const s of srHits.slice(0, MAX_ORG_WIDE)) {
-    add({
-      key: `sr:${s.object}.${s.name}`,
-      confidence: 'exact',
-      title: `Apex sharing reason: ${s.label}`,
-      subtitle: `A sharing reason on ${objLabel(s.object)} (${s.name}__c)`,
-      ...workbench(org, { component: 'Apex Sharing Reason', object: s.object, objectLabel: objLabel(s.object), row: s.label, rows: [s.label] }),
-      copy: `${s.object}.${s.name}__c`,
-      notes: [
-        ...(s.byTranslation ? [`"${s.tr}" is the ${languageName(org.userLanguage)} translation of this sharing reason's label "${s.label}".`] : []),
-        "A record's sharing details show this label in the Reason column, for access that Apex code gave.",
-        'Found by the org-wide search of Apex sharing reasons.',
-      ],
-    });
-  }
+  addByObject('Apex sharing reasons', idx.sharingReasons, {
+    translations: (x) => sameItem(idx.sharingReasonTranslations, x.object, x.name),
+    of: "sharing reason's label",
+    card: (x) => ({
+      key: `sr:${x.object}.${x.name}`,
+      title: `Apex sharing reason: ${x.label}`,
+      subtitle: `A sharing reason on ${objLabel(x.object)} (${x.name}__c)`,
+      component: 'Apex Sharing Reason',
+      row: x.label,
+      rows: [x.label],
+      copy: `${x.object}.${x.name}__c`,
+      notes: ["A record's sharing details show this label in the Reason column, for access that Apex code gave."],
+    }),
+  });
 
   // Workflow task subjects (TW → Workflow Task → the object → Aspect Subject, one row per task, issue #20). Each
   // task a workflow task creates gets its subject in the language of the user it is assigned to (dev org, Dec 2026:
   // a French admin's change gave a task assigned to an English user the master subject). Viewing another language,
   // the translations are searched too, in every active language (idx.workflowTaskTranslations, each with its
   // language: background.js reads them), the viewer's first.
-  const wtTranslated = idx.workflowTaskTranslations || [];
-  const wtHits = (idx.workflowTasks || [])
-    .map((w) => {
-      const own = normalize(w.subject) === needle;
-      const tr = own ? null : wtTranslated
-        .filter((t) => t.object === w.object && t.name === w.name && normalize(t.subject) === needle)
-        .sort((a, b) => (b.language === org.userLanguage) - (a.language === org.userLanguage))[0] || null;
-      return { ...w, tr, byTranslation: !!tr };
-    })
-    .filter((w) => normalize(w.subject) === needle || w.byTranslation);
-  for (const w of wtHits.slice(0, MAX_ORG_WIDE)) {
-    add({
+  addByObject('workflow task subjects', idx.workflowTasks, {
+    master: (w) => w.subject,
+    translations: (w) => sameItem(idx.workflowTaskTranslations, w.object, w.name, 'subject').sort((a, b) => (b.language === org.userLanguage) - (a.language === org.userLanguage)),
+    of: "workflow task's subject",
+    card: (w) => ({
       key: `wft:${w.object}.${w.name}`,
-      confidence: 'exact',
       title: `Workflow task subject: ${w.subject}`,
       subtitle: `A workflow task on ${objLabel(w.object)} (${w.name})`,
-      ...workbench(org, { component: 'Workflow Task', object: w.object, objectLabel: objLabel(w.object), aspect: 'Subject', row: w.subject, rows: [w.subject] }),
+      component: 'Workflow Task',
+      aspect: 'Subject',
+      row: w.subject,
+      rows: [w.subject],
       copy: `${w.object}.${w.name}`,
-      notes: [
-        ...(w.byTranslation ? [`"${w.tr.subject}" is the ${languageName(w.tr.language || org.userLanguage)} translation of this workflow task's subject "${w.subject}".`] : []),
-        'Each task this workflow task creates gets this subject in the language of the user it is assigned to. Tasks created before a change keep the subject they were given.',
-        'Found by the org-wide search of workflow task subjects.',
-      ],
-    });
-  }
+      notes: ['Each task this workflow task creates gets this subject in the language of the user it is assigned to. Tasks created before a change keep the subject they were given.'],
+    }),
+  });
 }
 
 // Managed-package labels with the same words as a field or object are usually a coincidence
@@ -5195,6 +5195,8 @@ function finalize(results, areas, orgWide = {}) {
     const prev = byKey.get(r.key);
     if (!prev || KEEP_RANK[r.confidence] < KEEP_RANK[prev.confidence]) byKey.set(r.key, r);
   }
+  // A card of the page with the key of an org-wide match (the button pointed at) counts as one of that kind.
+  for (const r of results) if (r.group) byKey.get(r.key).group = r.group;
   let unique = [...byKey.values()];
   // One "Salesforce text" card: a page-area card (sfdctext:feed...) adds nothing next to a specific
   // Salesforce text card that matched (R-05: Chatter "Post" also got a bare feed card).
@@ -5240,6 +5242,20 @@ function finalize(results, areas, orgWide = {}) {
     more.push(r);
     return false;
   });
+  // Org-wide matches (#24): at most MAX_ORG_WIDE cards of one kind, the confirmed one among them (they are sorted).
+  // The rest are kept with their count, for the panel to show on request (issue #137).
+  const kinds = new Map();
+  unique = unique.filter((r) => {
+    const { group } = r;
+    if (!group) return true;
+    delete r.group;
+    if (!kinds.has(group)) kinds.set(group, { kind: group, total: 0, cards: [] });
+    const kind = kinds.get(group);
+    if (++kind.total <= MAX_ORG_WIDE) return true;
+    kind.cards.push(r);
+    return false;
+  });
+  const overflow = [...kinds.values()].filter((k) => k.cards.length);
   // Org-wide sources searched (#24) are named as searched, and no longer as places to check.
   const wide = [orgWide.layouts && 'page layout sections', orgWide.buttons && 'custom buttons', orgWide.flows && 'screen flows', orgWide.fieldSets && 'field sets', orgWide.sharingReasons && 'Apex sharing reasons', orgWide.workflowTasks && 'workflow task subjects'].filter(Boolean);
   const places = [['Layout Section', 'layouts'], ['Flow', 'flows'], ['Lookup Filter'], ['Button and Link Label', 'buttons'], ['Field Set', 'fieldSets'], ['Apex Sharing Reason', 'sharingReasons'], ['Workflow Task', 'workflowTasks'], ['Report'], ['Dashboard']].filter(([, k]) => !orgWide[k]).map(([p]) => p);
@@ -5252,7 +5268,7 @@ function finalize(results, areas, orgWide = {}) {
         `Other places to check in Translation Workbench: ${places.join(', ')}.`,
         'Text typed into custom components is not translatable until a developer moves it into a Custom Label.',
       ];
-  return { results: unique, more, droppedPartial, hiddenManaged, notFoundHelp, areas: [...areas] };
+  return { results: unique, overflow, more, droppedPartial, hiddenManaged, notFoundHelp, areas: [...areas] };
 }
 
 // ---------- helpers ----------

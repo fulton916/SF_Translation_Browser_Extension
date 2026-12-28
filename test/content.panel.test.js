@@ -96,6 +96,24 @@ test('results: similar texts stay behind one button; no match shows its help', a
   page.close();
 });
 
+test('results: more matches of one kind than are shown: "5 of 9", and a button that lists the rest (#137)', async () => {
+  const named = (i) => ({ ...CARD, title: `Field set ${i}`, confidence: 'exact' });
+  const cards = Array.from({ length: 9 }, (_, i) => named(i + 1));
+  const page = await openPage();
+  page.showPanel({ ...RESULTS, results: cards.slice(0, 5), overflow: [{ kind: 'field sets', total: 9, cards: cards.slice(5) }] });
+  const name = '5 of 9 field sets shown. Show the other 4';
+  assert.equal(texts(page, '.card-title').length, 5);
+  await page.advance(200);
+  assert.equal(q(page, '[role="status"]').textContent, '5 results. First: Translation Workbench, Field set 1. 5 of 9 field sets shown.');
+  button(page, name).focus();
+  button(page, name).click();
+  assert.deepEqual(texts(page, '.card-title'), cards.map((c) => c.title));
+  assert.equal(button(page, name), undefined);
+  assert.equal(q(page, '.rest'), null);
+  assert.equal(page.panel().activeElement.querySelector('.card-title').textContent, 'Field set 6', 'the keyboard is on the first card added');
+  page.close();
+});
+
 test('Go to translation sends the card and the language picked; a refusal shows on the card', async () => {
   const page = await openPage({ replies: { 'sftl:goto': { error: 'This tab was closed.' } } });
   page.showPanel(RESULTS);

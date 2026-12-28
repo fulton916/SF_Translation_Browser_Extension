@@ -214,7 +214,7 @@ export function rowFor(item, result, masters = {}) {
   if (!result || result.error) return { ...base, status: 'error', note: result?.error || 'Not checked', card: null, more: 0 };
   const results = result.results || [];
   const card = results[0] || null;
-  const more = Math.max(0, results.length - 1);
+  const more = Math.max(0, results.length - 1) + (result.overflow || []).reduce((n, k) => n + k.cards.length, 0);
   if (!card) return { ...base, status: 'nomatch', note: null, card: null, more };
   // Admin work and Salesforce's own text: what the top card says, however it was found (a Setup page is
   // Salesforce text from the page area alone).

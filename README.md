@@ -608,7 +608,8 @@ Most of these show on Experience Cloud sites or in builders. This extension does
   through the Metadata API, which needs Modify Metadata or Modify All Data) and kept 24 hours. The panel says
   how old it is, and **Refresh org data** reads it again. Not included: managed-package layouts and flows
   (the Metadata API returns them empty). Org-wide matching uses the whole text (a section name, a button
-  label, a flow text or one line of a rich flow text).
+  label, a flow text or one line of a rich flow text). The panel shows 5 matches of each of these at first; with
+  more, it says how many there are ("5 of 9 field sets shown") and lists the rest on a click.
 - Without access to a source (no Modify Metadata, no View Setup, no Customize Application), the panel says so once and names the permission. That source is not
   read again until **Refresh org data**.
 - Viewing another language, a translated section header is matched org-wide through each object's section

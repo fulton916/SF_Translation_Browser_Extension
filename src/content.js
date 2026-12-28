@@ -626,7 +626,8 @@
       const found = first ? `${n} result${n === 1 ? '' : 's'}. First: ${first.source}, ${first.title}.` : 'No match found.';
       const more = p.more?.length || 0;
       const similar = more ? ` ${more} similar text${more === 1 ? '' : 's'}.` : '';
-      return `${found}${similar}${p.warnings?.length ? ` ${NOT_ALL_READ}` : ''}`;
+      const rest = (p.overflow || []).map((k) => ` ${k.total - k.cards.length} of ${k.total} ${k.kind} shown.`).join('');
+      return `${found}${rest}${similar}${p.warnings?.length ? ` ${NOT_ALL_READ}` : ''}`;
     }
     // Check this page: the count is left out while it runs, so it is not read again at every step.
     if (p.phase === 'collect') return 'Reading the texts on this page…';
@@ -744,18 +745,13 @@
     for (const r of p.results || []) list.append(card(r));
     panel.append(list);
 
+    // Org-wide matches of one kind past the first few (issue #137): say how many there are, and list them on request.
+    for (const { kind, total, cards } of p.overflow || []) {
+      panel.append(showRest(`${total - cards.length} of ${total} ${kind} shown. Show the other ${cards.length}`, `List all ${total} ${kind} with this text`, cards, list));
+    }
     if (p.more?.length) {
       const n = p.more.length;
-      panel.append(
-        button(`Show ${n} similar text${n === 1 ? '' : 's'} in your org`, 'link', 'Org text that shares words with what you pointed at', (ev) => {
-          const b = ev.currentTarget;
-          const had = root.activeElement === b;
-          const cards = p.more.map((r) => card(r));
-          list.append(...cards);
-          b.remove();
-          if (had) focusOn(cards[0]);
-        })
-      );
+      panel.append(showRest(`Show ${n} similar text${n === 1 ? '' : 's'} in your org`, 'Org text that shares words with what you pointed at', p.more, list));
     }
     if (p.notFoundHelp) {
       const nf = el('div', 'card');
@@ -773,6 +769,21 @@
 
     panel.append(panelFoot(p));
     return panel;
+  }
+
+  /** A line with a link that adds `results`' cards to `list`; the line then goes away. */
+  function showRest(text, title, results, list) {
+    const line = el('div', 'rest');
+    line.append(
+      button(text, 'link', title, (ev) => {
+        const had = root.activeElement === ev.currentTarget;
+        const cards = results.map((r) => card(r));
+        list.append(...cards);
+        line.remove();
+        if (had) focusOn(cards[0]);
+      })
+    );
+    return line;
   }
 
   // Under the results and under an error: a lookup that failed is the one to try again or report.
@@ -1667,6 +1678,7 @@
       '',
       'Results shown:',
       ...(p.results || []).map((r, i) => `  ${i + 1}. ${r.confidence} | ${r.source} | ${r.title}`),
+      ...(p.overflow || []).map((k) => `  (${k.total - k.cards.length} of ${k.total} ${k.kind} shown; the other ${k.cards.length} behind "Show the other ${k.cards.length}")`),
       p.more?.length ? `  (+${p.more.length} similar texts behind the "Show similar" button)` : null,
       ...(p.warnings || []).map((w) => `Warning: ${w}`),
       '',
@@ -1782,6 +1794,7 @@
       .lang-select { background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; font-size: 12px; padding: 2px; max-width: min(240px, 100%); min-width: 0; }
       .foot { margin-top: 8px; text-align: right; }
       .link { background: none; border: 0; color: var(--link); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
+      .rest { margin-top: 4px; } .rest .link { padding: 4px 0; text-align: left; }
       .editor { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }
       .edit-head { display: flex; justify-content: space-between; gap: 6px; }
       .edit-lang { font-weight: 600; }
