@@ -8,7 +8,7 @@ globalThis.sftlPanelText = (() => {
   // Salesforce language codes (end-user + common platform languages).
   const LANGUAGES = [
     'ar', 'bg', 'zh_CN', 'zh_TW', 'hr', 'cs', 'da', 'nl_NL', 'en_US', 'en_GB', 'en_AU', 'en_CA', 'et', 'fi', 'fr', 'fr_BE', 'fr_CA',
-    'de', 'de_AT', 'de_CH', 'el', 'he', 'hi', 'hu', 'in', 'ga', 'it', 'ja', 'kk', 'ko', 'lv', 'lt', 'ms', 'no', 'pl', 'pt_BR',
+    'de', 'de_AT', 'de_CH', 'el', 'iw', 'hi', 'hu', 'in', 'ga', 'it', 'ja', 'kk', 'ko', 'lv', 'lt', 'ms', 'no', 'pl', 'pt_BR',
     'pt_PT', 'ro', 'ru', 'sr', 'sk', 'sl', 'es', 'es_MX', 'sv', 'th', 'tr', 'uk', 'vi',
   ];
   const STATUS_TEXT = { admin: 'Admin work required', nomatch: 'No match found', error: 'Not checked', salesforce: 'Owned by Salesforce', ok: 'Found' };
