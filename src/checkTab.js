@@ -129,14 +129,14 @@ function placeActions(card, box, text) {
   const noLink = card.linkText ? linkBlock(card.url, access) : null;
   const why = block || (card.goto ? null : noLink);
   if (why) {
-    const label = el('span', 'muted', 'No access');
-    label.title = why.text;
-    out.push(label);
-    out.push(
+    const box = el('span', 'no-access');
+    box.append(
+      el('span', 'muted', 'No access'),
       button('Copy request', `${why.text} Copies a message to send to your admin.`, (b) =>
         navigator.clipboard.writeText(requestText({ text, where: `${card.source}: ${card.title}` }, lang, why)).then(() => (b.textContent = 'Copied'), () => (b.textContent = 'Could not copy'))
       )
     );
+    out.push(box);
   }
   if (card.goto && !block) out.push(button('Go to translation', 'Open the exact translation screen and fill in the choices', (b) => goTo(card, b, box)));
   if (card.linkText && !noLink) {

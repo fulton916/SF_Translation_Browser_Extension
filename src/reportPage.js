@@ -582,8 +582,7 @@ function goCell(i) {
   if (!i.goto) return td;
   const block = rowBlock(i);
   if (block) {
-    const label = el('span', 'muted', 'No access ');
-    label.title = block.text;
+    const label = el('div', 'muted', 'No access');
     const copy = el('button', null, 'Copy request');
     copy.title = `${block.text} Copies a message to send to your admin.`;
     copy.addEventListener('click', () =>
