@@ -197,7 +197,7 @@ test('on an Experience Cloud site the page cannot reach into the panel', async (
 test('footer links say why when their page did not open (#147)', async () => {
   const page = await openPage({ replies: { 'sftl:openLog': new Error('Extension context invalidated.'), 'sftl:openReport': { ok: false } } });
   page.showPanel(RESULTS);
-  for (const [name, message] of [['Test log', /Refresh this page/], ['Missing translations', /the report did not open/]]) {
+  for (const [name, message] of [['Test log', /Refresh this Salesforce page/], ['Missing translations', /the report did not open/]]) {
     button(page, name).click();
     button(page, name).click();
     await page.until(() => q(page, '.foot-error'), name);
