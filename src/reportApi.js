@@ -693,7 +693,9 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
   // It also says which of a set's other fields are there (issue #141: they decide who sees its values).
   const used = sets.flatMap((s) => s.uses.map((f) => f.split('.')));
   const objectNames = [...new Set(used.map(([object]) => object))];
-  const fieldNames = [...new Set(used.map(([, field]) => field))];
+  // FieldDefinition leaves out the parts of a name (Salutation): the object's Name field says whether it is there.
+  const existsAs = (f) => f.replace(/\.Salutation$/, '.Name');
+  const fieldNames = [...new Set(used.flatMap(([, field]) => (field === 'Salutation' ? [field, 'Name'] : [field])))];
   const defs = objectNames.length
     ? await queryAll(session, `SELECT EntityDefinition.QualifiedApiName, QualifiedApiName, Label FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName IN ('${objectNames.join("','")}') AND QualifiedApiName IN ('${fieldNames.join("','")}')`, { tooling: true }).catch((e) => {
         if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -718,7 +720,7 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
     // A translated set whose field was not found is named by its set, not by a guessed object.
     const fields = fieldOf(s);
     const object = fields.length || !defs ? s.object : null;
-    const usedBy = s.uses.filter((f) => treeLabel.has(f));
+    const usedBy = s.uses.filter((f) => treeLabel.has(existsAs(f)));
     const valueSet = { name: s.name, object, objectLabel: labelOf.get(object), fieldLabels: fields.map((f) => f.label), usedBy };
     return codes.flatMap((c) => standardValueSetItems({ language: c, valueSet, values: parseValueSetTranslation(xml[`${s.name}-${c}`]) }));
   });

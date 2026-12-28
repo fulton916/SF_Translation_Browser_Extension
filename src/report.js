@@ -1157,27 +1157,30 @@ const STANDARD_VALUE_SET_FIELDS = {
 };
 
 // Sets used by more than one field (Metadata API guide, "StandardValueSet Names and Standard Picklist Fields"), person
-// accounts' own copies of the Contact fields, and Individual.Salutation (not in the guide; same values, dev org). The report's "Only what users can see" hides such a set's values
+// accounts' Lead Source (their Salutation needs no entry: who views a person account can read Contact), and fields the guide leaves out that show the same values (describes of
+// two dev orgs): Individual.Salutation, EntitlementTemplate.Type, WorkOrderLineItem.Priority. The report's "Only what users can see" hides such a set's values
 // only when none of these is visible (issue #141). Left out: CampaignMember, AccountCleanInfo and LeadCleanInfo
 // fields, which repeat the Lead's, Contact's or Account's value.
 const SHARED_VALUE_SET_FIELDS = {
   AccountRating: ['Account.Rating', 'Lead.Rating'],
+  EntitlementType: ['Entitlement.Type', 'EntitlementTemplate.Type'],
   Industry: ['Account.Industry', 'Lead.Industry'],
   LeadSource: ['Lead.LeadSource', 'Account.AccountSource', 'Account.PersonLeadSource', 'Contact.LeadSource', 'Opportunity.LeadSource'],
   PartnerRole: ['Partner.Role', 'PartnerRole.ReverseRole'],
   QuantityUnitOfMeasure: ['Product2', 'ProductConsumed', 'ProductItem', 'ProductRequestLineItem', 'ProductRequired', 'ProductTransfer', 'ReturnOrderLineItem'].map((o) => `${o}.QuantityUnitOfMeasure`),
   SalesTeamRole: ['OpportunityTeamMember', 'UserAccountTeamMember', 'UserTeamMember', 'AccountTeamMember'].map((o) => `${o}.TeamMemberRole`),
-  Salutation: ['Contact.Salutation', 'Lead.Salutation', 'Account.Salutation', 'Individual.Salutation'],
+  Salutation: ['Contact.Salutation', 'Lead.Salutation', 'Individual.Salutation'],
   ServTerrMemRoleType: ['ServiceTerritoryMember.TerritoryType', 'ServiceTerritoryMember.Role'],
+  WorkOrderPriority: ['WorkOrder.Priority', 'WorkOrderLineItem.Priority'],
 };
 
 /**
- * Every field that may use a standard value set, as 'Object.Field', for the objects in `objects`. Whether the org has
- * each field is for the caller to check (a person account field without person accounts). Pure.
+ * Every field that may use a standard value set, as 'Object.Field'. Whether the org has each field is for the caller
+ * to check, by FieldDefinition: `objects` (the global describe) leaves out what the running user cannot read, so a
+ * shared set's list is not cut by it. A set with one field is split by name from `objects`, and empty without it. Pure.
  */
 export function standardValueSetUses(name, objects) {
-  const have = new Set(objects || []);
-  if (SHARED_VALUE_SET_FIELDS[name]) return SHARED_VALUE_SET_FIELDS[name].filter((f) => have.has(f.split('.')[0]));
+  if (SHARED_VALUE_SET_FIELDS[name]) return [...SHARED_VALUE_SET_FIELDS[name]];
   const one = standardValueSetField(name, objects);
   return one ? [`${one.object}.${one.field}`] : [];
 }
