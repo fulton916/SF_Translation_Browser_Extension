@@ -274,7 +274,7 @@ test('loadPathStepTranslations: one LocalizedValue read per language and step li
   const steps = stepRows(150);
   const tr = await loadPathStepTranslations(session, steps, 'fr');
   assert.equal(urls.length, 2, '150 steps = 2 queries');
-  assert.ok(urls.every((u) => u.includes('/tooling/query') && /FROM LocalizedValue WHERE Language = 'fr' AND ParentId IN \('1CF/.test(u)));
+  assert.ok(urls.every((u) => u.includes('/tooling/query') && /FROM LocalizedValue WHERE Language IN \('fr'\) AND ParentId IN \('1CF/.test(u)));
   assert.equal(tr['1CF000000000001'], '<p>fr 1CF000000000001</p>');
   assert.equal(tr['1CF000000000105'], '<p>fr 1CF000000000105</p>');
   assert.equal(tr['1CF000000000002'], undefined, 'a step with no translation is absent');

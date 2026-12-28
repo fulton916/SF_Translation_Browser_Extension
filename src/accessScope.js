@@ -255,8 +255,9 @@ export function itemScope(item, access, scope) {
   }
 
   // A record type's name shows on every record of that type, to whoever can read the record; so does a renamed
-  // standard object's name (issue #83). A renamed field is scoped as a field label, below.
-  if (item.type === ITEM_TYPE.RECORD_TYPE || (item.type === ITEM_TYPE.RENAMED && !field(item))) {
+  // standard object's name (issue #83), and the guidance of the object's path (issue #146). A renamed field is scoped as
+  // a field label, below.
+  if (item.type === ITEM_TYPE.RECORD_TYPE || item.type === ITEM_TYPE.PATH_GUIDANCE || (item.type === ITEM_TYPE.RENAMED && !field(item))) {
     const o = objectOf(item.object);
     if (o.unknown) return kept('Object permissions could not be read');
     if (o.free) return kept('No object permission decides this object');

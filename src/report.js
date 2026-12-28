@@ -4,7 +4,7 @@
 // Missing-translations report (README Roadmap Phase 4, issue #14): pure logic, no chrome.* or network
 // calls, so it is unit tested in Node. src/reportApi.js reads the org; src/reportPage.js shows the report.
 
-import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, PIPELINE_METRICS, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, workbench } from './locator.js';
+import { DATA_CONNECTOR_TEXTS, HOME_PAGE_OBJECT, PIPELINE_METRICS, botTextGoto, dataConnectorWorkbench, htmlToText, languageName, namespaceOf, pathStepGoto, workbench } from './locator.js';
 import { orgOrigin } from './hosts.js';
 import { plainName } from './ownNamespace.js';
 import { TextList, placeByRank } from './textRanks.js';
@@ -69,6 +69,7 @@ export const ITEM_TYPE = {
   VERIFICATION: 'Identity verification field', // Custom Field Labels of identity verification fields (issue #26)
   REPORT_TYPE: 'Report type text', // a custom report type's name, description, section names and renamed columns (issue #7)
   PROMPT: 'In-App Guidance text', // an In-App Guidance prompt's or walkthrough step's title, header, body and buttons (issue #9)
+  PATH_GUIDANCE: 'Path guidance', // a path step's Guidance for Success (issue #146)
   BOT: 'Bot text', // a bot's, bot template's or bot block's dialog names and messages (issue #10)
   MESSAGING: 'Messaging component text', // a messaging component's name and texts (issue #10)
 };
@@ -798,6 +799,7 @@ export function promptItems({ language, translation, prompts, own = null }) {
 // only after a translation is saved on the Translation Workbench page (scratch org, Dec 2026, issue #137).
 export const NO_SAVE = {
   pipelineMetric: 'No Save here: users would not see a metric name saved from the report until a translation is saved on the Translation Workbench page. Use Go to translation.',
+  pathGuidance: 'No Save here: Salesforce lets only the Translation Workbench page save path guidance. Use Go to translation.',
   forecastCategory: 'No Save here: users would not see a Forecast Category value saved from the report until a translation is saved on the Translation Workbench page. Use Go to translation.',
 };
 
@@ -997,6 +999,54 @@ export function dataConnectorItems(setup, language) {
     }
   }
   return rows;
+}
+
+// ---------- path guidance (issue #146) ----------
+
+const sameLines = (html) => String(html ?? '').replace(/\r\n?/g, '\n').trim();
+
+/** The steps of a PathAssistant record (readMetadata) with guidance: [{ stage: the picklist value, info: HTML }]. Pure. */
+export function parsePathStages(xml) {
+  return blocks(xml, 'pathAssistantSteps')
+    .map((b) => ({ stage: text(b, 'picklistValueName'), info: sameLines(text(b, 'info')) }))
+    .filter((s) => s.stage && s.info);
+}
+
+/**
+ * Path guidance ("Guidance for Success"): one row per step with text and language. `steps`: PathAssistantStepInfo rows
+ * { Id, Language, Info }; `paths`: PathAssistant rows; `links`: PathAssistantStepItem rows { PathAssistantId, ItemId },
+ * which say whose step it is; `stages`: Map path DeveloperName → parsePathStages; `translations`: LocalizedValue
+ * rows { ParentId, Language, Value }. Rows are named "<path>: <stage>". A step does not name its stage, only the path's
+ * metadata does, by the same guidance: two stages of one path with the same guidance are both named, with the step's Id.
+ * Left out: package paths, inactive ones (they show nowhere), and guidance written in `language` (its master text).
+ */
+export function pathGuidanceItems({ language, steps, paths, links, stages, translations, objectLabels = new Map() }) {
+  const active = new Map((paths || []).filter((p) => p?.Id && p.DeveloperName && !p.NamespacePrefix && p.IsActive !== false).map((p) => [p.Id, p]));
+  const pathOf = new Map((links || []).filter((l) => active.has(l.PathAssistantId)).map((l) => [l.ItemId, active.get(l.PathAssistantId)]));
+  const done = new Map((translations || []).filter((t) => t.Language === language).map((t) => [t.ParentId, t.Value]));
+  return (steps || []).flatMap((s) => {
+    const path = pathOf.get(s?.Id);
+    const master = htmlToText(s?.Info);
+    if (!path || !master || s.Language === language) return [];
+    const same = (stages?.get(path.DeveloperName) || []).filter((x) => x.info === sameLines(s.Info)).map((x) => x.stage);
+    const stage = same.length === 1 ? same[0] : `${same.sort().join(' or ') || 'step'} (${s.Id})`;
+    const translation = htmlToText(done.get(s.Id)) || null;
+    return [
+      {
+        language,
+        type: ITEM_TYPE.PATH_GUIDANCE,
+        object: path.SobjectType || null,
+        objectLabel: objectLabels.get(path.SobjectType) || path.SobjectType || null,
+        name: `${path.DeveloperName}: ${stage}`,
+        master,
+        translated: !!translation,
+        translation,
+        noSave: NO_SAVE.pathGuidance,
+        // By its Id: two steps can have the same guidance.
+        goto: { ...pathStepGoto(NO_ORG, s), rowId: s.Id },
+      },
+    ];
+  });
 }
 
 // ---------- chatbots and messaging components (issue #10) ----------
