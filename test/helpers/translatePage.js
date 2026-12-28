@@ -120,9 +120,10 @@ export async function openTranslatePage({ components, pending, replies = {}, ans
     /** Waits until auto-fill says it is done and returns its message on the page. */
     async finished() {
       await page.until(() => page.sentOf('sftl:pendingUpdate').some((m) => m.done), 'auto-fill to finish');
+      await page.advance(200); // the message is filled in a moment after its box, for screen readers
       return page.toast();
     },
-    toast: () => [...page.document.body.children].map((e) => e.textContent).find((t) => t.startsWith('SF Translation Locator: '))?.slice(24) || null,
+    toast: () => page.document.querySelector('#sftl-toast [role="status"]')?.textContent.replace(/^SF Translation Locator: /, '') || null,
     /** The rows and tree nodes with the orange box, by their text. */
     marked: () => [...page.document.querySelectorAll('.x-grid3-row, .x-tree-node-el')].filter((e) => e.style.outline).map((e) => e.querySelector('.x-grid3-col-masterLabel, .x-tree-node-anchor').textContent),
   });

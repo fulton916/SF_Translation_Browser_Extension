@@ -140,3 +140,13 @@ test('the page opened by hand (nothing pending) is left alone', async () => {
   assert.equal(page.toast(), null);
   page.close();
 });
+
+test('the message stays until its Close button is used', async () => {
+  const page = await openTranslatePage({ components: field([['Paint Color']]), pending: widgetField('Paint Color') });
+  await page.finished();
+  await page.advance(60000);
+  assert.match(page.toast(), /^Found "Paint Color"/);
+  page.document.querySelector('#sftl-toast button').click();
+  assert.equal(page.document.getElementById('sftl-toast'), null);
+  page.close();
+});
