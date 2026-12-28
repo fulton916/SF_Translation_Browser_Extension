@@ -6,6 +6,7 @@
   "type": "module",
   "description": "Chrome extension: find where a Salesforce label is translated.",
   "scripts": {
+    "pretest": "node dev/need-jsdom.mjs",
     "test": "node --test \"test/*.test.js\"",
     "dev": "node dev/reload-server.mjs",
     "zip": "node dev/zip.mjs"
