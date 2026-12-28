@@ -15,7 +15,7 @@ import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemov
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
 import { ORG_PAGES as SF_PAGES, SITE_PAGES, orgOrigin, siteOrgHost } from './hosts.js';
-import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, CHECK_CONCURRENCY } from './pageCheck.js';
+import { pageItems, valueObjects, runPool, textCache, pageScope, masterObjects, rowFor, orderRows, countRows, mergeCounted, checkWarnings, CHECK_CONCURRENCY } from './pageCheck.js';
 import { checkPath, checkSnapshot, keepCheck } from './checkView.js';
 import { siteLanguage, siteRecord, inSiteLanguage, markSiteFields } from './sitePage.js';
 
@@ -564,7 +564,12 @@ async function checkPage(tab, fresh = false) {
         },
       }
     );
-    const checked = items.map((item, i) => [item, results[i]]).filter(([, r]) => r);
+    const looked = items.map((item, i) => [item, results[i]]).filter(([, r]) => r);
+    // A list's count is no text of its own: "Contacts (3)" and "Contacts" are one row (issue #188).
+    const checked = mergeCounted(looked);
+    const merged = looked.length - checked.length;
+    // What a lookup could not read: a text found only there shows as "No match found", so the result names it.
+    const warnings = checkWarnings(checked.map(([, r]) => r));
     // Viewing another language: master labels of the custom items found, to see which texts are not translated.
     const lang = checked.map(([, r]) => r.language).find((l) => l?.user && l?.orgDefault);
     let masters = {};
@@ -576,12 +581,12 @@ async function checkPage(tab, fresh = false) {
     const rows = orderRows(checked.map(([item, r]) => rowFor(item, r, masters)));
     const counts = countRows(rows);
     const seconds = Math.round((Date.now() - started) / 100) / 10;
-    log(counts.error ? 'warn' : 'info', 'check-page', `Checked ${rows.length} of ${items.length} texts in ${seconds} s${run.cancelled ? ' (stopped)' : ''}`, {
+    log(counts.error || warnings.length ? 'warn' : 'info', 'check-page', `Checked ${rows.length} of ${items.length - merged} texts in ${seconds} s${run.cancelled ? ' (stopped)' : ''}`, {
       page: pathOf(tab.url),
-      details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates, values: page.values, frames: frames.length },
+      details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates + merged, values: page.values, frames: frames.length, warnings },
     });
     if (!run.replaced) {
-      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault, access } : null };
+      const result = { rows, counts, warnings, total: items.length - merged, found: page.found - merged, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault, access } : null };
       // Kept for "Open in new tab" (issue #116). When that fails, the panel shows the list without the button.
       const checkId = await keepCheck(chrome.storage.session, checkSnapshot({ url: tab.url, title, tabId }, result)).catch((e) => {
         log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });

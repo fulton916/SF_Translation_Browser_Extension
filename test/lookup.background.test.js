@@ -338,6 +338,31 @@ test('pendingUpdate: a patch is merged into the tab\'s auto-fill, and done remov
   delete session['pending:8'];
 });
 
+// ---------- checkPage: what was not read (issue #188) ----------
+
+test('checkPage: a read that failed is named in the result, in the panel and in the kept list', async () => {
+  await clearLog();
+  org();
+  const read = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    if (/FROM ExternalStringLocalization\b/.test(decodeURIComponent(String(u)))) return { ok: false, status: 500, json: async () => [{ message: 'boom', errorCode: 'UNKNOWN_EXCEPTION' }], text: async () => '[{"message":"boom","errorCode":"UNKNOWN_EXCEPTION"}]' };
+    return read(u);
+  };
+  runScript = async () => [{ frameId: 0, result: { url: PAGE, texts: [{ text: 'Gadget Title', kind: 'label' }, { text: 'Gadgets (3)', kind: 'header' }, { text: 'Gadgets', kind: 'tab' }] } }];
+  await send({ type: 'sftl:checkPage', fresh: true }).response;
+  await until(() => sent.some((m) => m.payload?.phase === 'done' || m.payload?.phase === 'error'), 'the check to end');
+  const done = sent.at(-1).payload;
+  assert.equal(done.phase, 'done');
+  assert.equal(new Set(done.warnings).size, done.warnings.length, 'the same warning of every lookup shows once');
+  assert.match(done.warnings[0], /^Custom label translations not searched: /);
+  // "Gadgets (3)" and "Gadgets" are one text: the count is a list's.
+  assert.deepEqual([done.rows.map((r) => r.text).sort(), done.total], [['Gadget Title', 'Gadgets (3)'], 2]);
+  const kept = session[`check:${done.checkId}`];
+  assert.deepEqual(kept.warnings, done.warnings);
+  const entry = (await logged('check-page')).at(-1);
+  assert.deepEqual([entry.level, entry.details.warnings, entry.details.duplicates], ['warn', done.warnings, 1]);
+});
+
 // ---------- checkPageCancel ----------
 
 test('checkPageCancel: the running check stops, and shows what it has as stopped', async () => {

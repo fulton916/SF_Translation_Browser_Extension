@@ -54,6 +54,27 @@ export function pageItems(frames, fieldType = () => null, { limit = CHECK_LIMIT 
   return { items: items.slice(0, limit), found: items.length, overLimit: Math.max(0, items.length - limit), duplicates, values };
 }
 
+/**
+ * The checked texts ([[item, result]]) without list-count twins (issue #188). The page lists "Contacts" and
+ * "Contacts (3)" as two texts; the lookup drops a list count (`result.lookedUp`, locator.js pageText), so the two
+ * are one text and the first one stays. "Tier (1)" and "Tier (2)" are labels of the org: each keeps its number
+ * and its own row.
+ */
+export function mergeCounted(checked) {
+  const seen = new Set();
+  return (checked || []).filter(([item, result]) => {
+    const key = normalize(result?.lookedUp ?? item.text);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** What the lookups of a check could not read (their warnings), each once, in the order met (issue #188). */
+export function checkWarnings(results) {
+  return [...new Set((results || []).flatMap((r) => r?.warnings || []))];
+}
+
 /** Objects of the record fields with a value on the page (their describes say which fields are picklists). */
 export function valueObjects(frames) {
   const fields = (frames || []).flatMap((f) => f.texts || []).filter((t) => t.kind === 'value' && t.field).map((t) => t.field.split('.')[0]);
