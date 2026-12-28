@@ -2000,7 +2000,7 @@
     // With one language there is no language list and no Dialog Translations tab (a new template or block, #145).
     // Its address still opens an empty grid (with a Compare to Language list), so the visible tab is the sign.
     if (p.kind && p.kind !== 'bot' && !picked && !translationsTab()) {
-      toast(`This ${what} has one language, so it has no Dialog Translations tab yet. Add the language you translate into in the builder's Overview → ${p.kind === 'bot' || !p.kind ? 'Languages' : 'Conversation Languages'}, then click Go to translation again.`, true);
+      toast(`This ${what} has one language, so it has no Dialog Translations tab yet. Add the language you translate into in the builder's Overview → Conversation Languages, then click Go to translation again.`, true);
       return finish();
     }
     // The grid's rows: cells named by their column (td[data-label]), outside the dialog list (table.slds-tree,

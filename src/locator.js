@@ -49,8 +49,6 @@ export const SETUP = {
   objectDetails: (o) => `/lightning/setup/ObjectManager/${o}/Details/view`,
   objectFields: (o) => `/lightning/setup/ObjectManager/${o}/FieldsAndRelationships/view`,
   appManager: '/lightning/setup/NavigationMenus/home',
-  customTabs: '/lightning/setup/CustomTabs/home',
-  flows: '/lightning/setup/Flows/home',
   pipelineInspection: '/lightning/setup/PipelineInspectionSettings/home',
   // Setup → Identity Verification → Identity Verification Process Field (issue #26).
   verificationFields: '/lightning/setup/IdentityVerificationProcFld/home',
