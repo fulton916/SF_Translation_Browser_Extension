@@ -124,21 +124,24 @@ devPort().then(async (port) => {
   if (port && !(await chrome.alarms.get(DEV_ALARM))) chrome.alarms.create(DEV_ALARM, { periodInMinutes: 0.5 });
 });
 chrome.alarms.onAlarm.addListener((a) => a.name === DEV_ALARM && devCheck());
-// After a reload: remember the loaded version, and give open Salesforce tabs the new content script
-// without refreshing them (a refresh could lose what someone typed). content.js skips a live copy.
+// After a reload: remember the loaded version.
 async function devAfterReload() {
   const v = await devVersion();
-  if (!v) return;
-  await chrome.storage.session.set({ devV: v });
+  if (v) await chrome.storage.session.set({ devV: v });
+}
+
+// Salesforce tabs open since before an install, update or reload have no live content script (issue #133): give them
+// this version's, without refreshing them (a refresh could lose what someone typed). content.js skips a live copy.
+async function injectOpenTabs() {
   for (const t of await chrome.tabs.query({ url: [...SF_PAGES, ...SITE_PAGES] })) {
-    chrome.scripting
-      .executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES })
-      .catch(() => {});
+    // A tab that cannot be injected (discarded, an error page) gets the scripts when it loads.
+    chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: CONTENT_FILES }).catch(() => {});
   }
 }
 
 chrome.runtime.onInstalled.addListener(() => {
   devAfterReload();
+  injectOpenTabs().catch((e) => log('error', 'setup', `Open tabs: ${e.message}`));
   // Callbacks read lastError so a failure is logged, not listed as "Unchecked runtime.lastError".
   const checked = (what) => () => {
     const err = chrome.runtime.lastError;
