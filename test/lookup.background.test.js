@@ -363,6 +363,76 @@ test('checkPage: a read that failed is named in the result, in the panel and in 
   assert.deepEqual([entry.level, entry.details.warnings, entry.details.duplicates], ['warn', done.warnings, 1]);
 });
 
+// ---------- Refresh org data keeps the frame's address (issue #185) ----------
+
+test('Refresh org data searches the same objects as the first lookup made inside a frame', async () => {
+  const HOME = 'https://demo.my.salesforce.com/lightning/page/home';
+  const FRAME = 'https://demo.my.salesforce.com/lightning/r/Demo_Gadget__c/a00000000000001AAA/view';
+  org();
+  target = { text: 'Gadget Title', hints: {}, url: null };
+  for (const fn of clicked) fn({ menuItemId: 'sftl-element', frameId: 3, frameUrl: FRAME }, { id: 7, url: HOME });
+  const first = (await panel('results')).at(-1);
+  assert.deepEqual([first.contextObjects, first.urls], [['Demo_Gadget__c'], [FRAME]], 'the frame names the object, and the panel gets its address');
+  // From the results panel: content.js sends the addresses back.
+  const tab = { tab: { id: 7, url: HOME, index: 2, windowId: 4 }, frameId: 0, url: HOME };
+  sent = [];
+  const urls = org();
+  await send({ type: 'sftl:refresh', text: 'Gadget Title', hints: {}, urls: first.urls }, tab).response;
+  const again = (await panel('results')).at(-1);
+  assert.deepEqual([again.contextObjects, again.urls], [['Demo_Gadget__c'], [FRAME]]);
+  assert.ok(urls.some((u) => /\/sobjects\/Demo_Gadget__c\/describe$/.test(u)), 'the object is read again');
+  // Without them (as before the fix) the home page names no object.
+  sent = [];
+  await send({ type: 'sftl:refresh', text: 'Gadget Title', hints: {} }, tab).response;
+  assert.deepEqual((await panel('results')).at(-1).contextObjects, []);
+  // From the error panel: a failed lookup keeps the addresses too, and only https addresses are taken.
+  sent = [];
+  globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => '[{"message":"Session expired or invalid","errorCode":"INVALID_SESSION_ID"}]' });
+  await send({ type: 'sftl:refresh', text: 'Gadget Title', hints: {}, urls: [FRAME, 'javascript:alert(1)', 7] }, tab).response;
+  assert.deepEqual((await panel('error')).at(-1).urls, [FRAME]);
+});
+
+// ---------- an ended session with org data loaded (issue #190) ----------
+
+test('a lookup made after the session ended, with org data already loaded, says the session ended', async () => {
+  org();
+  target = { text: 'Gadget Title', hints: {} };
+  rightClick();
+  assert.equal((await panel('results')).at(-1).results[0].key, `label:${LABEL_ID}`, 'the org data is loaded');
+  // Signed out: Salesforce answers every read with 401. The org data read before is still kept.
+  sent = [];
+  const urls = [];
+  globalThis.fetch = async (u) => (urls.push(String(u)), { ok: false, status: 401, text: async () => '[{"message":"Session expired or invalid","errorCode":"INVALID_SESSION_ID"}]' });
+  target = { text: 'Gadget', hints: {} };
+  rightClick();
+  const shown = (await panel('error')).at(-1);
+  assert.equal(shown.message, 'Session expired or API access is off for your user (needs "API Enabled"). Sign in to Salesforce again and retry.');
+  assert.ok(!sent.some((m) => m.payload?.state === 'results'), 'no similar texts are shown as the answer');
+  assert.ok(urls.length > 0, 'a read was tried');
+});
+
+// ---------- a short translation with a number (issue #189) ----------
+
+test('looking up "FY (2024)" searches the label translations for the text with its number', async () => {
+  const urls = org();
+  const read = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    const url = decodeURIComponent(String(u));
+    if (/FROM ExternalStringLocalization WHERE Value LIKE '%FY_\(2024\)%'/.test(url)) return urls.push(url), json({ done: true, records: [{ Id: '9QS000000000002AAA', ExternalStringId: LABEL_ID, Language: 'en_US', Value: 'FY (2024)' }] });
+    return read(u);
+  };
+  target = { text: 'FY (2024)', hints: {} };
+  rightClick();
+  const shown = (await panel('results')).at(-1);
+  assert.ok(urls.some((u) => /WHERE Value = 'FY'$/.test(u)) && urls.some((u) => /Value LIKE '%FY_\(2024\)%'$/.test(u)), 'both the short text and the text with its number are searched');
+  assert.deepEqual(shown.results.filter((r) => r.confidence === 'exact').map((r) => r.key), [`label:${LABEL_ID}`]);
+  // A list count is still dropped: "Gadgets (3)" finds the object Gadget by its plural name.
+  sent = [];
+  target = { text: 'Gadgets (3)', hints: {} };
+  rightClick();
+  assert.equal((await panel('results')).at(-1).results[0].key, 'object:Demo_Gadget__c');
+});
+
 // ---------- checkPageCancel ----------
 
 test('checkPageCancel: the running check stops, and shows what it has as stopped', async () => {

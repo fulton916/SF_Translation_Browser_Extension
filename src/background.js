@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadUserAccess, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, sessionEndedError, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadUserAccess, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, dropCount, pageText, matchType, matchingLabelIds, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -188,15 +188,21 @@ async function findTranslation(tab, frameId, selectionText, frameUrl) {
     return;
   }
   await showPanel(tab.id, { state: 'loading', text });
+  // The frame's and the clicked element's addresses go to the panel with the answer: Refresh org data sends them back,
+  // so it searches the same objects (issue #185).
+  const urls = frameUrls([frameUrl, target.url]);
   try {
-    const result = await lookup({ text, hints: target.hints || {}, urls: [tab.url, frameUrl, target.url] });
+    const result = await lookup({ text, hints: target.hints || {}, urls: [tab.url, ...urls] });
     logLookup(text, tab.url, target.hints, result);
-    await showPanel(tab.id, { state: 'results', text, ...result });
+    await showPanel(tab.id, { state: 'results', text, ...result, urls });
   } catch (e) {
     log('error', 'lookup', e.message || String(e), { page: pathOf(tab.url), details: { text, hints: target.hints }, stack: e.stack });
-    await showPanel(tab.id, { state: 'error', text, hints: target.hints, message: e.message || String(e) });
+    await showPanel(tab.id, { state: 'error', text, hints: target.hints, urls, message: e.message || String(e) });
   }
 }
+
+/** The addresses besides the tab's own that say where a text is (its frame, the clicked element): at most two https addresses. */
+const frameUrls = (list) => (Array.isArray(list) ? list : []).filter((u) => typeof u === 'string' && /^https:\/\//.test(u) && u.length <= 2000).slice(0, 2);
 
 // ---------- the panel's font ----------
 
@@ -457,14 +463,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = sender.tab.id;
   stopPageCheck(tabId);
   showPanel(tabId, { state: 'loading', text: msg.text });
-  lookup({ text: msg.text, hints: msg.hints || {}, urls: [sender.tab.url], refresh: true })
+  // The first lookup's frame and element addresses (issue #185): the same objects are searched again.
+  const urls = frameUrls(msg.urls);
+  lookup({ text: msg.text, hints: msg.hints || {}, urls: [sender.tab.url, ...urls], refresh: true })
     .then((r) => {
       logLookup(msg.text, sender.tab.url, msg.hints, r);
-      return showPanel(tabId, { state: 'results', text: msg.text, ...r });
+      return showPanel(tabId, { state: 'results', text: msg.text, ...r, urls });
     })
     .catch((e) => {
       log('error', 'lookup', e.message, { page: pathOf(sender.tab.url), details: { text: msg.text, refresh: true }, stack: e.stack });
-      return showPanel(tabId, { state: 'error', text: msg.text, hints: msg.hints, message: e.message });
+      return showPanel(tabId, { state: 'error', text: msg.text, hints: msg.hints, urls, message: e.message });
     });
   sendResponse({ ok: true });
 });
@@ -676,8 +684,10 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       warnings.push(w);
       labelsRead = read;
     };
-    const options = { onWarning, ...(batch ? CHECK_LABEL_LIMITS : {}) };
-    labelTranslations = await loadLabelTranslations(session, pageText(text, [org, describes]), labelIds, options).catch((e) => {
+    // Without a list count ("Accounts (3)" → "Accounts"); the text with its number is searched too when it is short (issue #189).
+    const searched = pageText(text, [org, describes]);
+    const options = { onWarning, ...(batch ? CHECK_LABEL_LIMITS : {}), ...(searched !== text ? { withCount: text } : {}) };
+    labelTranslations = await loadLabelTranslations(session, searched, labelIds, options).catch((e) => {
       warnings.push(`Custom label translations not searched: ${plainReadError(e)}`);
       labelsRead = new Set();
       return null;
@@ -1148,6 +1158,10 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
       located = locate({ ...input, org: { ...input.org, orgIndex: { ...orgIndex, flows, sectionTranslations, fieldSetTranslations, sharingReasonTranslations, workflowTaskTranslations, homeLinkTranslations } } });
     }
   }
+  // A read met an ended session (issue #190): the org data read before the sign-out still finds similar texts, which
+  // would show as the whole answer. The session message shows in their place.
+  const ended = sessionEndedError(warnings, session);
+  if (ended) throw ended;
   return {
     ...located,
     // Translation Workbench cards the panel can save (issue #29): the item to save, for the edit box.

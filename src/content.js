@@ -543,7 +543,7 @@
     }
     loadFonts();
     root.replaceChildren(style(), p.state === 'pageCheck' ? buildCheck(p) : build(p));
-    if (p.state === 'results' || p.state === 'error') lastRequest = { text: p.text, hints: p.hints };
+    if (p.state === 'results' || p.state === 'error') lastRequest = { text: p.text, hints: p.hints, urls: p.urls };
     if (p.state !== 'loading' && p.state !== 'pageCheck') lastPayload = p;
   }
 
@@ -617,7 +617,7 @@
       foot.append(
         button('Refresh org data', 'link', 'Reload metadata from Salesforce', (ev) => {
           const b = ev.currentTarget;
-          ask({ type: 'sftl:refresh', text: p.text, hints: lastRequest?.hints }).catch((e) => b.after(el('div', 'error', e.message)));
+          ask({ type: 'sftl:refresh', text: p.text, hints: lastRequest?.hints, ...(lastRequest?.urls?.length ? { urls: lastRequest.urls } : {}) }).catch((e) => b.after(el('div', 'error', e.message)));
         }),
         document.createTextNode(' · ')
       );

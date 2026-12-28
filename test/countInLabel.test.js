@@ -28,6 +28,19 @@ test('a translation ending in a number in brackets is found in its language (#12
   assert.deepEqual(keys, ['label:101S00000000002']);
 });
 
+test('a short translation with a number, FY (2024), is found, and "Accounts (3)" still finds Account (#189)', () => {
+  const short = {
+    ...org,
+    userLanguage: 'fr',
+    customLabels: [...org.customLabels, lbl(6, 'Fiscal year 2024'), lbl(7, 'Fiscal year 2023'), lbl(8, 'Accounts')],
+    // What the search of #189 reads for "FY (2024)": the translation with that number.
+    labelTranslations: [{ ExternalStringId: '101S00000000006', Language: 'fr', Value: 'FY (2024)' }, { ExternalStringId: '101S00000000007', Language: 'fr', Value: 'FY (2023)' }],
+  };
+  const found = (text) => locate({ text, org: short }).results.filter((r) => r.confidence === 'exact').map((r) => r.key);
+  assert.deepEqual(found('FY (2024)'), ['label:101S00000000006']);
+  assert.deepEqual(found('Accounts (3)'), ['label:101S00000000008']);
+});
+
 test('rich text holds the number too, and odd characters after a count do not keep it (#127)', () => {
   assert.equal(pageText('Call the client (2)', [{ Info: '<p>Call the client (2)</p>' }]), 'Call the client (2)');
   for (const s of ['Cases (3)\u200B', 'Cases (3)：', 'Cases （３）']) assert.equal(dropCount(s).replace(/[\u200B：]/g, ''), 'Cases', s);

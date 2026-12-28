@@ -201,6 +201,16 @@ async function sfErrorFrom(res, session) {
   return new SfError(res.status, String(msg).slice(0, 300), code);
 }
 
+/**
+ * The error to show when one of a lookup's reads met an ended session (`warnings`: what its reads could not read,
+ * each with the reason), else null. Org data read earlier is kept, so a lookup can still find texts in it: it
+ * would show them as if it had searched everything (issue #190).
+ */
+export function sessionEndedError(warnings, session) {
+  const said = expiredMessage(session);
+  return (warnings || []).some((w) => String(w).includes(said)) ? new SfError(401, said, 'INVALID_SESSION_ID') : null;
+}
+
 /** What an ended session reads as, for REST and SOAP alike. */
 const expiredMessage = (session) =>
   // From a site page (issue #84) reloading does not help: the session that ended is the org's, in another tab or none.
@@ -525,9 +535,15 @@ export const CHECK_LABEL_LIMITS = { maxRows: 6000, maxLabels: LABEL_IDS_PER_QUER
  * too much cannot push them out. When not all is read (over `maxRows` rows or `maxLabels` labels, or a later
  * read failed), `onWarning` gets the text that says so (issue #138), and the Set of label Ids whose every
  * translation was read.
+ * `withCount`: the text as the page shows it when `text` is that text without the number in brackets at its end
+ * ("FY (2024)" for "FY"). A text shorter than 3 characters is searched as a whole value, which never finds a
+ * translation that holds the number too, so the text with its number is searched as well (issue #189).
  */
-export async function loadLabelTranslations(session, text, labelIds = [], { onWarning = () => {}, maxRows = LABEL_ROWS_MAX, maxLabels = LABEL_IDS_MAX } = {}) {
-  const term = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+export async function loadLabelTranslations(session, text, labelIds = [], { onWarning = () => {}, maxRows = LABEL_ROWS_MAX, maxLabels = LABEL_IDS_MAX, withCount = null } = {}) {
+  const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const term = clean(text);
+  // Without the marks a page puts around a label (a required field's asterisk, a colon at the end).
+  const counted = clean(String(withCount || '').replace(/^[*\s]+/, '').replace(/[\s:*：＊\u200B-\u200D\uFEFF]+$/, ''));
   const validId = (id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '');
   const all = [...new Set(labelIds.filter(validId))];
   const ids = all.slice(0, maxLabels);
@@ -574,6 +590,7 @@ export async function loadLabelTranslations(session, text, labelIds = [], { onWa
   try {
     await readLabels(ids);
     if (byText) await read(byText);
+    if (term && term.length < 3 && counted.length >= 3 && counted !== term) await read(`Value LIKE '%${soqlLike(counted).replace(/ /g, '_')}%'`);
     // Labels found by a translation's text: their other languages.
     const known = new Set(ids);
     const more = [...new Set(rows.map((r) => r.ExternalStringId))].filter((id) => validId(id) && !known.has(id));
