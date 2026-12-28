@@ -623,7 +623,7 @@ The repository is public: paste what **Test log → Copy for a public issue** co
 the **Report a problem** text.
 
 Needs Node.js 22.22.2 or newer (CI uses the newest 22). The first `npm test` installs jsdom, the
-simulated page the tests of `src/content.js` run in. The extension itself has no dependencies, and jsdom is not in the zip.
+simulated page the tests of `src/content.js` and of the extension's own pages run in. The extension itself has no dependencies, and jsdom is not in the zip.
 
 ```bash
 npm test
@@ -638,6 +638,8 @@ Tests run on every push and pull request (GitHub Actions). They cover:
 - The other files in `test/`: mostly one test per finding from test runs in a large test sandbox and a Developer Edition org,
   including dialog picklists, the utility bar, the Files upload area, the Alt+Shift+T pointer logic in
   `src/pointerTarget.js` and the auto-fill retry in `src/waitUntil.js`.
+- `test/content.*.test.js`: the right-click, the panel with its editors, and auto-fill, in a simulated page.
+- `test/page.*.test.js`: the report with its saves and CSV import, the Check this page tab, the test log and the toolbar menu.
 - `test/devVersion.test.js`: the code fingerprint used by the auto-reload below.
 - `test/releaseZip.test.js`: the release zip below.
 
@@ -666,9 +668,10 @@ Panels that were open stop working: open them again. The server only listens on 
 `dev.json` (gitignored, not in the zip). Without that file the extension does not poll anything.
 After a change to the reload code itself (in `src/background.js`), reload once by hand.
 
-The tests run `src/content.js` in a simulated page: what a right-click sends, the panel's states, and auto-fill on a saved
-Translation Workbench page. Rename Tabs, bot, label and Data Translation auto-fill, and everything about layout, are tested
-by hand on live Salesforce pages. Record what you test in an issue.
+The tests run `src/content.js` in a simulated page: what a right-click sends, the panel's states and editors, and auto-fill
+on a saved Translation Workbench page and on made-up Rename Tabs, bot, label and record pages. The report, the Check this
+page tab, the test log and the toolbar menu run the same way, on a made-up org. A made-up page does not show a change
+Salesforce makes to its own pages: those, and everything about layout, are tested by hand on live Salesforce pages. Record what you test in an issue.
 
 ### Files
 
@@ -685,7 +688,7 @@ by hand on live Salesforce pages. Record what you test in an issue.
 | `src/checkView.js` | Check this page in a new tab: keeps the finished check; filter, sort and CSV (unit tested) |
 | `src/check.html`, `src/checkTab.js` | Check this page in a new tab: the page itself |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
-| `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages (partly tested in a simulated page) |
+| `src/content.js` | Reads the clicked element, shows the panel, auto-fills Setup pages (tested in a simulated page) |
 | `src/locator.js` | Decides where each text is translated (no browser code; unit tested) |
 | `src/readErrors.js` | Why a source could not be read, in plain words: names the missing permission (unit tested) |
 | `src/sfApi.js` | REST, Tooling and Metadata API calls, the write helper (`sfWrite`) and the Workbench save (`saveWorkbenchTranslation`) |

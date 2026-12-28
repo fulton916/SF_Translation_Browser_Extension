@@ -21,11 +21,13 @@ export const target = (item, extra = {}) => ({ ...workbench(ORG, item).goto, lan
 
 /**
  * components: { <list value>: { label, objects: { <value>: { label, pages: [[row, …], …] } or { label, tree: [[node, [child, …]], …] } }, aspects: [[value, label]] } }
+ * A component with its own lists in place of Object and Aspect (Flow): { label, lists: (picked) => [[<end of the list's id>, [[value, label], …]], …],
+ * rows: (picked) => [row, …] }. `picked`: { <end of the list's id>: value }, what each of these lists shows now.
  * A row is its master text, or [master text, third column]. pending: what "sftl:pending" answers. answerMs: how long
  * the page takes to answer a list change; childMs: a tree node to load.
  */
 export async function openTranslatePage({ components, pending, replies = {}, answerMs = 300, childMs = 400 }) {
-  const state = { lang: 'de', component: 'QuickActionDefinition', object: null, aspect: null, page: 0 };
+  const state = { lang: 'de', component: 'QuickActionDefinition', object: null, aspect: null, page: 0, picked: {} };
   const all = { QuickActionDefinition: { label: 'Action', objects: { Global: { label: 'Global', pages: [['New Task']] } } }, ...components };
   const changes = [];
 
@@ -44,8 +46,28 @@ export async function openTranslatePage({ components, pending, replies = {}, ans
         else state[name] = s.value;
         return s;
       };
+      // A list keeps its value while the lists before it still offer it, else it shows its first option.
+      const ownLists = (c) => {
+        const { picked } = state;
+        state.picked = {};
+        const out = [];
+        for (let i = 0; i < c.lists(state.picked).length; i++) {
+          const [end, options] = c.lists(state.picked)[i];
+          const s = document.createElement('select');
+          s.id = `${ID}:flowPbsItem:${end}`;
+          for (const [value, text] of options) s.append(new window.Option(text, value));
+          if (options.some(([v]) => v === picked[end])) s.value = picked[end];
+          state.picked[end] = s.value;
+          out.push(s);
+        }
+        return out;
+      };
       const drawLists = () => {
         const c = all[state.component];
+        if (c.lists) {
+          const own = ownLists(c);
+          return el('lists').replaceChildren(list('lang', LANGUAGES), list('component', Object.entries(all).map(([v, x]) => [v, x.label])), ...own);
+        }
         el('lists').replaceChildren(
           list('lang', LANGUAGES),
           list('component', Object.entries(all).map(([v, x]) => [v, x.label])),
@@ -77,7 +99,8 @@ export async function openTranslatePage({ components, pending, replies = {}, ans
         return li;
       };
       const drawRows = () => {
-        const o = all[state.component].objects[state.object];
+        const c = all[state.component];
+        const o = c.lists ? { pages: [c.rows(state.picked)] } : c.objects[state.object];
         const rows = (o.pages?.[state.page] || []).map((r) => {
           const [master, third = ''] = [r].flat();
           const row = el('grid-row').content.firstElementChild.cloneNode(true);
@@ -90,10 +113,12 @@ export async function openTranslatePage({ components, pending, replies = {}, ans
       };
       el('lists').addEventListener('change', (e) => {
         const name = Object.keys(LISTS).find((k) => LISTS[k] === e.target.id);
+        const end = e.target.id.split(':').pop();
         const value = e.target.value;
-        changes.push(`${name}=${value}`);
+        changes.push(`${name || end}=${value}`);
         window.setTimeout(() => {
-          state[name] = value;
+          if (name) state[name] = value;
+          else state.picked[end] = value;
           state.page = 0;
           drawLists();
           drawRows();
@@ -117,13 +142,6 @@ export async function openTranslatePage({ components, pending, replies = {}, ans
     /** The list changes the page was sent, in order: 'lang=fr'. */
     changes,
     state,
-    /** Waits until auto-fill says it is done and returns its message on the page. */
-    async finished() {
-      await page.until(() => page.sentOf('sftl:pendingUpdate').some((m) => m.done), 'auto-fill to finish');
-      await page.advance(200); // the message is filled in a moment after its box, for screen readers
-      return page.toast();
-    },
-    toast: () => page.document.querySelector('#sftl-toast [role="status"]')?.textContent.replace(/^SF Translation Locator: /, '') || null,
     /** The rows and tree nodes with the orange box, by their text. */
     marked: () => [...page.document.querySelectorAll('.x-grid3-row, .x-tree-node-el')].filter((e) => e.style.outline).map((e) => e.querySelector('.x-grid3-col-masterLabel, .x-tree-node-anchor').textContent),
   });

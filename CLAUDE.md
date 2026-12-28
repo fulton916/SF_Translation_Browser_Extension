@@ -11,7 +11,7 @@
 
 ## Tests
 - The test files for what you changed: `node dev/need-jsdom.mjs` once, then `node --test <files>`. CI (`.github/workflows/test.yml`) runs the full suite, `npm test`, on every PR.
-- Node 22.22.2+ (CI uses the newest 22; the quoted test glob needs Node 21 or newer). Tests of browser code need jsdom, which `node dev/need-jsdom.mjs` installs. Load browser code with `test/helpers/contentPage.js`.
+- Node 22.22.2+ (CI uses the newest 22; the quoted test glob needs Node 21 or newer). Tests of browser code need jsdom, which `node dev/need-jsdom.mjs` installs. Load `src/content.js` with `test/helpers/contentPage.js`, and the extension's own pages with `test/helpers/extensionPage.js`.
 
 ## Live tests
 - Live tests run in a scratch org or dev org this chat claimed in the org tracker. This project's test setup is in `sf-dev-org` and the shared `sftl-*` orgs.
