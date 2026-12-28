@@ -43,6 +43,17 @@ test('error: the reason, and the ways on: try again, check the page, test log, r
   page.close();
 });
 
+test('Refresh org data sends back the frame addresses of the lookup, from the results and the error panel (#185)', async () => {
+  const urls = ['https://demo.my.salesforce.com/lightning/r/Demo_Gadget__c/a00000000000001AAA/view'];
+  for (const shown of [{ ...RESULTS, urls }, { ...ERROR, urls }]) {
+    const page = await openPage();
+    page.showPanel(shown);
+    button(page, 'Refresh org data').click();
+    assert.deepEqual(page.sentOf('sftl:refresh'), [{ type: 'sftl:refresh', text: 'Paint Color', hints: HINTS, urls }], shown.state);
+    page.close();
+  }
+});
+
 test('error with no text ("No text found"): the reason, and no Refresh', async () => {
   const page = await openPage();
   page.showPanel({ state: 'error', text: '', message: 'No text found.' });
