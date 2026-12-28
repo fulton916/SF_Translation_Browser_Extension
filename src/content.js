@@ -1598,8 +1598,8 @@
       .no-access .warn { margin: 0 0 6px; }
       .btn.secondary { background: var(--panel); color: var(--text); border: 1px solid var(--edge); }
       .icon { background: none; border: 0; font-size: 20px; cursor: pointer; color: var(--muted); line-height: 1; }
-      .lang { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 4px 0; }
-      .lang-select { background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; font-size: 12px; padding: 2px; max-width: 240px; }
+      .lang { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; margin: 4px 0; }
+      .lang-select { background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; font-size: 12px; padding: 2px; max-width: min(240px, 100%); min-width: 0; }
       .foot { margin-top: 8px; text-align: right; }
       .link { background: none; border: 0; color: var(--link); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
       .editor { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }
