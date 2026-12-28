@@ -1313,18 +1313,18 @@ export const CSV_COLUMNS = ['Language code', 'Language', 'Type', 'Object', 'API 
 export function csvCell(value) {
   let s = String(value ?? '');
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",;\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /**
- * Items as CSV (RFC 4180, CRLF line ends, UTF-8 BOM so Excel reads accents).
+ * Items as CSV (RFC 4180, CRLF line ends, UTF-8 BOM so Excel reads accents). `separator`: , or ; (csvSeparator.js).
  * `pageOf(item)`: the item's translation page URL, or '' (reportPage.js passes buildGotoUrl with the org origin).
  * Change: what changed since the last run (reportCompare.js CHANGE), or '' when nothing did or no run was compared.
  * Grammar: a Rename Tabs and Labels name's gender and starts-with (grammarLine, issue #21), or ''.
  */
-export function toCsv(items, { languageNames = {}, pageOf = () => '' } = {}) {
+export function toCsv(items, { languageNames = {}, pageOf = () => '', separator = ',' } = {}) {
   const lines = [CSV_COLUMNS, ...(items || []).map((i) => [i.language, languageNames[i.language] || languageName(i.language) || i.language, i.type, i.objectLabel || '', i.name, i.master, i.translation ?? '', pageOf(i) || '', i.change || '', i.grammar?.text || ''])];
-  return '\uFEFF' + lines.map((cells) => cells.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return '\uFEFF' + lines.map((cells) => cells.map(csvCell).join(separator)).join('\r\n') + '\r\n';
 }
 
 /**

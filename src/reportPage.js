@@ -19,6 +19,7 @@ import { ITEM_TYPES, cardHeadline, masterItems, textLanguage, toCsv } from './re
 import { ReportRows, reportTexts } from './reportRows.js';
 import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
+import { bindSeparator } from './csvSeparator.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
 import { STATUS, countStatuses, decodeCsvBytes, matchImport, previousItems, readImportRows, saveImport, skipSavedRows, skipTypedRows } from './reportImport.js';
@@ -861,7 +862,7 @@ function downloadCsv(items, prefix) {
     const built = i.goto && buildGotoUrl(i.goto, i.language, report.orgDefault);
     return built ? origin + built.path : '';
   };
-  const url = URL.createObjectURL(new Blob([toCsv(items, { languageNames: names, pageOf })], { type: 'text/csv;charset=utf-8' }));
+  const url = URL.createObjectURL(new Blob([toCsv(items, { languageNames: names, pageOf, separator: $('csv-sep').value })], { type: 'text/csv;charset=utf-8' }));
   const a = el('a');
   a.href = url;
   a.download = `${prefix}-${new URL(origin).hostname.split('.')[0]}-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -1134,6 +1135,7 @@ for (const [id, on] of [['pick-all', true], ['pick-none', false]]) {
   });
 }
 $('csv').addEventListener('click', exportCsv);
+bindSeparator($('csv-sep'));
 $('csv-import').addEventListener('click', () => {
   $('csv-file').value = ''; // the same file again reads again
   $('csv-file').click();

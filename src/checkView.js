@@ -79,10 +79,10 @@ export function rowPage(row, origin, lang, orgDefault) {
 }
 
 /** Rows as CSV, in the form of the missing translations report: CRLF, and a BOM so Excel reads accents. */
-export function checkCsv(rows, { pageOf = () => '' } = {}) {
+export function checkCsv(rows, { pageOf = () => '', separator = ',' } = {}) {
   const lines = [
     ['Text', 'Kind', 'Status', 'Where it is translated', 'Item', 'API name', 'Page'],
     ...rows.map((r) => [r.text, kindText(r), statusText(r), placeText(r), r.card?.title, r.card?.copy, pageOf(r)]),
   ];
-  return '﻿' + lines.map((cells) => cells.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return '﻿' + lines.map((cells) => cells.map(csvCell).join(separator)).join('\r\n') + '\r\n';
 }

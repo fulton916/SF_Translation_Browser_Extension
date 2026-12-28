@@ -21,6 +21,7 @@
     button:disabled { opacity: .6; cursor: default; }
     button:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
     .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    .csv-out { display: inline-flex; gap: 4px; } /* the separator stays by its Export CSV */
     .bar label { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
     input[type=search] { flex: 1 1 240px; min-width: 0; }
     .muted { color: var(--muted); }
@@ -78,7 +79,13 @@
       <div class="bar">
         <input type="search" id="search" placeholder="Filter by text, status, item or API name" aria-label="Filter">
         <label>Translate into <select id="lang"></select></label>
-        <button id="csv" title="Saves the rows that match the filter as a CSV file">Export CSV</button>
+        <span class="csv-out">
+          <button id="csv" title="Saves the rows that match the filter as a CSV file">Export CSV</button>
+          <select id="csv-sep" aria-label="CSV separator" title="The character between the columns of the exported file. Excel set to French, German, Polish and many other regions needs a semicolon to open it in columns">
+            <option value=",">Comma ( , )</option>
+            <option value=";">Semicolon ( ; )</option>
+          </select>
+        </span>
         <button id="back" title="Shows the Salesforce tab this list was made from">Back to Salesforce</button>
         <span class="muted" id="shown" role="status"></span>
       </div>
