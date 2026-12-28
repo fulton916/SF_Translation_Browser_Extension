@@ -44,6 +44,9 @@ right of every panel.
 
 ## Requirements
 
+The extension is off in incognito windows, and Chrome offers no **Allow in Incognito** switch for it: there it would read and
+save with the normal window's sign-in, which can be another user. To work as a second user, use a separate Chrome profile.
+
 Log in to Salesforce. Your user needs:
 
 - **API Enabled**: for every lookup.
