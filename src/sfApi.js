@@ -2121,8 +2121,10 @@ export async function loadWorkbenchTranslations(session, target, languages, gram
  * Saves one Translation Workbench translation, then reads it back from the org.
  * Returns { language, saved, readBack } where `saved` is the value Salesforce now has; `readBack` is false
  * when the save worked but the read-back failed (then `saved` is null).
+ * `check(record)`, for the kinds that read their record before the save (readsFirst): true leaves the org as it is,
+ * and the result is { language, skipped: true }.
  */
-export async function saveWorkbenchTranslation(session, target, language, value) {
+export async function saveWorkbenchTranslation(session, target, language, value, { check } = {}) {
   const text = String(value ?? '').trim();
   if (!text.trim()) throw new Error(WORKBENCH_MESSAGES.empty);
   workbenchEntry(target, language, text); // an unexpected target is refused before any call
@@ -2140,6 +2142,7 @@ export async function saveWorkbenchTranslation(session, target, language, value)
       throw asWorkbenchError(err);
     });
     const record = xmlBlocks(xml, 'records')[0] || '';
+    if (check?.(record)) return { language, skipped: true };
     if (target.kind === 'workflowTask') target = { ...target, description: workflowTaskComment(record, target.name) };
     else if (target.kind === 'reportType') {
       const label = reportTypeLabel(record, target.name);

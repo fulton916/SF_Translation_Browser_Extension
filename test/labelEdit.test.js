@@ -138,6 +138,16 @@ test('save on an existing translation updates it; remove deletes it', async () =
   assert.ok(calls.some((c) => c.method === 'DELETE'));
 });
 
+test('a check that says so leaves the translation as it is (import, issue #142)', async () => {
+  const calls = fakeOrg(orgState());
+  await saveLabelTranslation(session, { labelId: LABEL, language: 'fr', value: 'Bonjour' });
+  calls.length = 0;
+  let seen = null;
+  const res = await saveLabelTranslation(session, { labelId: LABEL, language: 'fr', value: 'Salut', check: (now) => ((seen = now), true) });
+  assert.deepEqual([seen, res.saved, res.skipped], ['Bonjour', 'Bonjour', true]);
+  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+});
+
 test('inactive languages and the label\'s own language are refused without a write', async () => {
   for (const language of ['de', 'en_US']) {
     const calls = fakeOrg(orgState());

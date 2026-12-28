@@ -247,6 +247,11 @@ and a preview lists them, 500 at a time (**Show more** adds the next 500; the co
 length limit, a type the report cannot save, or a Rename Tabs and Labels name whose language has no gender, article or other
 number saved yet). **Save N translations** saves them with the same saves as the row Save: Workbench items in groups (one
 Metadata API call holds up to 10 records), Rename Tabs and Labels names and custom labels one at a time, each read back.
+Save first reads each of those texts in the org again. One that someone changed (or removed) after your run is **not
+overwritten**: its row shows the text the org has now; run the report again, then import again to replace it. After the
+save, **Export previous values** gives a CSV of the texts the import replaced, in the import format, so importing that
+file puts them back. It is there until you close the preview, and it leaves out rows that had no text before (an import
+removes nothing).
 **Cancel** stops before the next group; the result says which rows were saved and why the others were not. If your
 session ends during the save, it stops there: the saved rows stay marked, the others show **Not saved: sign in again**.
 Sign in to the org again, then import the same file again.

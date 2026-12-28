@@ -348,6 +348,12 @@ export function labelItems(labels, localizations, language) {
  */
 export const isOwnItem = (apiName, own = null) => !namespaceOf(apiName, own);
 
+// German lists every grammatical case: the Nominative plural is the tab's text.
+const pluralForm = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
+
+/** The text a custom object's tab row shows: its plural name, else any name form with text, or null. */
+export const tabName = (forms) => pluralForm(forms || [])?.translation || (forms || []).find((c) => c.value?.translation)?.value.translation || null;
+
 /**
  * Field labels and help texts, related list labels, picklist values, record types, validation messages, layout
  * sections, quick actions, buttons and links, field sets, Apex sharing reasons, workflow task subjects of one object, and its tab (custom objects with a tab). `translation`/`master`: parseObjectTranslation of "<object>-<language>" and of
@@ -367,8 +373,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
     const t = (typeof found === 'string' ? found : found?.translation) || null;
     return { language, type, object, objectLabel: label, name, master: masterText ?? '', translated: !!t, translation: t, goto };
   };
-  // German lists every grammatical case: the Nominative plural is the tab's text.
-  const plural = (cv) => cv.find((c) => c.plural && (!c.caseType || c.caseType === 'Nominative'))?.value || cv.find((c) => c.plural)?.value;
+  const plural = pluralForm;
   const out = [];
   for (const f of translation.fields || []) {
     if (!f.name || !isOwnItem(f.name, own)) continue;
@@ -502,7 +507,7 @@ export function objectItems({ object, objectLabel = null, language, translation,
   // A custom object's tab shows its plural name: translated when any of its name forms is (Rename Tabs and Labels).
   if (hasTab && (translation.caseValues || []).length) {
     const tabMaster = plural(master?.caseValues || [])?.translation || plural(master?.caseValues || [])?.master || label;
-    const tabText = plural(translation.caseValues)?.translation || translation.caseValues.find((c) => c.value?.translation)?.value.translation || null;
+    const tabText = tabName(translation.caseValues);
     const tab = { ...item(ITEM_TYPE.TAB, object, tabMaster, tabText, { page: 'rename', object, custom: true, tabLabel: tabMaster, plural: true }), nameCheck: nameCheck(language, translation.caseValues, translation.grammar, false) };
     out.push(tabText ? { ...tab, grammar: grammarLine(language, translation.grammar) } : tab);
   }

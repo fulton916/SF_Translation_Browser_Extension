@@ -19,7 +19,7 @@ import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
-import { STATUS, countStatuses, decodeCsvBytes, matchImport, readImportRows, saveImport, skipSavedRows } from './reportImport.js';
+import { STATUS, countStatuses, decodeCsvBytes, matchImport, previousItems, readImportRows, saveImport, skipSavedRows } from './reportImport.js';
 import { SAVE_KIND, checkValue, countSaved, hasTypedText, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
@@ -824,9 +824,8 @@ async function goTo(item, button) {
   }
 }
 
-/** The rows that match the filter, as a CSV file (saved by the browser; nothing is sent anywhere). */
-function exportCsv() {
-  const items = filtered().rows();
+/** Saves `items` as a CSV file named "<prefix>-<org>-<date>.csv" (saved by the browser; nothing is sent anywhere). */
+function downloadCsv(items, prefix) {
   const names = languageNames();
   const pageOf = (i) => {
     const built = i.goto && buildGotoUrl(i.goto, i.language, report.orgDefault);
@@ -835,14 +834,27 @@ function exportCsv() {
   const url = URL.createObjectURL(new Blob([toCsv(items, { languageNames: names, pageOf })], { type: 'text/csv;charset=utf-8' }));
   const a = el('a');
   a.href = url;
-  const show = masterChosen() ? 'all' : $('f-show').value;
-  const prefix = show === 'missing' ? 'missing-translations' : show === 'changed' ? 'translation-changes' : 'translations';
   a.download = `${prefix}-${new URL(origin).hostname.split('.')[0]}-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The rows that match the filter, as a CSV file. */
+function exportCsv() {
+  const items = filtered().rows();
+  const show = masterChosen() ? 'all' : $('f-show').value;
+  downloadCsv(items, show === 'missing' ? 'missing-translations' : show === 'changed' ? 'translation-changes' : 'translations');
   log('info', `Report: exported ${items.length} rows as CSV`);
+}
+
+/** The texts the import replaced, as a CSV that Import CSV reads: it puts them back (issue #142). */
+function exportPrevious() {
+  if (!imported?.results) return;
+  const items = previousItems(imported.rows, imported.results);
+  downloadCsv(items, 'previous-translations');
+  log('info', `Report import: exported ${items.length} previous values as CSV`);
 }
 
 // ---------- Import CSV (issue #3): read in the browser, preview, save on Save only ----------
@@ -899,7 +911,7 @@ function showImport() {
   const plain = imported.encoding === 'utf-8' ? '' : ' The file is not saved as UTF-8, so rows in languages with other letters (Polish, Russian, Japanese…) are skipped. In Excel, save as "CSV UTF-8" to import them.';
   $('import-title').textContent = `Import ${imported.file}`;
   $('import-summary').textContent = imported.records.length
-    ? `${imported.records.length} of ${imported.total} rows have a translation: ${c.new} new, ${c.changed} changed, ${c.same} same, ${c.skipped} skipped.${left}${plain} Nothing is saved until you click Save.`
+    ? `${imported.records.length} of ${imported.total} rows have a translation: ${c.new} new, ${c.changed} changed, ${c.same} same, ${c.skipped} skipped.${left}${plain} Nothing is saved until you click Save. Save first reads each text in the org again: one changed after the run is not overwritten.`
     : `No row of the ${imported.total} in the file has a translation.${left}`;
   const save = $('import-save');
   const done = !!imported.results;
@@ -907,6 +919,7 @@ function showImport() {
   save.disabled = importing || done || !n;
   save.hidden = done;
   $('import-stop').hidden = !importing;
+  $('import-undo').hidden = !previousItems(imported.rows, imported.results).length;
   $('import-close').disabled = importing;
   $('csv-import').disabled = importing;
   const names = languageNames();
@@ -926,8 +939,9 @@ function showImport() {
       const tl = inLanguage(el('td', 'master'), r.language);
       if (r.status === STATUS.CHANGED) tl.append(el('span', 'was', r.old));
       tl.append(document.createTextNode(r.translation));
-      const savedText = res?.signedOut ? 'Saved, not checked: the session ended' : 'Saved';
-      const result = res ? el('td', res.ok ? 'res-ok' : 'res-fail', res.ok ? savedText : `Not saved: ${res.reason}`) : el('td', r.reason ? 'res-skip' : null, r.reason || '');
+      const savedText = res?.signedOut ? 'Saved, not checked: the session ended' : res?.unchanged ? 'Not written: the org already has this text' : 'Saved';
+      const resClass = res?.changed || res?.unchanged ? 'res-skip' : res?.ok ? 'res-ok' : 'res-fail';
+      const result = res ? el('td', resClass, res.ok ? savedText : `Not saved: ${res.reason}`) : el('td', r.reason ? 'res-skip' : null, r.reason || '');
       tr.append(el('td', null, String(r.row)), el('td', `st-${r.status}`, STATUS_WORDS[r.status]), el('td', null, names[r.language] || r.language), el('td', null, r.type), el('td', 'api', r.name), tl, result);
       return tr;
     })
@@ -977,7 +991,7 @@ function saveImported() {
   $('import-status').textContent = saves.size ? 'Waiting for the saves before it…' : 'Saving…';
   const api = {
     soap: (kind, body) => soapCall(session, kind, '', body),
-    saveWorkbench: (t, l, v) => saveWorkbenchTranslation(session, t, l, v),
+    saveWorkbench: (t, l, v, options) => saveWorkbenchTranslation(session, t, l, v, options),
     saveLabel: (x) => saveLabelTranslation(session, x),
     forget: () => forgetOrgCaches(session.host),
   };
@@ -996,13 +1010,30 @@ function saveImported() {
     .then((results) => {
       mine.results = results;
       const ok = rows.filter((r) => results.get(r.row)?.ok);
+      const written = ok.filter((r) => !results.get(r.row).unchanged);
+      const unchanged = ok.length - written.length;
+      const changed = rows.filter((r) => results.get(r.row)?.changed).length;
       const cancelledCount = rows.filter((r) => results.get(r.row)?.cancelled).length;
-      const failed = rows.length - ok.length - cancelledCount;
+      const failed = rows.length - ok.length - changed - cancelledCount;
       const signedOut = rows.some((r) => results.get(r.row)?.signedOut);
       const signIn = signedOut ? ' The session ended: sign in to the org again, then import the file again.' : '';
-      $('import-status').textContent = `Saved ${ok.length} of ${rows.length}${failed ? `; ${failed} not saved (see Result)` : ''}${cancelledCount ? `; ${cancelledCount} not saved because Cancel was clicked` : ''}. ${duration(Date.now() - started)}.${signIn}`;
+      const replaced = previousItems(rows, results).length;
+      const added = written.filter((r) => !results.get(r.row).previous).length;
+      // A row not read back still shows its old text in the report, so the previous values would read as Same.
+      const stale = rows.some((r) => results.get(r.row)?.previous && (!results.get(r.row).ok || results.get(r.row).signedOut));
+      const undo = replaced
+        ? ` To undo, click Export previous values before you close this.${added ? ` ${added} saved ${added === 1 ? 'row had' : 'rows had'} no text before, so the file does not hold ${added === 1 ? 'it' : 'them'}.` : ''}${stale ? ' Run the report again before you import that file.' : ''}`
+        : '';
+      const counts = [
+        `Saved ${written.length} of ${rows.length}`,
+        unchanged && `${unchanged} not written, the org already has the text`,
+        changed && `${changed} not overwritten, changed in the org after the run (see Result)`,
+        failed && `${failed} not saved (see Result)`,
+        cancelledCount && `${cancelledCount} not saved because Cancel was clicked`,
+      ].filter(Boolean);
+      $('import-status').textContent = `${counts.join('; ')}. ${duration(Date.now() - started)}.${signIn}${undo}`;
       // An ended session keeps every row in view, so the saved ones show too.
-      if (failed) {
+      if (failed || changed) {
         $('import-show').value = signedOut ? '' : 'failed';
         importShown = PAGE_SIZE;
       }
@@ -1017,9 +1048,9 @@ function saveImported() {
         applySaved(saved);
         renderRows();
       }
-      const kinds = new Map(ok.map((r) => [`${r.target.kind}|${r.target.target?.kind || ''}|${r.target.language}`, r.target]));
+      const kinds = new Map(written.map((r) => [`${r.target.kind}|${r.target.target?.kind || ''}|${r.target.language}`, r.target]));
       for (const t of kinds.values()) chrome.runtime.sendMessage({ type: 'sftl:translationSaved', kind: t.kind, targetKind: t.target?.kind || null, host: session.host, language: t.language }).catch(() => {});
-      log(failed ? 'warn' : 'info', `Report import: saved ${ok.length} of ${rows.length}, ${failed} not saved, ${cancelledCount} cancelled`, {
+      log(failed || changed ? 'warn' : 'info', `Report import: saved ${written.length} of ${rows.length}, ${unchanged} already there, ${changed} changed in the org, ${failed} not saved, ${cancelledCount} cancelled`, {
         seconds: Math.round((Date.now() - started) / 1000),
         failed: rows.filter((r) => results.get(r.row) && !results.get(r.row).ok && !results.get(r.row).cancelled).slice(0, 50).map((r) => ({ row: r.row, type: r.type, name: r.name, lang: r.language, reason: results.get(r.row).reason })),
       });
@@ -1069,6 +1100,7 @@ $('import-stop').addEventListener('click', () => {
   $('import-stop').disabled = true;
   $('import-status').textContent += ' Cancel: stops before the next group.';
 });
+$('import-undo').addEventListener('click', exportPrevious);
 $('import-close').addEventListener('click', closeImport);
 $('import-show').addEventListener('change', () => imported && ((importShown = PAGE_SIZE), showImport()));
 $('forget').addEventListener('click', () => {
