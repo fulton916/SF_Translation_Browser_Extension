@@ -1226,7 +1226,7 @@ function dataOffResult(object, fieldName) {
       'This is a value on the record, not a label.',
       'Data Translation can translate it, but it is off.',
       'To turn it on: Setup → Company Information → Edit → Enable Data Translation → Save.',
-      'Then use the Translation tab on the record.',
+      'Then use the Translations tab on the record.',
     ],
     url: SETUP.companyInfo,
     notes: ['Needs the Modify All Data permission. Translations count against data storage.'],
@@ -2307,7 +2307,7 @@ function utilityNameResult(extra, component, needle) {
   // Only when the page shows the English name: a translated name on screen says otherwise.
   const english = UTILITY_ENGLISH_NAMES[component];
   if (!english || normalize(english) !== needle) return base;
-  return { ...base, steps: ['Salesforce gives this utility item its name and does not translate it: a French user also sees it in English. Admins cannot translate it.'] };
+  return { ...base, steps: ['Salesforce gives this utility item its name and does not translate it: it shows in English whatever the user\'s language. Admins cannot translate it.'] };
 }
 
 function utilityLabelResult() {
