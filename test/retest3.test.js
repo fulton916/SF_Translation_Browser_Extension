@@ -94,7 +94,7 @@ test('4: a label found by its French text also gets its German translation, in o
   const out = await loadLabelTranslations({ host: 'retest-labels.my.salesforce.com', sid: 's' }, 'Bienvenue au gadget', []);
   assert.deepEqual(out.map((r) => r.Language), ['fr', 'de']);
   assert.equal(urls.length, 2);
-  assert.match(urls[1], /WHERE ExternalStringId IN \('101000000000001AAA'\) LIMIT 2000$/);
+  assert.match(urls[1], /WHERE ExternalStringId IN \('101000000000001AAA'\)$/);
   // Label already matched by its master value (its Id was passed): one query, as before.
   urls.length = 0;
   await loadLabelTranslations({ host: 'retest-labels.my.salesforce.com', sid: 's' }, 'Bienvenue au gadget', ['101000000000001AAA']);

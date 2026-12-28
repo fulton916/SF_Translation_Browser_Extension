@@ -235,6 +235,20 @@ export function matchType(needle, candidate) {
   return null;
 }
 
+/**
+ * The Ids of the custom labels whose own value matches, exact matches first: when there are too many to read all
+ * their translations (sfApi.js loadLabelTranslations), those are read. `needle` must already be normalized.
+ */
+export function matchingLabelIds(needle, labels) {
+  const exact = [];
+  const partial = [];
+  for (const l of labels || []) {
+    const mt = matchType(needle, l.Value);
+    if (mt) (mt === 'exact' ? exact : partial).push(l.Id);
+  }
+  return [...exact, ...partial];
+}
+
 // A custom label whose value is a URL or path ("/lightning/page/home") is a setting, not page text: only an
 // exact match counts (C-05: it ranked first among Home's similar texts).
 const URL_VALUE = /^(\/|https?:\/\/)/i;
@@ -701,10 +715,14 @@ function customLabelResult(org, label, confidence, translations, matchedLanguage
   const ns = label.NamespacePrefix ? `${label.NamespacePrefix}__` : '';
   const userLang = org.userLanguage;
   const hasUserLang = userLang && existing.includes(userLang);
+  // Not every translation was read (sfApi.js loadLabelTranslations, issue #138): none seen is not "none".
+  const unread = !!org.labelsRead && !org.labelsRead.has(label.Id);
   const notes = [];
   if (matchedLanguage) notes.push(`Matched the ${languageName(matchedLanguage)} translation, not the master value.`);
   notes.push(`Master value (${languageName(label.Language)}): "${truncate(label.Value, 120)}"`);
-  notes.push(existing.length ? `Translated into: ${existing.map(languageName).join(', ')}` : 'No translations yet.');
+  const into = existing.length ? `Translated into: ${existing.map(languageName).join(', ')}` : '';
+  if (unread) notes.push(into ? `${into}. Not all of its translations were read.` : 'Its translations were not read.');
+  else notes.push(into || 'No translations yet.');
   if (label.NamespacePrefix) notes.push(`Managed package label (${label.NamespacePrefix}). Your entry is an override.`);
   if (isDefaultLanguage(org)) notes.push('To change the master text itself, click Edit on the label.');
   return {
@@ -718,7 +736,7 @@ function customLabelResult(org, label, confidence, translations, matchedLanguage
       'Setup → Custom Labels',
       `Open ${ns}${label.Name}`,
       'Related list: Local Translations / Overrides',
-      hasUserLang ? `Edit the ${languageName(userLang)} row` : 'Click New and pick the language',
+      hasUserLang ? `Edit the ${languageName(userLang)} row` : unread ? "Edit your language's row, or click New if it has none" : 'Click New and pick the language',
     ],
     url: SETUP.customLabel(label.Id),
     // existing: language → translation record Id, so the button can open Edit instead of New
@@ -728,6 +746,7 @@ function customLabelResult(org, label, confidence, translations, matchedLanguage
       masterLanguage: label.Language,
       existing: Object.fromEntries((translations || []).filter((t) => t.Id).map((t) => [t.Language, t.Id])),
       namespace: label.NamespacePrefix || null,
+      ...(unread ? { unread: true } : {}),
     },
     copy: `$Label.${label.NamespacePrefix || 'c'}.${label.Name}`,
     notes,

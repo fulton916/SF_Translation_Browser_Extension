@@ -170,7 +170,7 @@ export function languageGap(text, card, language = {}, masters = {}) {
   if (!card || !user || !orgDefault || user === orgDefault) return null;
   if (card.goto?.page === 'label') {
     if (card.goto.masterLanguage === user || card.goto.existing?.[user]) return null;
-    return `No ${languageName(user)} translation`;
+    return card.goto.unread ? `${languageName(user)} translation not read` : `No ${languageName(user)} translation`;
   }
   // With its number in brackets first; without it (a list count) when nothing has the number.
   const shown = [normalize(text), normalize(dropCount(text))];

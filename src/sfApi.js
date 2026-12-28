@@ -218,15 +218,17 @@ export function tabObject(sobjectName) {
   return sobjectName && !/^\d/.test(sobjectName) ? sobjectName : null;
 }
 
-export async function queryAll(session, soql, { tooling = false } = {}) {
+/** Every row of a query, page by page. With `max`, no more than that many; `onCut` is called when rows were left. */
+export async function queryAll(session, soql, { tooling = false, max = Infinity, onCut = () => {} } = {}) {
   const base = `/services/data/${API_VERSION}${tooling ? '/tooling' : ''}/query/?q=`;
   let page = await sfFetch(session, base + encodeURIComponent(soql));
   const records = [...page.records];
-  while (!page.done && page.nextRecordsUrl) {
+  while (!page.done && page.nextRecordsUrl && records.length < max) {
     page = await sfFetch(session, page.nextRecordsUrl);
     records.push(...page.records);
   }
-  return records.map(stripAttributes);
+  if (records.length > max || (records.length === max && !page.done)) onCut();
+  return records.slice(0, max).map(stripAttributes);
 }
 
 export function stripAttributes(r) {
@@ -471,30 +473,71 @@ export function soqlLike(text) {
   return String(text).replace(/[\\'%_]/g, (c) => '\\' + c);
 }
 
+// The most custom label translations one lookup reads. A short text can be in thousands of labels.
+export const LABEL_ROWS_MAX = 20000;
+export const LABEL_IDS_MAX = 3000;
+const LABEL_IDS_PER_QUERY = 300; // keeps the request address short
+
 /**
  * Custom label translations, searched per lookup. Big orgs have very many of these
  * (one per label per language), so they are never loaded in full.
  * Returns translations of the given labels plus any translation whose value contains the text, and every
  * translation of a label found through one of its translations (dev org: "Bienvenue À L'atelier" listed
  * French only, the label has German too).
+ * When not all of them are read (over LABEL_ROWS_MAX rows or LABEL_IDS_MAX labels, or a later query failed),
+ * `onWarning` gets the text that says so (issue #138), and the Set of label Ids whose every translation was read.
+ * `labelIds`: the ones that matter most first.
  */
-export async function loadLabelTranslations(session, text, labelIds = []) {
+export async function loadLabelTranslations(session, text, labelIds = [], { onWarning = () => {} } = {}) {
   const term = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  const where = [];
-  if (term.length >= 3) where.push(`Value LIKE '%${soqlLike(term)}%'`);
-  else if (term) where.push(`Value = '${soqlLike(term).replace(/\\([%_])/g, '$1')}'`);
   const validId = (id) => /^[a-zA-Z0-9]{15,18}$/.test(id || '');
-  const ids = labelIds.filter(validId).slice(0, 300);
-  if (ids.length) where.push(`ExternalStringId IN ('${ids.join("','")}')`);
+  const all = [...new Set(labelIds.filter(validId))];
+  const ids = all.slice(0, LABEL_IDS_MAX);
+  let cut = all.length > ids.length;
+  const inIds = (list) => `ExternalStringId IN ('${list.join("','")}')`;
+  const where = [];
+  // A space in the text can be a non-breaking one in the translation (French, before ":" and "?"), which a plain
+  // space does not find (dev org). "_" stands for any one character.
+  if (term.length >= 3) where.push(`Value LIKE '%${soqlLike(term).replace(/ /g, '_')}%'`);
+  else if (term) where.push(`Value = '${soqlLike(term).replace(/\\([%_])/g, '$1')}'`);
+  if (ids.length) where.push(inIds(ids.slice(0, LABEL_IDS_PER_QUERY)));
   if (!where.length) return [];
-  const query = (w) => queryAll(session, `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ${w} LIMIT 2000`, { tooling: true });
-  const rows = await query(where.join(' OR '));
-  // Labels found by a translation's text: their other languages, in one more query.
-  const more = [...new Set(rows.map((r) => r.ExternalStringId))].filter((id) => validId(id) && !ids.includes(id)).slice(0, 300);
-  if (!more.length) return rows;
-  const extra = await query(`ExternalStringId IN ('${more.join("','")}')`).catch(() => []);
-  const seen = new Set(rows.map((r) => r.Id));
-  return [...rows, ...extra.filter((r) => !seen.has(r.Id))];
+
+  const rows = [];
+  const seen = new Set();
+  const complete = new Set();
+  // `labels`: the label Ids whose every translation the query asks for.
+  const read = async (w, labels) => {
+    const max = LABEL_ROWS_MAX - rows.length;
+    if (max <= 0) return void (cut = true);
+    let short = false;
+    const soql = `SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE ${w}`;
+    for (const r of await queryAll(session, soql, { tooling: true, max, onCut: () => (short = cut = true) })) {
+      if (!seen.has(r.Id)) rows.push(r);
+      seen.add(r.Id);
+    }
+    if (!short) for (const id of labels) complete.add(id);
+  };
+  const readLabels = async (list) => {
+    for (let i = 0; i < list.length; i += LABEL_IDS_PER_QUERY) {
+      const chunk = list.slice(i, i + LABEL_IDS_PER_QUERY);
+      await read(inIds(chunk), chunk);
+    }
+  };
+
+  await read(where.join(' OR '), ids.slice(0, LABEL_IDS_PER_QUERY));
+  try {
+    await readLabels(ids.slice(LABEL_IDS_PER_QUERY));
+    // Labels found by a translation's text: their other languages.
+    const known = new Set(ids);
+    const more = [...new Set(rows.map((r) => r.ExternalStringId))].filter((id) => validId(id) && !known.has(id));
+    if (more.length > LABEL_IDS_MAX) cut = true;
+    await readLabels(more.slice(0, LABEL_IDS_MAX));
+  } catch (e) {
+    onWarning(`Not all custom label translations were read: ${plainReadError(e)}`, complete);
+  }
+  if (cut) onWarning('Not all custom label translations were read: this text is in too many custom labels. Select a longer text to see them all.', complete);
+  return rows;
 }
 
 /**

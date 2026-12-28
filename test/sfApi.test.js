@@ -3,7 +3,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { soqlLike, loadLabelTranslations, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from '../src/sfApi.js';
+import { matchingLabelIds, locate } from '../src/locator.js';
+import { languageGap } from '../src/pageCheck.js';
+import { soqlLike, loadLabelTranslations, LABEL_ROWS_MAX, LABEL_IDS_MAX, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from '../src/sfApi.js';
 
 test('soqlLike escapes quotes, backslash, % and _', () => {
   assert.equal(soqlLike(String.raw`it's 50%_x\y`), String.raw`it\'s 50\%\_x\\y`);
@@ -18,16 +20,16 @@ test('label translations are searched by text and label ids, never loaded in ful
   await loadLabelTranslations({ host: 'x.my.salesforce.com', sid: 's' }, "Owner's  Name", ['000000000000001AAA']);
   assert.equal(urls.length, 1);
   assert.match(urls[0], /\/tooling\/query\/\?q=SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE /);
-  assert.match(urls[0], /Value LIKE '%Owner\\'s Name%'/);
+  assert.match(urls[0], /Value LIKE '%Owner\\'s_Name%'/);
   assert.match(urls[0], /ExternalStringId IN \('000000000000001AAA'\)/);
-  assert.match(urls[0], /LIMIT 2000$/);
+  assert.doesNotMatch(urls[0], /LIMIT/);
 });
 
 test('short text uses an exact match', async () => {
   const urls = [];
   globalThis.fetch = async (u) => (urls.push(decodeURIComponent(u)), { ok: true, json: async () => ({ records: [], done: true }) });
   await loadLabelTranslations({ host: 'x', sid: 's' }, 'Ja', []);
-  assert.match(urls[0], /WHERE Value = 'Ja' LIMIT/);
+  assert.match(urls[0], /WHERE Value = 'Ja'$/);
 });
 
 test('stripAttributes keeps nested arrays as arrays', () => {
@@ -318,4 +320,104 @@ test('withPathStepTranslations adds translation only where there is one', () => 
   assert.deepEqual(withPathStepTranslations(steps, { [steps[1].Id]: '<p>x</p>' }), [steps[0], { ...steps[1], translation: '<p>x</p>' }]);
   assert.equal(withPathStepTranslations(steps, null), steps);
   assert.equal(withPathStepTranslations(null, {}), null);
+});
+
+// ---------- issue #138: no label translation is missed without a word ----------
+
+const labelId = (i) => `101${String(i).padStart(12, '0')}AAA`;
+const trRow = (i, lang = 'fr') => ({ Id: `0B${lang}${String(i).padStart(11, '0')}AAA`, ExternalStringId: labelId(i), Language: lang, Value: `Texte ${i}` });
+const reply = (body) => ({ ok: true, json: async () => body });
+const idsIn = (url) => [...url.matchAll(/'(101\d{12}AAA)'/g)].map((m) => Number(m[1].slice(3, 15)));
+const session138 = { host: 'i138.my.salesforce.com', sid: 's' };
+
+test('138: more than 300 labels are read in several queries, every translation kept', async () => {
+  const urls = [];
+  globalThis.fetch = async (u) => {
+    const url = decodeURIComponent(u);
+    urls.push(url);
+    return reply({ done: true, records: idsIn(url).flatMap((i) => [trRow(i, 'fr'), trRow(i, 'de')]) });
+  };
+  const warnings = [];
+  const ids = Array.from({ length: 700 }, (_, i) => labelId(i));
+  const rows = await loadLabelTranslations(session138, 'Save', ids, { onWarning: (w) => warnings.push(w) });
+  assert.equal(rows.length, 1400);
+  assert.deepEqual(urls.map((u) => idsIn(u).length), [300, 300, 100]);
+  assert.deepEqual(warnings, []);
+});
+
+test('138: a result over one page is followed to its end', async () => {
+  globalThis.fetch = async (u) =>
+    String(u).includes('next-1')
+      ? reply({ done: true, records: [trRow(2)] })
+      : reply({ done: false, nextRecordsUrl: '/next-1', records: [trRow(1)] });
+  const rows = await loadLabelTranslations(session138, '', [labelId(1), labelId(2)]);
+  assert.equal(rows.length, 2);
+});
+
+test('138: more rows than the limit are cut with a warning', async () => {
+  let n = 0;
+  globalThis.fetch = async () => reply({ done: false, nextRecordsUrl: '/next', records: Array.from({ length: 2000 }, () => trRow(n++)) });
+  const warnings = [];
+  const rows = await loadLabelTranslations(session138, 'Texte', [], { onWarning: (w) => warnings.push(w) });
+  assert.equal(rows.length, LABEL_ROWS_MAX);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^Not all custom label translations were read: this text is in too many/);
+});
+
+test('138: more labels than the limit are cut with a warning, the first ones read', async () => {
+  const asked = [];
+  globalThis.fetch = async (u) => (asked.push(...idsIn(decodeURIComponent(u))), reply({ done: true, records: [] }));
+  const warnings = [];
+  const ids = Array.from({ length: LABEL_IDS_MAX + 1 }, (_, i) => labelId(i));
+  await loadLabelTranslations(session138, '', ids, { onWarning: (w) => warnings.push(w) });
+  assert.equal(asked.length, LABEL_IDS_MAX);
+  assert.equal(asked[0], 0);
+  assert.equal(warnings.length, 1);
+});
+
+test('138: a later query that fails keeps the rows read and says so', async () => {
+  globalThis.fetch = async (u) =>
+    /Value LIKE/.test(decodeURIComponent(u))
+      ? reply({ done: true, records: [trRow(1)] })
+      : { ok: false, status: 503, text: async () => 'Server busy' };
+  const warnings = [];
+  const rows = await loadLabelTranslations(session138, 'Texte 1', [], { onWarning: (w) => warnings.push(w) });
+  assert.equal(rows.length, 1);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^Not all custom label translations were read: /);
+});
+
+test('138: a space finds a non-breaking space in the translation', async () => {
+  const urls = [];
+  globalThis.fetch = async (u) => (urls.push(decodeURIComponent(u)), reply({ done: true, records: [] }));
+  await loadLabelTranslations(session138, 'Question\u00a0: prêt\u202f?', []);
+  assert.match(urls[0], /Value LIKE '%Question_:_prêt_\?%'/);
+});
+
+test('138: exact label matches come before partial ones', () => {
+  const labels = [{ Id: 'a', Value: 'Save all' }, { Id: 'b', Value: 'Cancel' }, { Id: 'c', Value: 'Save' }, { Id: 'd', Value: 'Save now' }];
+  assert.deepEqual(matchingLabelIds('save', labels), ['c', 'a', 'd']);
+});
+
+test('138: after a cut, the labels whose translations were all read are named', async () => {
+  globalThis.fetch = async (u) => reply({ done: true, records: idsIn(decodeURIComponent(u)).map((i) => trRow(i)) });
+  let read = null;
+  const ids = Array.from({ length: LABEL_IDS_MAX + 1 }, (_, i) => labelId(i));
+  await loadLabelTranslations(session138, '', ids, { onWarning: (_, r) => (read = r) });
+  assert.equal(read.size, LABEL_IDS_MAX);
+  assert.ok(read.has(labelId(0)) && !read.has(labelId(LABEL_IDS_MAX)));
+});
+
+test('138: a label whose translations were not read is not called untranslated', () => {
+  const label = (i) => ({ Id: labelId(i), Name: `L${i}`, MasterLabel: `L${i}`, NamespacePrefix: null, Value: 'Save', Language: 'en_US' });
+  const org = {
+    userLanguage: 'fr', defaultLanguage: 'en_US', objects: [], tabs: [], apps: [], validationRules: [],
+    customLabels: [label(1), label(2)], labelTranslations: [], labelsRead: new Set([labelId(1)]),
+  };
+  const [read, unread] = locate({ text: 'Save', org, describes: [] }).results;
+  assert.ok(read.notes.includes('No translations yet.'));
+  assert.ok(unread.notes.includes('Its translations were not read.'));
+  const language = { user: 'fr', orgDefault: 'en_US' };
+  assert.equal(languageGap('Save', read, language), 'No French translation');
+  assert.equal(languageGap('Save', unread, language), 'French translation not read');
 });
