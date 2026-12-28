@@ -49,8 +49,6 @@ export const SETUP = {
   objectDetails: (o) => `/lightning/setup/ObjectManager/${o}/Details/view`,
   objectFields: (o) => `/lightning/setup/ObjectManager/${o}/FieldsAndRelationships/view`,
   appManager: '/lightning/setup/NavigationMenus/home',
-  customTabs: '/lightning/setup/CustomTabs/home',
-  flows: '/lightning/setup/Flows/home',
   pipelineInspection: '/lightning/setup/PipelineInspectionSettings/home',
   // Setup → Identity Verification → Identity Verification Process Field (issue #26).
   verificationFields: '/lightning/setup/IdentityVerificationProcFld/home',
@@ -1228,7 +1226,7 @@ function dataOffResult(object, fieldName) {
       'This is a value on the record, not a label.',
       'Data Translation can translate it, but it is off.',
       'To turn it on: Setup → Company Information → Edit → Enable Data Translation → Save.',
-      'Then use the Translation tab on the record.',
+      'Then use the Translations tab on the record.',
     ],
     url: SETUP.companyInfo,
     notes: ['Needs the Modify All Data permission. Translations count against data storage.'],
@@ -2000,13 +1998,6 @@ function hintResults(org, hints, describes, areas, text, pageHandled = false, pa
 
 // ---------- main entry ----------
 
-/**
- * @param {object} input
- * @param {string} input.text   selected or clicked text
- * @param {object} input.hints  page metadata collected by content.js
- * @param {object} input.org    org-wide data (labels, objects, tabs, apps, validation rules, languages)
- * @param {object[]} input.describes  sObject describes for context objects (with quickActions)
- */
 /** True when the click happened on a Salesforce Setup page (Lightning Setup or a classic Setup frame). */
 export function isSetupPage(urls = []) {
   return urls.filter(Boolean).some((u) => {
@@ -2316,7 +2307,7 @@ function utilityNameResult(extra, component, needle) {
   // Only when the page shows the English name: a translated name on screen says otherwise.
   const english = UTILITY_ENGLISH_NAMES[component];
   if (!english || normalize(english) !== needle) return base;
-  return { ...base, steps: ['Salesforce gives this utility item its name and does not translate it: a French user also sees it in English. Admins cannot translate it.'] };
+  return { ...base, steps: ['Salesforce gives this utility item its name and does not translate it: it shows in English whatever the user\'s language. Admins cannot translate it.'] };
 }
 
 function utilityLabelResult() {
@@ -3753,10 +3744,6 @@ function pipelineViewResult() {
   };
 }
 
-/**
- * Pipeline Inspection: Salesforce's own page. The object name, view name, status line and list rows show org text.
- * Same-text custom labels and quick actions are coincidences everywhere on it.
- */
 function pipelineRecordDataResult() {
   return {
     key: 'value:pipelineList',
@@ -3770,6 +3757,10 @@ function pipelineRecordDataResult() {
   };
 }
 
+/**
+ * Pipeline Inspection: Salesforce's own page. The object name, view name, status line and list rows show org text.
+ * Same-text custom labels and quick actions are coincidences everywhere on it.
+ */
 function addPipelineResults(areas, results, add, hints = {}, needle = '', org = {}, describes = []) {
   const why = `custom labels are not used in ${STANDARD_AREAS.pipelineInspection.what}.`;
   // A tile known by its page marker (issue #137): a pipeline change metric (Moved In, Increased…) cannot be
@@ -4209,6 +4200,13 @@ function addRecordValueResults(org, d, f, results, add) {
   demoteSameTextLabels(results, 'you pointed at a value on the record, not at a label.');
 }
 
+/**
+ * @param {object} input
+ * @param {string} input.text   selected or clicked text
+ * @param {object} input.hints  page metadata collected by content.js
+ * @param {object} input.org    org-wide data (labels, objects, tabs, apps, validation rules, languages)
+ * @param {object[]} input.describes  sObject describes for context objects (with quickActions)
+ */
 export function locate({ text, hints = {}, org = {}, describes = [], dataTranslations = [], record = null, pageUrls = [], pageComponent = null, listObject = null }) {
   text = pageText(text, [org, describes, dataTranslations, pageComponent]);
   const needle = normalize(text);

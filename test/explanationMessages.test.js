@@ -150,7 +150,8 @@ test('#25: two templates with the same text: both cards, neither confirmed; a ty
   assert.deepEqual(cs.map((c) => [c.key, c.confidence]), [['emt:8U8000000000002AAA', 'confirmed'], ['emt:8U8000000000006AAA', 'exact']]);
 });
 
-test('#25: the lookup reads the templates only when nothing was confirmed', () => {
+// The lookup itself reading them only then: lookup.background.test.js.
+test('#25: only a lookup with nothing confirmed searches org-wide, where the templates are read', () => {
   assert.equal(needsOrgWideSearch({ results: [], areas: [] }, 'The applicant is 16 years old'), true);
   assert.equal(needsOrgWideSearch({ results: [{ confidence: 'confirmed' }], areas: [] }, 'x'), false);
 });

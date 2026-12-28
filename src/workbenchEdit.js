@@ -246,12 +246,6 @@ export function promptFileVersion(records, target) {
 const asPlain = (e) => (e?.status === 401 || !(e instanceof SfError) ? e : new SfError(e.status, plainWorkbenchError(e), e.code));
 
 /**
- * Everything the panel editor shows, read fresh: the languages to offer (active, not the org default) and,
- * for each place the text lives, its translation in each language. A layout section can be in several page
- * layouts, each with its own translation: one item per layout.
- * Returns { languages: [{ code, name }], items: [{ layout, target, values: { [code]: value or null } }] }.
- */
-/**
  * Why a flow text save would not change the version its card names, or null. `def`: the flow's FlowDefinition row
  * (Tooling: ActiveVersionId, LatestVersionId, LatestVersion.VersionNumber), read just now. The Translations file
  * holds the newest version only: it must be the card's version (`target.version`, when the card knows it) and, for a
@@ -281,6 +275,12 @@ async function checkFlowVersion(session, target) {
   if (problem) throw new SfError(409, problem);
 }
 
+/**
+ * Everything the panel editor shows, read fresh: the languages to offer (active, not the org default) and,
+ * for each place the text lives, its translation in each language. A layout section can be in several page
+ * layouts, each with its own translation: one item per layout.
+ * Returns { languages: [{ code, name }], items: [{ layout, target, values: { [code]: value or null } }] }.
+ */
 export async function loadWorkbenchEditor(session, target) {
   askMetadataAgain(session);
   await checkFlowVersion(session, target);

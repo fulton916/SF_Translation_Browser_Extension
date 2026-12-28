@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ITEM_TYPE } from '../src/report.js';
 import { CHANGE, compareRun, makeSnapshot, optionsKey, runsKey } from '../src/reportCompare.js';
-import { dropUnusedLists, keptRunKeys, pack, readRuns, unpack, writeRuns } from '../src/reportRuns.js';
+import { dropUnusedLists, keepRun, keptRunKeys, pack, readRuns, unpack, writeRuns } from '../src/reportRuns.js';
 
 const ORG = '00D000000000001AAA';
 const ALL = { scoped: false, orgDefault: 'en_US' };
@@ -36,13 +36,12 @@ const item = (language, name, translated) => ({ language, type: ITEM_TYPE.CUSTOM
 const items = (language, states) => Object.entries(states).map(([name, translated]) => item(language, name, translated));
 const lists = (store) => store.keys().filter((k) => k.includes(':list:'));
 
-/** One run of the report as reportPage.js does it: read, compare, keep, clean up. */
+/** One run of the report: read, compare, and keep it with the step reportPage.js calls. */
 async function run(store, rows, { options = ALL, at = 1, runs = null } = {}) {
   const languages = [...new Set(rows.map((i) => i.language))].map((code) => ({ code }));
   const kept = runs || (await readRuns(store, ORG, languages.map((l) => l.code)));
   const out = compareRun({ entries: kept.entries, items: rows, languages, options, at });
-  const written = await writeRuns(store, kept, out.snapshots);
-  await dropUnusedLists(store, ORG);
+  const written = await keepRun(store, kept, out.snapshots);
   return { ...out, runs: kept, written };
 }
 
@@ -152,4 +151,13 @@ test('30 languages of 15,000 items fit, all rows and scoped rows, in under 1 MB'
   assert.ok(store.size() < 1024 * 1024, `${Math.round(store.size() / 1024)} KB`);
   const again = await run(store, rows, { at: 2 });
   assert.ok([...again.results.values()].every((r) => r.state === 'compared' && !r.translated && !r.missing && !r.gone));
+});
+
+test('a run forgotten while it was being kept leaves nothing behind', async () => {
+  const store = fakeStore();
+  const rows = items('fr', { A: true });
+  const kept = await readRuns(store, ORG, ['fr']);
+  const out = compareRun({ entries: kept.entries, items: rows, languages: [{ code: 'fr' }], options: ALL, at: 1 });
+  assert.equal(await keepRun(store, kept, out.snapshots, { forgotten: () => true }), null);
+  assert.deepEqual(store.keys(), []);
 });

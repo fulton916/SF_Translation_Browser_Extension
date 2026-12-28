@@ -1550,15 +1550,6 @@ export async function loadLookupFilters(session, fullNames, { refresh = false } 
 const sectionCache = hostCache();
 
 /**
- * Page layout section names translated into `language` for one object (Metadata API readMetadata
- * CustomObjectTranslation "<Object>-<language>", as read in the dev org for SFTL_Widget__c-de). The
- * Workbench Layout Section tree lists sections by their master name. Returns [] when it cannot be read.
- */
-export function loadSectionTranslations(session, objectName, language) {
-  return loadObjectTranslation(session, objectName, language).then((t) => t.sections);
-}
-
-/**
  * One object's CustomObjectTranslation in `language` (Metadata API readMetadata, cached): its layout
  * section names, validation rule messages, lookup filter messages and field set labels. All are empty when it cannot be read (needs Modify Metadata
  * or Modify All Data).

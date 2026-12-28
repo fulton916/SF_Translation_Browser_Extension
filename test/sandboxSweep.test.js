@@ -96,7 +96,10 @@ test('SB-01: guidance of another record type\'s path is not confirmed', () => {
   const spec = rs.find((r) => r.key === 'path:1CF000000000012');
   assert.equal(sales.confidence, 'confirmed');
   assert.equal(rs[0], sales);
-  assert.ok(!spec || spec.confidence !== 'confirmed');
+  assert.equal(spec, undefined);
+  // The Design path's card does exist: on a Design record it is the confirmed one.
+  const design = runOpp('opportunity information', guidance, oppRecord(RT_DESIGN));
+  assert.equal(design.find((r) => r.key === 'path:1CF000000000012')?.confidence, 'confirmed');
   const full = runOpp(GUIDE_LINE, guidance, oppRecord(RT_RETAIL));
   const spec2 = full.find((r) => r.key === 'path:1CF000000000012');
   assert.equal(spec2.confidence, 'exact');
@@ -113,7 +116,9 @@ test('R-34: one word highlighted in the record\'s own path guidance finds that g
   assert.equal(rs[0].key, 'path:1CF000000000011');
   assert.equal(rs[0].confidence, 'confirmed');
   const spec = rs.find((r) => r.key === 'path:1CF000000000012');
-  assert.ok(!spec || spec.confidence !== 'confirmed', 'the other record type\'s path is not confirmed');
+  assert.equal(spec, undefined, 'the other record type\'s path is not listed');
+  const design = locate({ text: 'information', org, describes: [opp], hints: guidance, record: oppRecord(RT_DESIGN) }).results;
+  assert.equal(design.find((r) => r.key === 'path:1CF000000000012')?.confidence, 'confirmed');
   // Record type not known: no word-level match.
   const unknown = locate({ text: 'information', org, describes: [opp], hints: guidance, record: { object: 'Opportunity', id: '006000000000001AAA' } }).results;
   assert.ok(!unknown.some((r) => r.key.startsWith('path:') && r.confidence === 'confirmed'));
@@ -329,8 +334,11 @@ test('R-62: a value of one field ranks its "not a value" card above another fiel
   const rs = locate({ text: 'EXAMPLECLOUD', org, describes: [lead], hints: { selectionNames: ['sfdc:RecordField.Lead.LeadSource'], fieldPart: 'value' } });
   assert.equal(rs.results[0].key, 'value:Lead.LeadSource');
   const other = rs.results.find((r) => r.key === 'picklist:Lead.Demo_Source__c.EXAMPLECLOUD');
-  assert.ok(!other || other.confidence === 'partial');
-  assert.ok(rs.droppedPartial >= 1 || other?.notes[0].includes('Lead Source'));
+  assert.equal(other, undefined);
+  assert.equal(rs.droppedPartial, 1);
+  // Without the page marker the other field's value card is there: the marker is what drops it.
+  const unmarked = locate({ text: 'EXAMPLECLOUD', org, describes: [lead] }).results;
+  assert.ok(unmarked.some((r) => r.key === 'picklist:Lead.Demo_Source__c.EXAMPLECLOUD'));
 });
 
 test('SB-09: a value that is in no picklist list is flagged as record data', () => {

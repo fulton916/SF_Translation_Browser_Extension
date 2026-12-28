@@ -191,7 +191,6 @@ export function saveTarget(item, own = null) {
   return limit ? { kind: SAVE_KIND.WORKBENCH, target, language: item.language, max: limit.max, tooLong: limit.message } : null;
 }
 
-/** The message when the typed text is longer than the row's limit: it names the limit. */
 /**
  * What a saved row adds under "Saved", or null. A standard picklist value (issue #6) saved through the Metadata API is
  * stored, but users see it only after a translation is changed and saved on the Translation Workbench page: then
@@ -203,6 +202,7 @@ export function savedNote(item) {
   return 'Users see standard picklist values saved here after the next translation changed and saved on the Translation Workbench page. Save the last one on that page instead: click its Go to translation, double-click its translation there, type it, and click Save. The values of that picklist saved here show then too.';
 }
 
+/** The message when the typed text is longer than the row's limit: it names the limit. */
 export const tooLongMessage = (target) => target?.tooLong || `A translation holds at most ${target?.max} characters.`;
 
 /** The typed text's length, as the box counts it, and whether it is over the row's limit. */

@@ -18,7 +18,7 @@ import { plainReadError } from './readErrors.js';
 import { ITEM_TYPES, cardHeadline, masterItems, textLanguage, toCsv } from './report.js';
 import { ReportRows, reportTexts } from './reportRows.js';
 import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare.js';
-import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
+import { keepRun, keptRunKeys, readRuns } from './reportRuns.js';
 import { bindSeparator } from './csvSeparator.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
@@ -392,11 +392,11 @@ async function compareAndKeep(forReport, forScope) {
   fillTypes();
   const store = chrome.storage.local;
   try {
-    const written = await writeRuns(store, kept.runs, out.snapshots);
-    // "Forget earlier runs" was clicked while this run was being kept: forget it too.
-    if (forgotten) return void (await store.remove(written));
-    $('forget').disabled = false;
-    await dropUnusedLists(store, forReport.orgId).catch((e) => log('warn', `Report compare: unused lists not removed: ${e.message || e}`));
+    const written = await keepRun(store, kept.runs, out.snapshots, {
+      forgotten: () => forgotten,
+      dropFailed: (e) => log('warn', `Report compare: unused lists not removed: ${e.message || e}`),
+    });
+    if (written && !forgotten) $('forget').disabled = false; // not when forgotten while the unused lists were removed
   } catch (e) {
     notice('warn', `This run is not kept, so the next run cannot show what changed: ${e.message || e}`);
     log('warn', `Report compare: run not kept: ${e.message || e}`);

@@ -193,3 +193,48 @@ test('on an Experience Cloud site the page cannot reach into the panel', async (
   assert.equal(page.document.getElementById('sftl-panel-host'), null, 'sites turned off: the panel goes away');
   page.close();
 });
+
+test('footer links say why when their page did not open (#147)', async () => {
+  const page = await openPage({ replies: { 'sftl:openLog': new Error('Extension context invalidated.'), 'sftl:openReport': { ok: false } } });
+  page.showPanel(RESULTS);
+  for (const [name, message] of [['Test log', /Refresh this Salesforce page/], ['Missing translations', /the report did not open/]]) {
+    button(page, name).click();
+    button(page, name).click();
+    await page.until(() => q(page, '.foot-error'), name);
+    await page.advance(100);
+    assert.equal(texts(page, '.foot-error').length, 1, name);
+    assert.match(q(page, '.foot-error').textContent, message);
+    q(page, '.foot-error').remove();
+  }
+  page.close();
+});
+
+test('a footer link that works takes the earlier error line away (#147)', async () => {
+  const page = await openPage({ replies: { 'sftl:openLog': { ok: true }, 'sftl:openReport': { ok: false } } });
+  page.showPanel(RESULTS);
+  button(page, 'Missing translations').click();
+  await page.until(() => q(page, '.foot-error'), 'the error line');
+  button(page, 'Test log').click();
+  await page.advance(100);
+  assert.equal(q(page, '.foot-error'), null);
+  page.close();
+});
+
+test('footer links show nothing more when their page opened', async () => {
+  const page = await openPage({ replies: { 'sftl:openLog': { ok: true }, 'sftl:openReport': { ok: true } } });
+  page.showPanel(RESULTS);
+  button(page, 'Test log').click();
+  button(page, 'Missing translations').click();
+  await page.advance(5000);
+  assert.deepEqual(texts(page, '.error'), []);
+  page.close();
+});
+
+test('Copy says when the clipboard refused (#147)', async () => {
+  const page = await openPage({ before: (window) => Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) } }) });
+  page.showPanel({ ...RESULTS, results: [{ ...CARD, copy: 'Widget__c.Color__c' }] });
+  button(page, 'Copy Widget__c.Color__c').click();
+  await page.advance(100);
+  assert.ok(button(page, 'Could not copy'));
+  page.close();
+});

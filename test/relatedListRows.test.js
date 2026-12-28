@@ -84,8 +84,9 @@ test('#98: a list too large to search gives no name, never the next list\'s name
   const other = relatedList('Opportunities', 'Opportunities');
   el('lst-related-list-container', {}, [big, other.single]);
   assert.equal(relatedListApiNear(pathOf(dt)), null);
-  // A found name is kept for the list element: the second ask gives the same answer.
+  // A found name is kept for the list element: the second ask does not search it again.
   assert.equal(relatedListApiNear(pathOf(other.dt)), 'Opportunities');
+  other.single.children[0].shadowRoot.children.length = 0; // its title link is gone
   assert.equal(relatedListApiNear(pathOf(other.dt)), 'Opportunities');
 });
 

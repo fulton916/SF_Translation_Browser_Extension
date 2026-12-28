@@ -185,6 +185,7 @@ test("this object's layouts not read: its card stays, other objects are listed n
 
 test('layouts not read: the help does not say they were searched', () => {
   const out = run('zzqx nothing here', {}, { ...org, orgIndex: { ...orgIndex, layouts: null } });
+  assert.doesNotMatch(out.notFoundHelp[0], /page layout sections/);
   assert.match(out.notFoundHelp[1], /Layout Section/);
 });
 

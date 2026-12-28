@@ -140,8 +140,15 @@ test('bucket field, custom summary formula and row-level formula column headers'
 });
 
 test('a field column is no report part: the other lookups answer it', () => {
-  const out = run('Amount', { part: 'column', reportId: REPORT_ID, column: 'AMOUNT' }, { report });
-  assert.ok(!out.results.some((r) => /^(bucket|summaryFormula|rowFormula|report):/.test(r.key)));
+  const reportPart = () => (r) => /^(bucket|summaryFormula|rowFormula|report):/.test(r.key);
+  const hint = (column) => ({ part: 'column', reportId: REPORT_ID, column });
+  // The same text on the bucket column is a report part, so the lookup of report parts runs.
+  assert.ok(run('Deal Size Band', hint('BucketField_Size'), { report }).results.some(reportPart()));
+  assert.ok(!run('Deal Size Band', hint('AMOUNT'), { report }).results.some(reportPart()));
+  const describes = [{ name: 'Opportunity', label: 'Opportunity', labelPlural: 'Opportunities', custom: false, recordTypeInfos: [], quickActions: [], fields: [{ name: 'Amount', label: 'Amount', custom: false, type: 'currency' }] }];
+  const out = locate({ text: 'Amount', org: org({ report }), describes, hints: { tags: ['span'], analytics: hint('AMOUNT') } });
+  assert.ok(out.results.some((r) => r.key === 'field:Opportunity.Amount'), JSON.stringify(out.results.map((r) => r.key)));
+  assert.ok(!out.results.some(reportPart()));
 });
 
 test('custom summary formula in the summary strip, matched by its text', () => {

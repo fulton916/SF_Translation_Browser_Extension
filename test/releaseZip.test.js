@@ -81,6 +81,13 @@ test('LICENSE and README.md are in the zip', () => {
   assert.ok(entries.has(`${FOLDER}/README.md`));
 });
 
+test('every file README.md links to by a relative path is in the zip', () => {
+  const text = entries.get(`${FOLDER}/README.md`).toString('utf8');
+  const refs = [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1].split('#')[0]).filter((r) => r && !/^(https?|chrome|mailto):/.test(r));
+  assert.ok(refs.includes('LICENSE'));
+  for (const ref of refs) assert.ok(entries.has(`${FOLDER}/${ref}`), ref);
+});
+
 test('no test, dev or repository-only file is in the zip', () => {
   const banned = /^SF-Translation-Locator\/(test|dev|media|\.claude|\.github|node_modules)\/|\/dev\.json$|\.zip$|\/package\.json$|\/CLAUDE\.md$/;
   assert.deepEqual(names.filter((n) => banned.test(n)), []);

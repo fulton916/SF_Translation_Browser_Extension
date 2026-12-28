@@ -300,7 +300,7 @@ test('#24: report: one row per text and language; a part whose file was not read
   assert.equal(dataConnectorItems(read, 'de').filter((r) => r.translated).length, 0);
   assert.deepEqual(dataConnectorItems(setup, 'fr'), [], 'no file read');
   assert.deepEqual(dataConnectorItems(null, 'fr'), []);
-  assert.equal(typeof itemScope({ type: ITEM_TYPE.DATA_CONNECTOR }), 'object');
+  assert.deepEqual(itemScope({ type: ITEM_TYPE.DATA_CONNECTOR }, {}, {}), { keep: true, scoped: false, why: "Data Cloud access decides who sees a data connector's texts" });
 });
 
 test('#24: loadDataConnectors reads the four lists and their LocalizedValue rows; an org without them has none', async () => {
@@ -332,7 +332,7 @@ test('#24: loadDataConnectors reads the four lists and their LocalizedValue rows
   assert.deepEqual(await loadDataConnectors({ host: 'dc-none.my.salesforce.com', sid: 's' }), { items: [] });
   // Parts read, translations refused: an error, not every text untranslated.
   globalThis.fetch = async (u) => (decodeURIComponent(u).includes('LocalizedValue') ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' } : { ok: true, json: async () => ({ done: true, records: CONNECTORS }) });
-  await assert.rejects(loadDataConnectors({ host: 'dc-nolocal.my.salesforce.com', sid: 's' }));
+  await assert.rejects(loadDataConnectors({ host: 'dc-nolocal.my.salesforce.com', sid: 's' }), /boom/);
   // The report does not read them: a refused LocalizedValue read loses nothing.
   const noLocal = await loadDataConnectors({ host: 'dc-nolocal.my.salesforce.com', sid: 's' }, { localized: false });
   assert.equal(noLocal.items.length, 2);

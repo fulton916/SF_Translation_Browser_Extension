@@ -806,9 +806,9 @@
       );
     }
     foot.append(
-      button('Test log', 'link', 'Open the log of lookups and errors', () => ask({ type: 'sftl:openLog' }, 3000).catch(() => {})),
+      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => openFromPanel(ev.currentTarget, 'sftl:openLog')),
       document.createTextNode(' · '),
-      button('Missing translations', 'link', 'Open the report of texts with no translation in this org', () => ask({ type: 'sftl:openReport' }, 3000).catch(() => {})),
+      button('Missing translations', 'link', 'Open the report of texts with no translation in this org', (ev) => openFromPanel(ev.currentTarget, 'sftl:openReport')),
       document.createTextNode(' · '),
       button('Report a problem', 'link', 'Copy a report of this lookup to send to the person who gave you the extension', (ev) => reportProblem(ev.currentTarget)),
       // Version shows whether the extension was reloaded after an update.
@@ -839,7 +839,8 @@
     if (r.copy) {
       actions.append(
         button(`Copy ${r.copy.length > 28 ? r.copyLabel || 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
-          navigator.clipboard.writeText(r.copy).then(() => (ev.target.textContent = 'Copied'));
+          const b = ev.currentTarget;
+          navigator.clipboard.writeText(r.copy).then(() => (b.textContent = 'Copied'), () => (b.textContent = 'Could not copy'));
         })
       );
     }
@@ -1079,7 +1080,7 @@
       );
     }
     foot.append(
-      button('Test log', 'link', 'Open the log of lookups and errors', () => ask({ type: 'sftl:openLog' }, 3000).catch(() => {})),
+      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => openFromPanel(ev.currentTarget, 'sftl:openLog')),
       el('span', 'muted version', ` · v${chrome.runtime.getManifest?.().version || '?'}`)
     );
     return foot;
@@ -1674,6 +1675,22 @@
     announce(message);
   }
 
+  /** A footer link that opens a page of the extension: says why when it did not open. */
+  function openFromPanel(b, type) {
+    const drop = () => b.parentElement.querySelector('.foot-error')?.remove();
+    drop(); // an earlier link's failure no longer says anything
+    ask({ type }, 3000)
+      .then((r) => {
+        if (!r?.ok) throw new Error('This page did not give the address of its org, so the report did not open. Open it from the extension icon on a Salesforce page.');
+      })
+      .catch((e) => {
+        const line = errorLine(e.message);
+        line.classList.add('foot-error');
+        drop(); // one line, however often it was clicked
+        b.parentElement.append(line); // below the links, not between them
+      });
+  }
+
   // ---------- "Report a problem": copy a report to send to whoever shared the extension ----------
   let lastPayload = null;
 
@@ -2000,7 +2017,7 @@
     // With one language there is no language list and no Dialog Translations tab (a new template or block, #145).
     // Its address still opens an empty grid (with a Compare to Language list), so the visible tab is the sign.
     if (p.kind && p.kind !== 'bot' && !picked && !translationsTab()) {
-      toast(`This ${what} has one language, so it has no Dialog Translations tab yet. Add the language you translate into in the builder's Overview → ${p.kind === 'bot' || !p.kind ? 'Languages' : 'Conversation Languages'}, then click Go to translation again.`, true);
+      toast(`This ${what} has one language, so it has no Dialog Translations tab yet. Add the language you translate into in the builder's Overview → Conversation Languages, then click Go to translation again.`, true);
       return finish();
     }
     // The grid's rows: cells named by their column (td[data-label]), outside the dialog list (table.slds-tree,

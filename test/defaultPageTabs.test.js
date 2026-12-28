@@ -66,7 +66,7 @@ const salesBar = {
     { id: 'console_history', component: 'console:history', label: null },
   ],
 };
-const NOT_TRANSLATED = /does not translate it: a French user also sees it in English/;
+const NOT_TRANSLATED = /does not translate it: it shows in English whatever the user's language/;
 
 test('#63: utility bar buttons with Salesforce\'s name say Salesforce does not translate them', () => {
   for (const [text, id, o] of [['To Do List', 'runtime_sales_todo_list_unifiedToDoListAuraWrapper', org], ['To Do List', 'runtime_sales_todo_list_unifiedToDoListAuraWrapper', { ...org, utilityBars: [salesBar] }], ['History', 'console_history', { ...org, utilityBars: [salesBar] }]]) {
