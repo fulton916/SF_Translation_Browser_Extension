@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadUserAccess, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, dropCount, pageText, matchType, matchingLabelIds, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -47,7 +47,7 @@ const MENU_SELECTION = 'sftl-selection';
 const MENU_ELEMENT = 'sftl-element';
 
 // The content scripts: the same files as manifest.json content_scripts.
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/gotoAccess.js', 'src/content.js'];
 
 // ---------- Experience Cloud site pages (issue #84) ----------
 // *.my.site.com is an optional host: the toolbar popup asks for it. While Chrome grants it, the content scripts are
@@ -579,7 +579,7 @@ async function checkPage(tab) {
       details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates, values: page.values, frames: frames.length },
     });
     if (!run.replaced) {
-      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault } : null };
+      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault, access: lang.access || null } : null };
       // Kept for "Open in new tab" (issue #116). When that fails, the panel shows the list without the button.
       const checkId = await keepCheck(chrome.storage.session, checkSnapshot({ url: tab.url, title, tabId }, result)).catch((e) => {
         log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
@@ -628,6 +628,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // The user's language now (one small call, cached 15 s): labels read in another language are read again.
   const language = await loadUserLanguage(session, { refresh });
   const orgLoad = loadOrgData(session, { refresh, language });
+  const accessLoad = loadUserAccess(session, { refresh }).catch(() => null);
   // In a dialog (or a picklist popup of one), its title names the object being added or edited
   // ("Add Opportunity Team Members"): search that object first.
   if (hints?.dialogTitle) {
@@ -1151,7 +1152,8 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     hints,
     contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,
     warnings,
-    language: { user: org.userLanguage, orgDefault: org.defaultLanguage },
+    // access: what this user may do on the translation screens (issue #181), for the language picked in the panel.
+    language: { user: org.userLanguage, orgDefault: org.defaultLanguage, access: await accessLoad },
   };
 }
 

@@ -77,10 +77,17 @@ When a source can't be read, the panel and the report name the permission it nee
 Edition org by giving a Minimum Access user one permission at a time (December 2026).
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
   refuses the save (for example a validation rule on User), the panel shows the reason and nothing is written.
-- For **Go to translation**, the permissions of the screen it opens:
+- For **Go to translation**, the permissions of the screen it opens. When your user can't use that screen in the
+  language you picked, the card has no Go to translation button: it says which access to ask for, and **Copy request
+  for admin** copies a message with the text, the place, the language and that access. The report and the Check this
+  page tab say it once at the top, and their rows say "No access". When the extension can't tell, the button stays, and
+  a screen Salesforce refuses says the same.
   - Translation Workbench: enabled in the org, plus **Manage Translation** (or you are set up as a
     translator for the target language).
-  - Rename Tabs and Labels, and custom label translations: **Customize Application**.
+  - Custom label translations: **Manage Translation**, or you are set up as a translator for the target language.
+  - Rename Tabs and Labels: **Customize Application**, or you are set up as a translator for the target language (with
+    View Setup and Configuration). Opened as a French translator on a Developer Edition org (December 2026): French opens
+    for editing; German and the org default language answer "Insufficient Privileges".
   - Data Translation (record data): **Manage Translation** and **Create Documents** to export and import
     the translation files. Finding a record's text needs **Read** access on its object (e.g.
     Product2). Turning data translation on for a field needs **Customize Application** and
@@ -582,9 +589,10 @@ Most of these show on Experience Cloud sites or in builders. This extension does
   A translator-only user (set up as a translator for a language, with View Setup and Configuration, without Manage
   Translation or Modify Metadata) can: save and remove custom label translations in their own languages, in the panel,
   the report row Save and Import CSV. They can't: save custom labels in other languages (the row says which permission
-  is missing; an import still saves their own languages' rows), or open or save any Translation Workbench item (field
-  labels, flow text and the rest), since those use the Metadata API: the editor says Modify Metadata is needed, a flow
+  is missing; an import still saves their own languages' rows), or save any Translation Workbench item in the panel or the
+  report (field labels, flow text and the rest), since those saves use the Metadata API: the editor says Modify Metadata is needed, a flow
   card has **Go to translation** only, and the report lists custom labels only and says which parts were not checked.
+  **Go to translation** opens the Workbench and Rename Tabs and Labels for them in their own languages only.
   Tested on the Developer Edition org with a French translator (December 2026).
 - Fields, picklists, record types, and actions are searched for the object on the current page only. In a
   related list's rows, the child object's field labels are searched too.
@@ -722,6 +730,7 @@ Auto-fill (`src/content.js`) runs against live Salesforce pages and is tested by
 | `src/pageTexts.js` | Check this page: collects the texts one frame shows and skips record data (unit tested) |
 | `src/pageCheck.js` | Check this page: one list from every frame, lookups a few at a time, cache, row status and order (unit tested) |
 | `src/panelText.js` | Status names, languages and other words the panel and the Check this page tab share (unit tested) |
+| `src/gotoAccess.js` | Whether this user can use the screen Go to translation opens, and the access to ask for (unit tested) |
 | `src/checkView.js` | Check this page in a new tab: keeps the finished check; filter, sort and CSV (unit tested) |
 | `src/check.html`, `src/checkTab.js` | Check this page in a new tab: the page itself |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |

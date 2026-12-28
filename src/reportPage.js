@@ -7,7 +7,9 @@
 // Save on a missing row (issue #84, reportSave.js) writes that one translation with the panel's own save.
 // Import CSV (issue #3, reportImport.js) reads a filled-in export in the browser, shows a preview, and saves on Save only.
 
-import { getSession } from './sfApi.js';
+import './panelText.js';
+import './gotoAccess.js';
+import { getSession, loadUserAccess } from './sfApi.js';
 import { orgOrigin } from './hosts.js';
 import { buildGotoUrl, languageName } from './locator.js';
 import { loadActiveLanguages, loadMissingTranslations, loadReportScope } from './reportApi.js';
@@ -209,6 +211,7 @@ async function run() {
       return { report: r, tables: prepareTables(r) };
     });
     ({ report, tables } = read);
+    report.access = await loadUserAccess(session, { refresh: true }).catch(() => null); // issue #181
     const took = Date.now() - started;
     $('status').textContent = `Read in ${duration(took)}, ${new Date().toLocaleTimeString()}.`;
     log(report.warnings.length ? 'warn' : 'info', `Report: ${report.languages.map((l) => `${l.code} ${l.missing} of ${l.checked} missing`).join(', ') || 'no active languages'}`, {
@@ -261,6 +264,8 @@ function showRun() {
 
 function render() {
   for (const w of report.warnings) notice('warn', w);
+  // Once for the whole table: its rows only say "No access" (issue #181).
+  for (const t of new Set(report.items.map((i) => rowBlock(i)?.text).filter(Boolean))) notice('warn', t);
   if (!report.languages.length) {
     if (!report.active.length) notice('warn', NO_LANGUAGES);
     return;
@@ -568,10 +573,25 @@ function showCount({ count, missing }) {
   setLive('shown', `${count} ${count === 1 ? 'row' : 'rows'}${missing && missing < count ? `, ${missing} missing` : ''}`);
 }
 
+/** Why this user cannot use the row's screen (gotoAccess.js), or null. */
+const rowBlock = (i) => globalThis.sftlGotoAccess.gotoBlock(i.goto, i.language, report.orgDefault, report.access);
+
 /** The Go to translation cell (Open translation once the row is translated). */
 function goCell(i) {
   const td = el('td', 'go');
   if (!i.goto) return td;
+  const block = rowBlock(i);
+  if (block) {
+    const label = el('span', 'muted', 'No access ');
+    label.title = block.text;
+    const copy = el('button', null, 'Copy request');
+    copy.title = `${block.text} Copies a message to send to your admin.`;
+    copy.addEventListener('click', () =>
+      navigator.clipboard.writeText(globalThis.sftlGotoAccess.requestText({ text: i.master, where: `${i.type}: ${i.name}` }, i.language, block)).then(() => (copy.textContent = 'Copied'), () => (copy.textContent = 'Could not copy'))
+    );
+    td.append(label, copy);
+    return td;
+  }
   const go = el('button', null, i.translated ? 'Open translation' : 'Go to translation');
   go.title = buildGotoUrl(i.goto, i.language, report.orgDefault) ? 'Opens the translation screen and fills in what it can' : '';
   go.addEventListener('click', () => goTo(i, go));

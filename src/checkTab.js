@@ -4,16 +4,19 @@
 // "Check this page" results in their own tab (issue #116), opened from the panel with ?id=<kept check>. It shows the
 // check background.js kept and reads nothing from the org. "Go to translation" runs in background.js, as the panel's does.
 import './panelText.js';
+import './gotoAccess.js';
 import { checkCsv, filterRows, kindText, loadCheck, placeText, rowPage, sortRows } from './checkView.js';
 import { orgOrigin } from './hosts.js';
 
 const { NO_ENTRY, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText;
+const { gotoBlock, linkBlock, requestText } = globalThis.sftlGotoAccess;
 const $ = (id) => document.getElementById(id);
 
 const check = await loadCheck(chrome.storage.session, new URLSearchParams(location.search).get('id'));
 const origin = orgOrigin(check?.page.url);
 const viewing = check?.language?.user || null;
 const orgDefault = check?.language?.orgDefault || null;
+const access = check?.language?.access || null; // what the user may do on the translation screens (issue #181)
 let status = '';
 let sort = { key: null, dir: 'asc' }; // column header clicks: A to Z, Z to A, then the check's order
 const open = new Set(); // rows whose details are shown
@@ -78,7 +81,7 @@ function rowLine(r) {
   go.append(actions);
   if (r.card) {
     // No match: the card is another text that shares words, so its buttons stay in Details, as in the panel.
-    if (r.status !== 'nomatch') actions.append(...placeActions(r.card, go));
+    if (r.status !== 'nomatch') actions.append(...placeActions(r.card, go, r.text));
     const b = button(open.has(r) ? 'Hide details' : 'Details', 'Show the steps and notes for this text', () => {
       const shown = open.delete(r);
       if (shown) tr.nextElementSibling.remove();
@@ -109,7 +112,7 @@ function detailLine(r) {
   if (r.card.steps?.length) td.append(list('ol', r.card.steps));
   if (r.card.notes?.length) td.append(list('ul', r.card.notes));
   const actions = el('div', 'actions');
-  if (r.status === 'nomatch') actions.append(...placeActions(r.card, td));
+  if (r.status === 'nomatch') actions.append(...placeActions(r.card, td, r.text));
   if (r.card.copy) {
     actions.append(button(`Copy ${r.card.copy}`, 'Copy this name', (b) => navigator.clipboard.writeText(r.card.copy).then(() => (b.textContent = 'Copied'))));
   }
@@ -119,10 +122,24 @@ function detailLine(r) {
 }
 
 /** The card's "Go to translation" button and page link. A note or an error shows at the end of `box`. */
-function placeActions(card, box) {
+function placeActions(card, box, text) {
   const out = [];
-  if (card.goto) out.push(button('Go to translation', 'Open the exact translation screen and fill in the choices', (b) => goTo(card, b, box)));
-  if (card.linkText) {
+  const lang = $('lang').value;
+  const block = gotoBlock(card.goto, lang, orgDefault, access);
+  const noLink = card.linkText ? linkBlock(card.url, access) : null;
+  const why = block || (card.goto ? null : noLink);
+  if (why) {
+    const label = el('span', 'muted', 'No access');
+    label.title = why.text;
+    out.push(label);
+    out.push(
+      button('Copy request', `${why.text} Copies a message to send to your admin.`, (b) =>
+        navigator.clipboard.writeText(requestText({ text, where: `${card.source}: ${card.title}` }, lang, why)).then(() => (b.textContent = 'Copied'), () => (b.textContent = 'Could not copy'))
+      )
+    );
+  }
+  if (card.goto && !block) out.push(button('Go to translation', 'Open the exact translation screen and fill in the choices', (b) => goTo(card, b, box)));
+  if (card.linkText && !noLink) {
     const a = el('a', null, card.linkText);
     a.href = new URL(card.url, origin).href;
     a.target = '_blank';
@@ -130,6 +147,12 @@ function placeActions(card, box) {
     out.push(a);
   }
   return out;
+}
+
+/** Says once, above the list, why its rows have no Go to translation in the language picked (issue #181). */
+function drawAccess() {
+  const texts = new Set(check.rows.map((r) => r.card && (gotoBlock(r.card.goto, $('lang').value, orgDefault, access) || (r.card.goto ? null : linkBlock(r.card.url, access)))?.text).filter(Boolean));
+  $('access').replaceChildren(...[...texts].map((t) => el('div', 'notice warn', t)));
 }
 
 async function goTo(card, b, box) {
@@ -189,7 +212,12 @@ if (!check || !origin) {
   const { translateInto } = await chrome.storage.session.get('translateInto');
   const offered = [...$('lang').options].some((o) => o.value === translateInto);
   $('lang').value = offered ? translateInto : viewing || orgDefault || '';
-  $('lang').addEventListener('change', () => chrome.storage.session.set({ translateInto: $('lang').value }));
+  $('lang').addEventListener('change', () => {
+    chrome.storage.session.set({ translateInto: $('lang').value });
+    drawAccess();
+    drawRows();
+  });
+  drawAccess();
   $('search').addEventListener('input', drawRows);
   $('csv').addEventListener('click', exportCsv);
   $('back').addEventListener('click', backToPage);
