@@ -349,8 +349,8 @@ To test a language, switch to it first (**Switch my language**), then check the 
    double-click the translation cell, delete all the text, click **Save**. Back on the panel's tab, the editor
    reads the value again: **No translation yet** and "Removed" once it is gone. **Check again** reads it on demand.
 5. Not offered for package items that are translated on the Override page, standard fields Salesforce named (not
-   renamed in Rename Tabs and Labels), package global value sets, standard apps, and buttons and links: use
-   **Go to translation** for those.
+   renamed in Rename Tabs and Labels), package global value sets, standard apps, package buttons and links, Home
+   page links, and Activity, Task and Event buttons and links: use **Go to translation** for those.
 6. **Rename Tabs and Labels names** (object names, a custom object's tab, and standard fields renamed in the org
    default language) save the same way, with **Edit translations** on their card and **Save** on their report row
    (a custom object's tab is its plural name, a standard object its singular). Salesforce takes a name only with
@@ -415,10 +415,14 @@ Right-click
            ─► content.js shows a panel with the results and buttons
 ```
 
-The extension writes only three things to your org, each only when you click: custom label translations
-(**Edit translations**: **Save** and **Remove**), Translation Workbench translations (**Edit translations**:
-**Save**) and your own language (**Switch my language**: `LanguageLocaleKey` on your own user record, never
-another user's). Everything else is read-only.
+The extension writes to your org only when you click:
+
+- Custom label translations: **Edit translations** (**Save** and **Remove**), **Save** on a report row, and **Import CSV**.
+- Translation Workbench translations: **Edit translations** (**Save**), **Save** on a report row, and **Import CSV**.
+- Rename Tabs and Labels names: the same three ways.
+- Your own language: **Switch my language** (`LanguageLocaleKey` on your own user record, never another user's).
+
+Everything else is read-only.
 Org metadata is cached in memory for 5 minutes. A read that failed (signed out, no connection) is not kept: the next lookup reads it again.
 Your language is read again on each lookup (cached 15 seconds): after you change it in your personal
 settings, the next lookup reads object names, tabs, apps and field labels again in the new language.
@@ -559,10 +563,10 @@ Each one gets its own branch and PR.
 1. **Phase 1 (done):** identify the source and give the click path + Setup link.
 2. **Phase 2 (done):** "Go to translation" opens the exact screen and auto-fills it.
 3. **Phase 3:** edit the translation inside the panel.
-   - **Part 1 (done):** custom label translations through the Tooling API (`ExternalStringLocalization`) (#25).
-   - **Part 2 (done):** Translation Workbench translations through the Metadata API (`CustomObjectTranslation`, `Translations`) (#29).
-4. **Phase 4 (done):** coverage report. List every label with a missing translation per active language (#14).
-5. **(done)** Search layout sections, flows, and buttons org-wide (Metadata API `readMetadata`, cached per org for 24 hours) (#24).
+   - **Part 1 (done):** custom label translations through the Tooling API (`ExternalStringLocalization`).
+   - **Part 2 (done):** Translation Workbench translations through the Metadata API (`CustomObjectTranslation`, `Translations`).
+4. **Phase 4 (done):** coverage report. List every label with a missing translation per active language.
+5. **(done)** Search layout sections, flows, and buttons org-wide (Metadata API `readMetadata`, cached per org for 24 hours).
 
 ## Other translation places (not in the extension yet)
 
@@ -629,7 +633,7 @@ Most of these show on Experience Cloud sites or in builders. This extension does
   Salesforce's text in the page, so the extension sees Chrome's translation, not Salesforce's. When you test
   another language, turn it off for Salesforce: Chrome's translate icon in the address bar → ⋮ → Never
   translate this site.
-- Gov Cloud (`.mil`) and China (`.sfcrmproducts.cn`) domains are not mapped yet (#26).
+- Gov Cloud (`.mil`) and China (`.sfcrmproducts.cn`) domains are not mapped yet (#1).
 - Experience Cloud sites (`*.my.site.com`) work after one step: click the extension's toolbar button, then **Turn on
   for Experience Cloud sites**, and allow it in Chrome's prompt. Chrome asks only when you click, so an update never
   asks. To turn it off again: `chrome://extensions` → SF Translation Locator → Details → Site access.
