@@ -567,9 +567,16 @@ function bigAccessOrg({ failAt = null } = {}) {
   const users = Array.from({ length: 1200 }, (_, i) => ({ Id: id('005', i), LanguageLocaleKey: 'fr', ProfileId: IDS.profile }));
   const seen = { max: 0, started: 0 };
   let now = 0;
+  const permissions = { now: 0, max: 0 };
+  seen.permissions = permissions;
   globalThis.fetch = async (u) => {
     const q = decodeURIComponent(u);
     if (/NamespacePrefix FROM Organization$/.test(q)) return reply([{ NamespacePrefix: null }]);
+    if (/FROM (ObjectPermissions|FieldPermissions|EntityParticle|PermissionSetTabSetting)/.test(q)) {
+      permissions.max = Math.max(permissions.max, ++permissions.now);
+      await new Promise((r) => setTimeout(r, 2));
+      permissions.now--;
+    }
     if (/FROM User /.test(q)) return reply(users);
     if (/FROM PermissionSetAssignment/.test(q)) {
       const n = ++seen.started;
@@ -587,6 +594,12 @@ function bigAccessOrg({ failAt = null } = {}) {
   };
   return seen;
 }
+
+test('#144: all access queries together run 5 at a time', async () => {
+  const seen = bigAccessOrg();
+  await loadLanguageAccess(session, ['fr'], { objects: ['SFTL_Widget__c'], tabs: ['SFTL_Widget__c'] });
+  assert.equal(seen.permissions.max, 5);
+});
 
 test('#144: access queries run 5 at a time and every chunk counts', async () => {
   const seen = bigAccessOrg();

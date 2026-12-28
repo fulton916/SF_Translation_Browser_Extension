@@ -29,7 +29,7 @@ const VISIBLE_TABS = new Set(['DefaultOn', 'DefaultOff', 'Visible', 'Available']
 // Activities have no object permissions; their fields are set on Task and on Event.
 const ACTIVITY = { Activity: ['Task', 'Event'] };
 const LAYOUT_BATCH = 10; // readMetadata reads at most 10 names per call
-const PARALLEL = 5; // queries or readMetadata calls of one read at once (issue #144)
+const PARALLEL = 5; // queries and readMetadata calls of all the access reads together (issue #144)
 
 const quote = (list) => list.map((s) => `'${s}'`).join(',');
 const chunks = (list, size = IN_CHUNK) => {
@@ -45,20 +45,42 @@ const layoutKey = (fullName, own) => {
   const n = layoutName(fullName);
   return n && { object: TABLE_OBJECTS[n.object] || n.object, layout: plainName(n.layout, own) };
 };
-/** `run(item)` for every item, PARALLEL at a time: the results in the order of `list`. After a failure no more start. */
+/**
+ * Runs `work()` when fewer than `max` others run. One limit for all the access reads: Salesforce keeps about 10 query
+ * cursors open per user (a later page of an older one then fails), and limits the long calls running at once.
+ */
+function limiter(max) {
+  let free = max;
+  const waiting = [];
+  return async (work) => {
+    if (free) free--;
+    else await new Promise((start) => waiting.push(start));
+    try {
+      return await work();
+    } finally {
+      const start = waiting.shift();
+      if (start) start();
+      else free++;
+    }
+  };
+}
+const limited = limiter(PARALLEL);
+/** `run(item)` for every item, as the limit allows: the results in the order of `list`. After a failure no more start. */
 async function inPool(list, run) {
   const out = new Array(list.length);
   let next = 0;
-  const worker = async () => {
-    while (next < list.length) {
-      const i = next++;
-      try {
-        out[i] = await run(list[i]);
-      } catch (e) {
-        next = list.length;
-        throw e;
-      }
+  const one = async () => {
+    if (next >= list.length) return;
+    const i = next++;
+    try {
+      out[i] = await run(list[i]);
+    } catch (e) {
+      next = list.length;
+      throw e;
     }
+  };
+  const worker = async () => {
+    while (next < list.length) await limited(one);
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, list.length) }, worker));
   return out;
