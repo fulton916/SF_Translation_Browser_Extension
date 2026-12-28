@@ -25,6 +25,7 @@ export const IMPORT_MESSAGES = {
   twice: (row) => `The same item is on row ${row} of the file: only that row is used.`,
   notUtf8: 'The file is not saved as UTF-8, which the letters of this language need. In Excel, save as "CSV UTF-8", then import again.',
   savedFromRow: 'Saved from its own row after the file was read: that text is kept.',
+  typedInRow: "The row's box in the report holds other text that is typed and not saved: that text is kept. To import this row, clear the box or type the same text, then import again.",
   cancelled: 'Cancel was clicked before this row.',
   notReadBack: 'Saved, but the read-back did not return it. Run again to see it.',
   signIn: 'sign in again',
@@ -225,6 +226,19 @@ export function matchImport(records, report, { encoding = 'utf-8' } = {}) {
 export function skipSavedRows(rows, keys) {
   if (!keys?.size) return rows;
   return rows.map((r) => ((r.status === STATUS.NEW || r.status === STATUS.CHANGED) && keys.has(rowKey(r.item)) ? { ...r, status: STATUS.SKIPPED, reason: IMPORT_MESSAGES.savedFromRow, target: null } : r));
+}
+
+/**
+ * `rows` with the New and Changed rows skipped whose report row has text typed in its box and not saved (`drafts`:
+ * Map rowKey → text) that differs from the file's: the import would replace it without a word (issue #183). Pure.
+ */
+export function skipTypedRows(rows, drafts) {
+  if (!drafts?.size) return rows;
+  const differs = (r) => {
+    const typed = lines(drafts.get(rowKey(r.item)) ?? '').trim();
+    return !!typed && typed !== lines(r.translation).trim();
+  };
+  return rows.map((r) => ((r.status === STATUS.NEW || r.status === STATUS.CHANGED) && differs(r) ? { ...r, status: STATUS.SKIPPED, reason: IMPORT_MESSAGES.typedInRow, target: null } : r));
 }
 
 /** How many rows have each status: { new, changed, same, skipped }. */

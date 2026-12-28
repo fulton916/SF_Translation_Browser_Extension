@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { ITEM_TYPE, labelItems, nameCheck, objectItems, parseObjectTranslation, renamedItems, toCsv } from '../src/report.js';
 import { rowKey } from '../src/reportSave.js';
 import { ReportRows, reportTexts } from '../src/reportRows.js';
-import { IMPORT_MESSAGES, STATUS, checkCurrent, countStatuses, orgText, previousItems, skipSavedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults } from '../src/reportImport.js';
+import { IMPORT_MESSAGES, STATUS, checkCurrent, countStatuses, orgText, previousItems, skipSavedRows, skipTypedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults } from '../src/reportImport.js';
 import { SfError, WORKBENCH_MESSAGES, saveWorkbenchTranslation } from '../src/sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from '../src/labelEdit.js';
 
@@ -217,6 +217,22 @@ test('a row saved from its own Save box after the file was read keeps its text',
   const out = skipSavedRows(rows, new Set([rowKey(rows[0].item)]));
   assert.deepEqual(out.map((x) => [x.status, x.reason]), [[STATUS.SKIPPED, IMPORT_MESSAGES.savedFromRow], [STATUS.NEW, null]]);
   assert.equal(skipSavedRows(rows, new Set()), rows);
+});
+
+test('a row with other text typed in its box and not saved is skipped and says why (issue #183)', () => {
+  const rows = matchImport([rec(2), rec(3, { type: ITEM_TYPE.RECORD_TYPE, name: 'Demo_Gadget__c.Demo_Big', master: 'Big Gadget', translation: 'Grand' })], report());
+  assert.deepEqual(rows.map((x) => x.status), [STATUS.NEW, STATUS.NEW]);
+  const [k0, k1] = rows.map((x) => rowKey(x.item));
+  // Other text typed in the first row's box: skipped, with no save target.
+  const out = skipTypedRows(rows, new Map([[k0, 'Typed by hand']]));
+  assert.deepEqual(out.map((x) => [x.status, x.reason, !!x.target]), [[STATUS.SKIPPED, IMPORT_MESSAGES.typedInRow, false], [STATUS.NEW, null, true]]);
+  assert.equal(countStatuses(out).skipped, 1);
+  // The same text as the file's (line ends and outer spaces aside), an empty box, or no typed text: imported as before.
+  assert.deepEqual(skipTypedRows(rows, new Map([[k0, `  ${rows[0].translation}\r\n`], [k1, '   ']])), rows);
+  assert.equal(skipTypedRows(rows, new Map()), rows);
+  // A Same or Skipped row stays as it is.
+  const same = [{ ...rows[0], status: STATUS.SAME, target: null }];
+  assert.deepEqual(skipTypedRows(same, new Map([[k0, 'Typed by hand']])), same);
 });
 
 // ---------- grouping ----------

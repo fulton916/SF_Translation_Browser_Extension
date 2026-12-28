@@ -244,7 +244,7 @@ the values of that picklist saved from the report show too. The row says so: sav
 saves). The count under the box shows the characters typed and the limit for that kind of text (the table under the Workbench
 editor below); over it, Save is off and the row names the limit. A save that fails shows why on its own row, for example the missing permission, and the other saves go on. Every row keeps
 **Go to translation**. Custom object tabs and renamed standard objects and fields save their Rename Tabs and Labels name (#32);
-standard fields have **Go to translation** only. Running the report itself changes nothing in the org.
+standard fields the org has not renamed have **Go to translation** only. Running the report itself changes nothing in the org.
 
 **Import CSV (many translations at once):** click **Export CSV**, fill in the **Translation** column (in Excel: save as
 "CSV UTF-8"; plain "CSV" and files with `;` between cells also work), then click **Import CSV** next to it. The file is read
@@ -585,7 +585,8 @@ Most of these show on Experience Cloud sites or in builders. This extension does
 ## Known limits
 
 - **Edit translations** saves custom label translations and the Translation Workbench items listed above. Override
-  page items, standard fields, package global value sets and record data use **Go to translation**.
+  page items, standard fields Salesforce named (not renamed in Rename Tabs and Labels), package global value sets and
+  record data use **Go to translation**.
   A translator-only user (set up as a translator for a language, with View Setup and Configuration, without Manage
   Translation or Modify Metadata) can: save and remove custom label translations in their own languages, in the panel,
   the report row Save and Import CSV. They can't: save custom labels in other languages (the row says which permission
