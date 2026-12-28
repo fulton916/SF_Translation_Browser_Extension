@@ -86,7 +86,7 @@ test('#98: a list too large to search gives no name, never the next list\'s name
   assert.equal(relatedListApiNear(pathOf(dt)), null);
   // A found name is kept for the list element: the second ask does not search it again.
   assert.equal(relatedListApiNear(pathOf(other.dt)), 'Opportunities');
-  other.single.children.length = 0;
+  other.single.children[0].shadowRoot.children.length = 0; // its title link is gone
   assert.equal(relatedListApiNear(pathOf(other.dt)), 'Opportunities');
 });
 
