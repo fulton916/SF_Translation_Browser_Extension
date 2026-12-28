@@ -806,9 +806,9 @@
       );
     }
     foot.append(
-      button('Test log', 'link', 'Open the log of lookups and errors', () => ask({ type: 'sftl:openLog' }, 3000).catch(() => {})),
+      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => openFromPanel(ev.currentTarget, 'sftl:openLog')),
       document.createTextNode(' · '),
-      button('Missing translations', 'link', 'Open the report of texts with no translation in this org', () => ask({ type: 'sftl:openReport' }, 3000).catch(() => {})),
+      button('Missing translations', 'link', 'Open the report of texts with no translation in this org', (ev) => openFromPanel(ev.currentTarget, 'sftl:openReport')),
       document.createTextNode(' · '),
       button('Report a problem', 'link', 'Copy a report of this lookup to send to the person who gave you the extension', (ev) => reportProblem(ev.currentTarget)),
       // Version shows whether the extension was reloaded after an update.
@@ -839,7 +839,8 @@
     if (r.copy) {
       actions.append(
         button(`Copy ${r.copy.length > 28 ? r.copyLabel || 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
-          navigator.clipboard.writeText(r.copy).then(() => (ev.target.textContent = 'Copied'));
+          const b = ev.currentTarget;
+          navigator.clipboard.writeText(r.copy).then(() => (b.textContent = 'Copied'), () => (b.textContent = 'Could not copy'));
         })
       );
     }
@@ -1079,7 +1080,7 @@
       );
     }
     foot.append(
-      button('Test log', 'link', 'Open the log of lookups and errors', () => ask({ type: 'sftl:openLog' }, 3000).catch(() => {})),
+      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => openFromPanel(ev.currentTarget, 'sftl:openLog')),
       el('span', 'muted version', ` · v${chrome.runtime.getManifest?.().version || '?'}`)
     );
     return foot;
@@ -1672,6 +1673,20 @@
     actions?.parentElement.querySelector('.card-note')?.remove();
     actions?.after(el('div', 'muted card-note', message));
     announce(message);
+  }
+
+  /** A footer link that opens a page of the extension: says why when it did not open. */
+  function openFromPanel(b, type) {
+    ask({ type }, 3000)
+      .then((r) => {
+        if (!r?.ok) throw new Error('This page did not give the address of its org, so the report did not open. Open it from the extension icon on a Salesforce page.');
+      })
+      .catch((e) => {
+        const line = errorLine(e.message);
+        line.classList.add('foot-error');
+        b.parentElement.querySelector('.foot-error')?.remove(); // one line, however often it was clicked
+        b.after(line);
+      });
   }
 
   // ---------- "Report a problem": copy a report to send to whoever shared the extension ----------

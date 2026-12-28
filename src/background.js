@@ -300,6 +300,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === 'sftl:openLog') {
     openPage('src/log.html', sender.tab);
+    sendResponse({ ok: true });
     return;
   }
   // "Check this page" results in their own tab (issue #116).

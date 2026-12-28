@@ -318,7 +318,8 @@ test('getLog: the newest entries as text, 15 unless a limit is named', async () 
 });
 
 test('openLog: the log page opens next to the tab, in its window', () => {
-  send({ type: 'sftl:openLog' });
+  const log = send({ type: 'sftl:openLog' });
+  assert.ok(log.answered(), 'the panel waits for an answer and shows an error without one');
   assert.deepEqual(opened, [{ url: 'chrome-extension://test/src/log.html', windowId: 4, index: 3 }]);
 });
 
