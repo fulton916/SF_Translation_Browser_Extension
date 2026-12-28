@@ -99,6 +99,8 @@
     .import td.res-ok { color: var(--good); }
     .import td.res-fail { color: var(--risk); }
     .import td.res-skip { color: var(--warn); }
+    /* A result can quote the org's text, which may have no spaces: it wraps, and the column keeps a readable width. */
+    .import td .why { min-width: 16em; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>

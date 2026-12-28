@@ -941,7 +941,8 @@ function showImport() {
       tl.append(document.createTextNode(r.translation));
       const savedText = res?.signedOut ? 'Saved, not checked: the session ended' : res?.unchanged ? 'Not written: the org already has this text' : 'Saved';
       const resClass = res?.changed || res?.unchanged ? 'res-skip' : res?.ok ? 'res-ok' : 'res-fail';
-      const result = res ? el('td', resClass, res.ok ? savedText : `Not saved: ${res.reason}`) : el('td', r.reason ? 'res-skip' : null, r.reason || '');
+      const result = res ? el('td', resClass) : el('td', r.reason ? 'res-skip' : null, r.reason || '');
+      if (res) result.append(res.ok && !res.unchanged ? savedText : el('div', 'why', res.ok ? savedText : `Not saved: ${res.reason}`));
       tr.append(el('td', null, String(r.row)), el('td', `st-${r.status}`, STATUS_WORDS[r.status]), el('td', null, names[r.language] || r.language), el('td', null, r.type), el('td', 'api', r.name), tl, result);
       return tr;
     })
