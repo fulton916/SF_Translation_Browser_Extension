@@ -59,6 +59,23 @@
   };
   document.addEventListener('mousemove', onPointer, { capture: true, passive: true });
   document.addEventListener('pointermove', onPointer, { capture: true, passive: true });
+  // A frame forgets its focused element when the focus moves to the panel in the top page (seen live: a Setup
+  // page's frame). Focusing the frame again, as closing the panel does, puts it back (issue #136). A click forgets it.
+  let cameFrom = null;
+  if (window.top !== window) {
+    window.addEventListener(
+      'focus',
+      (e) => {
+        if (e.target !== window) return;
+        const back = cameFrom;
+        cameFrom = null;
+        if (back?.isConnected && document.activeElement === document.body) back.focus({ preventScroll: true });
+      },
+      true
+    );
+    document.addEventListener('pointerdown', () => (cameFrom = null), true);
+  }
+
   window.addEventListener(
     'keydown',
     (e) => {
@@ -76,6 +93,7 @@
       // Pointing at this extension's own panel: nothing to look up.
       if (globalThis.sftlPointer?.insideId(path, 'sftl-panel-host')) return;
       lastTarget = { path, at: Date.now() };
+      cameFrom = focusedDeep();
       const selectionText = String(window.getSelection() || '').trim();
       chrome.runtime.sendMessage({ type: 'sftl:shortcut', selectionText }, () => void chrome.runtime.lastError);
     },
@@ -111,10 +129,7 @@
       sendResponse({ ok: true });
     } else if (msg?.type === 'sftl:sites' && ON_SITE) {
       sitesOff = !msg.on;
-      if (sitesOff && host) {
-        host.remove();
-        host = null;
-      }
+      if (sitesOff && host) dropPanel();
     }
   });
 
@@ -506,6 +521,108 @@
   let host = null;
   let root = null;
 
+  // Keyboard and screen reader use (issue #136).
+  let live = null; // the status region screen readers listen to: it stays while the panel is redrawn
+  let returnTo = null; // where the page's focus was last: it goes back there when the panel closes
+  let held = null; // the panel's last focused element and the boxes around it, for keepFocus
+
+  const focusedDeep = () => {
+    let a = document.activeElement;
+    while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+    return a;
+  };
+
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      if (!host || e.composedPath().includes(host)) return;
+      returnTo = e.composedPath()[0];
+      held = null;
+    },
+    true
+  );
+  // A click on the page leaves the panel too: a later redraw must not take the focus back.
+  document.addEventListener('pointerdown', (e) => host && !e.composedPath().includes(host) && (held = null), true);
+
+  // Escape closes the panel while the focus is in it. On window, before the page's own Escape handlers: a
+  // Salesforce dialog behind the panel stays open. Typed text that is not saved takes a second Escape.
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape' || e.isComposing || !host || !e.composedPath().includes(host)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const unsaved = [...root.querySelectorAll('textarea[data-dirty="1"]')].filter((ta) => !ta.dataset.warned);
+      if (!unsaved.length) return void root.querySelector('.head .icon')?.click();
+      for (const ta of unsaved) ta.dataset.warned = '1';
+      const status = unsaved[0].parentElement.querySelector('.edit-status');
+      status.className = 'error edit-status';
+      status.textContent = 'This text is not saved. Press Escape again to close the panel without saving it.';
+      status.scrollIntoView({ block: 'nearest' }); // under Save, which a long panel can have scrolled out of view
+      announce(status.textContent);
+    },
+    true
+  );
+
+  /**
+   * A redraw, or a button turned off while it has the focus, drops the focus to the page: the next Tab would start
+   * at the page's top. It goes to the same row or button, else to the nearest box still there.
+   */
+  function keepFocus() {
+    if (!held || !host?.isConnected) return;
+    // Somewhere else on the page (another field, a frame): leave it there.
+    if (![null, document.body, document.documentElement, host].includes(document.activeElement)) return;
+    const [was] = held;
+    const now = root.activeElement;
+    if (now ? !now.disabled : was.isConnected && !was.disabled) return;
+    const box = held.find((n) => n !== was && n.isConnected && n.matches('.editor, .card, .row, .panel'));
+    const panel = root.querySelector('.panel');
+    const row = was.closest('.edit-row');
+    let to = null;
+    if (box && row) to = [...box.querySelectorAll('.edit-row')].find((x) => x.dataset.lang === row.dataset.lang && x.dataset.group === row.dataset.group)?.querySelector('textarea');
+    else if (!box && /^(A|BUTTON)$/.test(was.tagName)) to = [...panel.querySelectorAll(was.tagName)].find((n) => !n.disabled && n.textContent === was.textContent);
+    focusOn(to || box || panel);
+  }
+
+  function focusOn(node) {
+    if (!node) return;
+    if (!node.matches('a[href], button, select, textarea')) node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+  }
+
+  /** Says `text` to a screen reader. A change in a region already on the page is read, not one that arrives filled. */
+  function announce(text) {
+    const region = live;
+    if (!region) return;
+    clearTimeout(region.timer);
+    region.timer = setTimeout(() => region.textContent !== text && (region.textContent = text), 100);
+  }
+
+  /** What a screen reader hears when the panel is drawn. */
+  function spoken(p, panel) {
+    if (p.state === 'loading') return 'Searching your org…';
+    if (p.state === 'error' || p.phase === 'error') return p.message;
+    if (p.state === 'results') {
+      const n = p.results?.length || 0;
+      const first = p.results?.[0];
+      const found = first ? `${n} result${n === 1 ? '' : 's'}. First: ${first.source}, ${first.title}.` : 'No match found.';
+      const more = p.more?.length || 0;
+      return more ? `${found} ${more} similar text${more === 1 ? '' : 's'}.` : found;
+    }
+    // Check this page: the count is left out while it runs, so it is not read again at every step.
+    if (p.phase === 'collect') return 'Reading the texts on this page…';
+    if (p.phase === 'running') return `Checking ${p.total} texts…`;
+    return [...panel.querySelectorAll(':scope > .muted, :scope > .summary, :scope > .ok')].slice(0, 2).map((e) => e.textContent).join(' ');
+  }
+
+  /** Takes the panel off the page. The focus goes back to the page if the panel had it. */
+  function dropPanel() {
+    const back = document.activeElement === host && returnTo?.isConnected ? returnTo : null;
+    host.remove();
+    host = returnTo = held = live = null;
+    back?.focus?.({ preventScroll: true });
+  }
+
   /** "just now", "5 min ago", "3 h ago", "2 days ago". */
   function ageText(at) {
     const min = Math.floor((Date.now() - at) / 60000);
@@ -539,10 +656,29 @@
       host.id = 'sftl-panel-host';
       host.style.cssText = 'position:fixed;top:64px;right:16px;z-index:2147483647;';
       root = host.attachShadow({ mode: ON_SITE ? 'closed' : 'open' });
+      live = el('div', 'sr-only');
+      live.setAttribute('role', 'status');
+      root.append(style(), live);
+      root.addEventListener('focusin', (e) => {
+        held = [];
+        for (let n = e.target; n && n !== root; n = n.parentNode) held.push(n);
+      });
+      new window.MutationObserver(keepFocus).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
       document.documentElement.appendChild(host);
     }
     loadFonts();
-    root.replaceChildren(style(), p.state === 'pageCheck' ? buildCheck(p) : build(p));
+    const panel = p.state === 'pageCheck' ? buildCheck(p) : build(p);
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', panel.querySelector('.title').textContent);
+    panel.tabIndex = -1;
+    root.querySelector('.panel')?.remove();
+    root.append(panel);
+    announce(spoken(p, panel));
+    // Opened by Alt+Shift+T: a keyboard user starts in the panel, not at the top of the page.
+    if (p.focus) {
+      if (document.activeElement !== host) returnTo = focusedDeep();
+      focusOn(panel);
+    }
     if (p.state === 'results' || p.state === 'error') lastRequest = { text: p.text, hints: p.hints, urls: p.urls };
     if (p.state !== 'loading' && p.state !== 'pageCheck') lastPayload = p;
   }
@@ -550,13 +686,12 @@
   function build(p) {
     const panel = el('div', 'panel');
     const head = el('div', 'head');
-    head.append(el('div', 'title', 'Where to translate'), button('×', 'icon', 'Close', () => {
+    head.append(el('div', 'title', 'Where to translate'), closeButton(() => {
       lookupClosed = true;
       // A check started while this lookup searched (toolbar popup) is closed with it.
       checkClosed = true;
       ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
-      host.remove();
-      host = null;
+      dropPanel();
     }));
     panel.append(head);
     if (p.text) panel.append(el('div', 'query', `"${p.text.length > 120 ? p.text.slice(0, 119) + '…' : p.text}"`));
@@ -587,8 +722,12 @@
       const n = p.more.length;
       panel.append(
         button(`Show ${n} similar text${n === 1 ? '' : 's'} in your org`, 'link', 'Org text that shares words with what you pointed at', (ev) => {
-          ev.currentTarget.remove();
-          for (const r of p.more) list.append(card(r));
+          const b = ev.currentTarget;
+          const had = root.activeElement === b;
+          const cards = p.more.map((r) => card(r));
+          list.append(...cards);
+          b.remove();
+          if (had) focusOn(cards[0]);
         })
       );
     }
@@ -623,17 +762,9 @@
       );
     }
     foot.append(
-      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => {
-        const b = ev.currentTarget;
-        ask({ type: 'sftl:openLog' }, 3000).catch(() => {});
-        b.blur();
-      }),
+      button('Test log', 'link', 'Open the log of lookups and errors', () => ask({ type: 'sftl:openLog' }, 3000).catch(() => {})),
       document.createTextNode(' · '),
-      button('Missing translations', 'link', 'Open the report of texts with no translation in this org', (ev) => {
-        const b = ev.currentTarget;
-        ask({ type: 'sftl:openReport' }, 3000).catch(() => {});
-        b.blur();
-      }),
+      button('Missing translations', 'link', 'Open the report of texts with no translation in this org', () => ask({ type: 'sftl:openReport' }, 3000).catch(() => {})),
       document.createTextNode(' · '),
       button('Report a problem', 'link', 'Copy a report of this lookup to send to the person who gave you the extension', (ev) => reportProblem(ev.currentTarget)),
       // Version shows whether the extension was reloaded after an update.
@@ -768,12 +899,11 @@
     // Closing stops a running check, and its later messages do not open the panel again.
     head.append(
       el('div', 'title', 'Texts on this page'),
-      button('×', 'icon', 'Close', () => {
+      closeButton(() => {
         checkClosed = true;
         lookupClosed = true;
         if (p.phase === 'collect' || p.phase === 'running') ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
-        host.remove();
-        host = null;
+        dropPanel();
       })
     );
     panel.append(head);
@@ -893,10 +1023,7 @@
       );
     }
     foot.append(
-      button('Test log', 'link', 'Open the log of lookups and errors', (ev) => {
-        ask({ type: 'sftl:openLog' }, 3000).catch(() => {});
-        ev.currentTarget.blur();
-      }),
+      button('Test log', 'link', 'Open the log of lookups and errors', () => ask({ type: 'sftl:openLog' }, 3000).catch(() => {})),
       el('span', 'muted version', ` · v${chrome.runtime.getManifest?.().version || '?'}`)
     );
     return foot;
@@ -993,6 +1120,7 @@
     if (!msg) return;
     msg.className = 'ok edit-status';
     msg.textContent = text;
+    announce(text);
   }
 
   /**
@@ -1058,7 +1186,10 @@
       }
       overShown = over;
     };
-    ta.addEventListener('input', update);
+    ta.addEventListener('input', () => {
+      delete ta.dataset.warned; // new typing: Escape warns again
+      update();
+    });
     update();
 
     function run(op) {
@@ -1071,6 +1202,7 @@
       send(op, ta.value).catch((e) => {
         status.className = 'error edit-status';
         status.textContent = e.message;
+        announce(e.message);
         update();
         if (remove) {
           remove.disabled = false;
@@ -1472,6 +1604,7 @@
     const actions = fromEl.closest('.actions');
     actions?.parentElement.querySelector('.card-note')?.remove();
     actions?.after(el('div', 'muted card-note', message));
+    announce(message);
   }
 
   // ---------- "Report a problem": copy a report to send to whoever shared the extension ----------
@@ -1520,18 +1653,25 @@
     // No web page is opened: the person who got the extension as a zip has no access to the repository,
     // and the looked-up text can be record data, so it never goes into a URL.
     logEvent('info', 'panel', 'Copied a problem report', { text: p.text, copied });
+    const note = copied
+      ? 'Report copied. Paste it (Ctrl+V) into an email or chat to the person who sent you the extension, and add a sentence about what was wrong. Screenshots: Win+Shift+S, then Ctrl+V.'
+      : 'Could not copy the report. Open Test log → Copy all, then paste it into an email or chat to the person who sent you the extension.';
     b.parentElement.querySelector('.report-note')?.remove();
-    b.parentElement.append(
-      el('div', 'muted report-note', copied
-        ? 'Report copied. Paste it (Ctrl+V) into an email or chat to the person who sent you the extension, and add a sentence about what was wrong. Screenshots: Win+Shift+S, then Ctrl+V.'
-        : 'Could not copy the report. Open Test log → Copy all, then paste it into an email or chat to the person who sent you the extension.')
-    );
+    b.parentElement.append(el('div', 'muted report-note', note));
+    announce(note);
   }
 
   function showCardError(fromEl, message) {
     const actions = fromEl.closest('.actions');
     actions?.parentElement.querySelector('.card-error')?.remove();
     actions?.after(el('div', 'error card-error', message));
+    announce(message);
+  }
+
+  function closeButton(onClick) {
+    const b = button('×', 'icon', 'Close', onClick);
+    b.setAttribute('aria-label', 'Close');
+    return b;
   }
 
   function button(text, cls, title, onClick) {
@@ -1569,6 +1709,9 @@
       .panel { width: 400px; max-width: calc(100vw - 32px); max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
         border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
         font: 13px/1.4 "SFTL Plex Sans", system-ui, "Segoe UI", Arial, sans-serif; padding: 12px; box-sizing: border-box; }
+      .panel :focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+      .panel:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .head { display: flex; justify-content: space-between; align-items: center; }
       .title { font-weight: 700; font-size: 15px; }
       .query { margin: 6px 0; font-style: italic; word-break: break-word; }

@@ -95,6 +95,10 @@ Edition org by giving a Minimum Access user one permission at a time (December 2
 
 ## Reading the panel
 
+**By keyboard:** Alt+Shift+T puts the focus in the panel. **Tab** moves through it and **Escape** closes it, and the focus
+goes back to where it was. In the editor, a translation you typed but did not save takes a second **Escape**. A screen
+reader hears the search, the result and each save. A right-click leaves the focus on the page.
+
 Each card is one place the text can come from. The best answer is first.
 
 The **badge** (top left of a card) says who can change the text:

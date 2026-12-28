@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// The panel by keyboard and screen reader (issue #136): the dialog, where the focus goes, Escape, and what is read out.
+// Tab order itself is the browser's: it was checked live.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from './helpers/contentPage.js';
+
+const CARD = { source: 'Custom Labels', confidence: 'exact', title: 'Label: Paint_Color', steps: ['Setup → Custom Labels'], notes: [], goto: { page: 'label', labelId: '101000000000001', existing: {} } };
+const RESULTS = { state: 'results', text: 'Paint Color', hints: {}, language: { user: 'fr', orgDefault: 'en_US' }, results: [CARD] };
+const LOADING = { state: 'loading', text: 'Paint Color', focus: true };
+const PAGE = '<body><input id="field"><button id="other">Page button</button></body>';
+const EDITOR = { label: { language: 'en_US', value: 'Paint Color' }, languages: [{ code: 'fr', name: 'French', value: null }] };
+
+const button = (page, name) => [...page.panel().querySelectorAll('button')].find((b) => b.textContent === name);
+const escape = (page, el = page.panel().activeElement) => {
+  const e = new page.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true, cancelable: true });
+  el.dispatchEvent(e);
+  return e;
+};
+const panel = (page) => page.panel().querySelector('.panel');
+const said = (page) => page.panel().querySelector('[role="status"]').textContent;
+
+test('the panel is a named dialog and its × has a name', async () => {
+  const page = await openPage();
+  page.showPanel(RESULTS);
+  assert.equal(panel(page).getAttribute('role'), 'dialog');
+  assert.equal(panel(page).getAttribute('aria-label'), 'Where to translate');
+  assert.equal(button(page, '×').getAttribute('aria-label'), 'Close');
+  page.showPanel({ state: 'pageCheck', phase: 'collect' });
+  assert.equal(panel(page).getAttribute('aria-label'), 'Texts on this page');
+  assert.equal(button(page, '×').getAttribute('aria-label'), 'Close');
+  page.close();
+});
+
+test('opened by the shortcut: the focus goes to the panel, stays through the redraw, and Escape gives it back', async () => {
+  const page = await openPage({ html: PAGE });
+  const field = page.document.getElementById('field');
+  field.focus();
+  page.showPanel(LOADING);
+  assert.equal(page.panel().activeElement, panel(page));
+  page.showPanel(RESULTS);
+  await page.advance(10);
+  assert.equal(page.panel().activeElement, panel(page), 'the new panel has it');
+  const e = escape(page);
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(page.panel(), null);
+  assert.equal(page.document.activeElement, field);
+  page.close();
+});
+
+test('opened by a right-click: the page keeps the focus, and Escape there leaves the panel open', async () => {
+  const page = await openPage({ html: PAGE });
+  const field = page.document.getElementById('field');
+  field.focus();
+  page.showPanel(RESULTS);
+  assert.equal(page.document.activeElement, field);
+  const e = escape(page, field);
+  assert.equal(e.defaultPrevented, false);
+  assert.ok(page.panel());
+  page.close();
+});
+
+test('Escape during the search: the results do not open the panel again', async () => {
+  const page = await openPage();
+  page.showPanel(LOADING);
+  escape(page);
+  page.showPanel(RESULTS);
+  assert.equal(page.panel(), null);
+  page.close();
+});
+
+test('a redraw keeps the button that had the focus; one turned off leaves it in the panel', async () => {
+  const page = await openPage();
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 1, total: 3 });
+  button(page, 'Cancel').focus();
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 2, total: 3 });
+  await page.advance(10);
+  assert.equal(page.panel().activeElement, button(page, 'Cancel'));
+  button(page, 'Cancel').click(); // turns itself off
+  await page.advance(10);
+  assert.equal(page.panel().activeElement, panel(page));
+  page.close();
+});
+
+test('the user went back to the page: a redraw does not take the focus', async () => {
+  const page = await openPage({ html: PAGE });
+  page.showPanel(LOADING);
+  const other = page.document.getElementById('other');
+  other.focus();
+  page.showPanel(RESULTS);
+  await page.advance(10);
+  assert.equal(page.document.activeElement, other);
+  page.close();
+});
+
+test('similar texts: the focus goes to the first one shown', async () => {
+  const page = await openPage();
+  page.showPanel({ ...RESULTS, more: [{ ...CARD, title: 'Paint Colour' }] });
+  const more = button(page, 'Show 1 similar text in your org');
+  more.focus();
+  more.click();
+  assert.equal(page.panel().activeElement.querySelector('.card-title').textContent, 'Paint Colour');
+  page.close();
+});
+
+test('a screen reader hears the search, the result and an error', async () => {
+  const page = await openPage();
+  page.showPanel(LOADING);
+  await page.advance(200);
+  assert.equal(said(page), 'Searching your org…');
+  page.showPanel({ ...RESULTS, more: [CARD, CARD] });
+  await page.advance(200);
+  assert.equal(said(page), '1 result. First: Custom Labels, Label: Paint_Color. 2 similar texts.');
+  page.showPanel({ ...RESULTS, results: [], notFoundHelp: ['It can be record data.'] });
+  await page.advance(200);
+  assert.equal(said(page), 'No match found.');
+  page.showPanel({ state: 'error', text: '', message: 'No text found.' });
+  await page.advance(200);
+  assert.equal(said(page), 'No text found.');
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 1, total: 3 });
+  await page.advance(200);
+  assert.equal(said(page), 'Checking 3 texts…');
+  page.close();
+});
+
+test('Edit translations: Save keeps the focus on the language\'s box, and unsaved text takes a second Escape', async () => {
+  const saved = { saved: 'Couleur', editor: { ...EDITOR, languages: [{ ...EDITOR.languages[0], id: 'x', value: 'Couleur' }] } };
+  const page = await openPage({ replies: { 'sftl:labelEdit': (m) => (m.op === 'load' ? EDITOR : saved) } });
+  page.showPanel(RESULTS);
+  button(page, 'Edit translations').click();
+  await page.advance(10);
+  const box = () => page.panel().querySelector('textarea');
+  box().focus();
+  box().value = 'Couleur';
+  box().dispatchEvent(new page.window.Event('input'));
+  const save = button(page, 'Save');
+  save.focus();
+  save.click();
+  await page.advance(200);
+  assert.equal(page.panel().activeElement, box());
+  assert.match(said(page), /^Saved\. Salesforce now has: "Couleur"/);
+
+  box().value = 'Peinture';
+  box().dispatchEvent(new page.window.Event('input'));
+  escape(page);
+  assert.ok(page.panel(), 'still open');
+  await page.advance(200);
+  assert.equal(said(page), 'This text is not saved. Press Escape again to close the panel without saving it.');
+  escape(page);
+  assert.equal(page.panel(), null);
+  page.close();
+});

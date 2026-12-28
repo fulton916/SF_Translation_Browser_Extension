@@ -167,10 +167,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 // Alt+Shift+T in the page (content.js): same lookup as the right-click menu.
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type === 'sftl:shortcut' && sender.tab?.id) findTranslation(sender.tab, sender.frameId ?? 0, msg.selectionText, sender.url);
+  if (msg?.type === 'sftl:shortcut' && sender.tab?.id) findTranslation(sender.tab, sender.frameId ?? 0, msg.selectionText, sender.url, true);
 });
 
-async function findTranslation(tab, frameId, selectionText, frameUrl) {
+// focus: the panel takes the keyboard focus when it opens (the shortcut; issue #136). A right-click leaves it.
+async function findTranslation(tab, frameId, selectionText, frameUrl, focus = false) {
   // A site page in a frame of another website (an embedded chat window): the panel cannot show on that website, and its
   // address (hidden for a right-click) names no org. Say so in the frame itself.
   if (!orgOrigin(tab.url)) {
@@ -184,10 +185,10 @@ async function findTranslation(tab, frameId, selectionText, frameUrl) {
 
   if (!text) {
     log('warn', 'lookup', 'No text found under the right-click', { page: pathOf(tab.url) });
-    await showPanel(tab.id, { state: 'error', text: '', message: 'No text found. Highlight a word or phrase and try again.' });
+    await showPanel(tab.id, { state: 'error', text: '', message: 'No text found. Highlight a word or phrase and try again.', ...(focus && { focus }) });
     return;
   }
-  await showPanel(tab.id, { state: 'loading', text });
+  await showPanel(tab.id, { state: 'loading', text, ...(focus && { focus }) });
   // The frame's and the clicked element's addresses go to the panel with the answer: Refresh org data sends them back,
   // so it searches the same objects (issue #185).
   const urls = frameUrls([frameUrl, target.url]);

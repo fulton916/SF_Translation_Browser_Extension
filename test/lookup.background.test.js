@@ -168,7 +168,7 @@ test('the shortcut runs the same lookup, with the target\'s own text', async () 
   target = { text: 'Gadget Title' };
   send({ type: 'sftl:shortcut' });
   const panels = await panel('results');
-  assert.deepEqual(panels.map((p) => p.state), ['loading', 'results']);
+  assert.deepEqual(panels.map((p) => [p.state, p.focus]), [['loading', true], ['results', undefined]], 'the panel takes the focus (issue #136)');
   assert.ok(panels[1].results.some((r) => r.title.includes('Gadget_Title')));
 });
 
