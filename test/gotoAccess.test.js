@@ -80,6 +80,7 @@ test('a refused page says who to ask, with Salesforce\'s own words when it has s
   assert.match(refusedText('renameStage', 'de', 'Insufficient Privileges'), /says: "Insufficient Privileges"\. Ask your Salesforce admin for translator access for German, or the Customize Application permission\.$/);
   assert.doesNotMatch(refusedText('renameHome', 'de'), /says|undefined/);
   assert.match(refusedText('workbench', 'de'), /Manage Translation/);
+  assert.match(refusedText('workbench', 'de', 'Contact your administrator.'), /says: "Contact your administrator"\. Ask/, 'one period');
 });
 
 let n = 0;

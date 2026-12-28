@@ -71,7 +71,7 @@ globalThis.sftlGotoAccess = (() => {
   /** The toast on a screen Salesforce refused after all. `page`: the auto-fill's page; `said`: Salesforce's own words. */
   function refusedText(page, lang, said) {
     const kind = /^rename/.test(page) ? 'rename' : page;
-    return `Salesforce does not let your user translate this here${said ? `. It says: "${said}"` : ''}. ${ASK} for ${needFor(kind, lang, null)}.`;
+    return `Salesforce does not let your user translate this here${said ? `. It says: "${said.replace(/\.$/, '')}"` : ''}. ${ASK} for ${needFor(kind, lang, null)}.`;
   }
 
   return { gotoBlock, linkBlock, canTranslate, requestText, refusedText };
