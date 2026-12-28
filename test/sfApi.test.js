@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchingLabelIds, locate } from '../src/locator.js';
 import { languageGap, rowFor } from '../src/pageCheck.js';
-import { soqlLike, loadLabelTranslations, LABEL_ROWS_MAX, LABEL_IDS_MAX, CHECK_LABEL_LIMITS, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from '../src/sfApi.js';
+import { soqlLike, loadLabelTranslations, LABEL_ROWS_MAX, LABEL_IDS_MAX, CHECK_LABEL_LIMITS, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches, queryAll } from '../src/sfApi.js';
 
 test('soqlLike escapes quotes, backslash, % and _', () => {
   assert.equal(soqlLike(String.raw`it's 50%_x\y`), String.raw`it\'s 50\%\_x\\y`);
@@ -453,4 +453,38 @@ test('138: a label whose translations were not read is not called untranslated',
   const status = (card) => rowFor({ text: 'Save' }, { results: [card], language }).status;
   assert.equal(status(read), 'missing');
   assert.equal(status(unread), 'error');
+});
+
+// ---------- issue #113: query paging ----------
+
+// Answers one query page per call: `pages` holds each page's records. `failAt`: the index of the page that fails.
+const pagedFetch = (urls, pages, failAt = -1) => async (u) => {
+  const i = urls.push(String(u)) - 1;
+  if (i === failAt) return { ok: false, status: 503, text: async () => JSON.stringify([{ message: 'Server busy' }]) };
+  const last = i === pages.length - 1;
+  return reply({ done: last, ...(last ? {} : { nextRecordsUrl: `/next-${i + 1}` }), records: pages[i] });
+};
+const row = (n) => ({ attributes: { type: 'X' }, Id: n });
+const session113 = { host: 'i113.my.salesforce.com', sid: 's' };
+
+test('113: queryAll returns the rows of two pages', async () => {
+  const urls = [];
+  globalThis.fetch = pagedFetch(urls, [[row(1), row(2)], [row(3)]]);
+  assert.deepEqual(await queryAll(session113, 'SELECT Id FROM X'), [{ Id: 1 }, { Id: 2 }, { Id: 3 }]);
+  assert.equal(urls.length, 2);
+  assert.equal(urls[1], 'https://i113.my.salesforce.com/next-1');
+});
+
+test('113: queryAll follows three pages in order', async () => {
+  const urls = [];
+  globalThis.fetch = pagedFetch(urls, [[row(1)], [row(2)], [row(3)]]);
+  assert.deepEqual(await queryAll(session113, 'SELECT Id FROM X'), [{ Id: 1 }, { Id: 2 }, { Id: 3 }]);
+  assert.deepEqual(urls.slice(1), ['https://i113.my.salesforce.com/next-1', 'https://i113.my.salesforce.com/next-2']);
+});
+
+test('113: a second page that fails reaches the caller', async () => {
+  const urls = [];
+  globalThis.fetch = pagedFetch(urls, [[row(1)], [row(2)]], 1);
+  await assert.rejects(queryAll(session113, 'SELECT Id FROM X'), { status: 503, message: 'Server busy' });
+  assert.equal(urls.length, 2);
 });
