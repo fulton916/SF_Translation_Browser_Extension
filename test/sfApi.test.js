@@ -31,6 +31,21 @@ test('short text uses an exact match', async () => {
   assert.match(urls[0], /WHERE Value = 'Ja'$/);
 });
 
+test('a short text with a number in brackets is searched with the number too (#189)', async () => {
+  const search = async (text, withCount) => {
+    const urls = [];
+    globalThis.fetch = async (u) => (urls.push(decodeURIComponent(u).replace(/^.*WHERE /, '')), { ok: true, json: async () => ({ records: [], done: true }) });
+    await loadLabelTranslations({ host: 'x', sid: 's' }, text, [], withCount ? { withCount } : {});
+    return urls;
+  };
+  // "FY (2024)": "FY" alone is searched as a whole value, which the translation "FY (2024)" is not.
+  assert.deepEqual(await search('FY', 'FY (2024)'), ["Value = 'FY'", "Value LIKE '%FY_(2024)%'"]);
+  assert.deepEqual(await search('FY', '* FY  (2024): '), ["Value = 'FY'", "Value LIKE '%FY_(2024)%'"]);
+  // Three characters or more: the search by a part of the value finds the translation with the number already.
+  assert.deepEqual(await search('Accounts', 'Accounts (3)'), ["Value LIKE '%Accounts%'"]);
+  assert.deepEqual(await search('FY'), ["Value = 'FY'"]);
+});
+
 test('stripAttributes keeps nested arrays as arrays', () => {
   const out = stripAttributes({ attributes: { type: 'X' }, Metadata: { flexiPageRegions: [{ itemInstances: [{ attributes: {}, a: 1 }] }] } });
   assert.ok(Array.isArray(out.Metadata.flexiPageRegions));
