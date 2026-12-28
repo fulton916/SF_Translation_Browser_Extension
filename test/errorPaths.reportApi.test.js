@@ -331,3 +331,26 @@ test('#105: unread file names by item', () => {
   assert.equal(unreadNames(['Intake-2', 'My_Flow-11']), 'Intake, My_Flow');
   assert.equal(unreadNames(['de']), 'de');
 });
+
+test('#144: readMetadata runs 6 calls at a time, or as many as asked', async () => {
+  const session = { host: 'parallel.my.salesforce.com', sid: 's' };
+  const names = Array.from({ length: 200 }, (_, i) => `Set${i}-fr`);
+  const run = async (options) => {
+    let now = 0;
+    let max = 0;
+    globalThis.fetch = async (u, init) => {
+      // Calls an earlier test left behind are not this read's.
+      if (String(u).includes(session.host)) {
+        max = Math.max(max, ++now);
+        await new Promise((r) => setTimeout(r, 2));
+        now--;
+      }
+      const asked = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
+      return { ok: true, text: async () => envelope(asked.map((n) => record('Flow', `<fullName>${n}</fullName>`))) };
+    };
+    assert.equal(Object.keys(await readMetadata(session, 'Flow', names, undefined, options)).length, 200);
+    return max;
+  };
+  assert.equal(await run(), 6);
+  assert.equal(await run({ batch: 1, parallel: 3 }), 3);
+});

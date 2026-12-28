@@ -560,3 +560,47 @@ test('load: person account layouts give Account buttons; a managed layout is nev
     for (const k of ['PersonAccount-Person Account Layout', 'Account-Account Layout', 'Account-pkg__Account Layout']) delete METADATA.Layout[k];
   }
 });
+
+// Issue #144: 1,200 users, each with a permission set of their own that reads one object: 12 queries of assignments.
+function bigAccessOrg({ failAt = null } = {}) {
+  const id = (prefix, i) => `${prefix}${String(i).padStart(15, '0')}`;
+  const users = Array.from({ length: 1200 }, (_, i) => ({ Id: id('005', i), LanguageLocaleKey: 'fr', ProfileId: IDS.profile }));
+  const seen = { max: 0, started: 0 };
+  let now = 0;
+  globalThis.fetch = async (u) => {
+    const q = decodeURIComponent(u);
+    if (/NamespacePrefix FROM Organization$/.test(q)) return reply([{ NamespacePrefix: null }]);
+    if (/FROM User /.test(q)) return reply(users);
+    if (/FROM PermissionSetAssignment/.test(q)) {
+      const n = ++seen.started;
+      seen.max = Math.max(seen.max, ++now);
+      // The first chunk answers last: the rows still come in the order asked for.
+      await new Promise((r) => setTimeout(r, n === 1 ? 20 : 2));
+      now--;
+      if (n === failAt) return fail(403, 'no');
+      return reply([...q.matchAll(/'(005\d+)'/g)].map((m) => ({ AssigneeId: m[1], PermissionSetId: `0PS${m[1].slice(3)}`, PermissionSetGroupId: null })));
+    }
+    // Only the set of the last user reads the object.
+    if (/FROM ObjectPermissions WHERE ParentId/.test(q))
+      return reply(q.includes(id('0PS', 1199)) ? [{ ParentId: id('0PS', 1199), SobjectType: 'SFTL_Widget__c', PermissionsRead: true }] : []);
+    return reply([]);
+  };
+  return seen;
+}
+
+test('#144: access queries run 5 at a time and every chunk counts', async () => {
+  const seen = bigAccessOrg();
+  const fr = (await loadLanguageAccess(session, ['fr'], { objects: ['SFTL_Widget__c'] })).get('fr');
+  assert.equal(seen.started, 12);
+  assert.equal(seen.max, 5);
+  assert.deepEqual(fr.unchecked, []);
+  assert.equal(fr.access.objects.get('SFTL_Widget__c').read, true);
+});
+
+test('#144: after a failed chunk no more queries start', async () => {
+  const seen = bigAccessOrg({ failAt: 2 });
+  const fr = (await loadLanguageAccess(session, ['fr'], { objects: ['SFTL_Widget__c'] })).get('fr');
+  assert.deepEqual(fr.unchecked, ['Permission set assignments: no']);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(seen.started < 12, `${seen.started} started`);
+});

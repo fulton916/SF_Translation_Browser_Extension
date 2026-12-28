@@ -77,15 +77,17 @@ const API_VERSION_NUMBER = API_VERSION.slice(1);
 const LANGUAGE = /^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/;
 const NO_FIELDS = 'on standard objects without custom fields';
 const READ_BATCH = 10; // readMetadata reads at most 10 names per call
-const PARALLEL = 3;
+const PARALLEL = 6; // as the panel's read (orgIndex.js), issue #144
+// A whole Translations file can take 40 s to read, and Salesforce limits the long calls running at once.
+const PARALLEL_FILES = 3;
 
 /**
  * readMetadata of `type` for many names: { fullName → record XML }, `batch` names per call (at most 10),
- * 3 calls at a time. With `onUnread`, a call that fails leaves its names out and the other calls are kept (issue
+ * `parallel` calls at a time. With `onUnread`, a call that fails leaves its names out and the other calls are kept (issue
  * #105): onUnread([{ names, error }]) is then told once. Throws when there is no `onUnread`, when the session ended
  * or the read was cancelled, and when every call failed, unless `othersRead` (the caller has other files to keep).
  */
-export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH, onUnread, othersRead = false } = {}) {
+export async function readMetadata(session, type, fullNames, onProgress, { batch = READ_BATCH, parallel = PARALLEL, onUnread, othersRead = false } = {}) {
   const size = Math.max(1, Math.min(batch, READ_BATCH));
   const chunks = [];
   for (let i = 0; i < fullNames.length; i += size) chunks.push(fullNames.slice(i, i + size));
@@ -106,7 +108,7 @@ export async function readMetadata(session, type, fullNames, onProgress, { batch
       onProgress?.(++done, chunks.length);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, chunks.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(parallel, chunks.length) }, worker));
   if (failed.length && (!onUnread || (failed.length === chunks.length && !othersRead))) throw failed[0].error;
   if (failed.length) onUnread(failed);
   return out;
@@ -548,7 +550,7 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
     };
     // The files the retrieve gave are kept, even when every language left fails.
     const othersRead = Object.keys(xml).length > 0;
-    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, onUnread, othersRead }).catch(soft(trWhat));
+    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, parallel: PARALLEL_FILES, onUnread, othersRead }).catch(soft(trWhat));
     if (!read) return (part('files', ''), none);
     Object.assign(xml, read);
   }
