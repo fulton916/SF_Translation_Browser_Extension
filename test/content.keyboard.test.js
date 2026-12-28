@@ -152,3 +152,57 @@ test('Edit translations: Save keeps the focus on the language\'s box, and unsave
   assert.equal(page.panel(), null);
   page.close();
 });
+
+test('after a save that failed: Escape warns on a line of its own, and a key held down does not close', async () => {
+  const page = await openPage({ replies: { 'sftl:labelEdit': (m) => (m.op === 'load' ? EDITOR : { error: 'Salesforce refused it.' }) } });
+  page.showPanel(RESULTS);
+  button(page, 'Edit translations').click();
+  await page.advance(10);
+  const box = page.panel().querySelector('textarea');
+  box.focus();
+  box.value = 'Couleur';
+  box.dispatchEvent(new page.window.Event('input'));
+  button(page, 'Save').click();
+  escape(page, box); // while it saves
+  assert.match(page.panel().querySelector('.esc-warn').textContent, /^Still saving/);
+  await page.advance(200);
+  escape(page, box);
+  assert.equal(page.panel().querySelector('.edit-status').textContent, 'Salesforce refused it.', 'the error stays');
+  assert.match(page.panel().querySelector('.esc-warn').textContent, /^This text is not saved/);
+  box.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true, composed: true }));
+  assert.ok(page.panel());
+  escape(page, box);
+  assert.equal(page.panel(), null);
+  page.close();
+});
+
+test('opened by a right-click, then clicked in: Escape goes back to the field', async () => {
+  const page = await openPage({ html: PAGE });
+  const field = page.document.getElementById('field');
+  field.focus();
+  page.showPanel(RESULTS);
+  const b = button(page, 'Check this page');
+  b.dispatchEvent(new page.window.MouseEvent('mousedown', { bubbles: true, composed: true }));
+  b.focus();
+  escape(page);
+  assert.equal(page.document.activeElement, field);
+  page.close();
+});
+
+test('read out: the same message again, a check\'s gaps with its limit line, and what could not be read', async () => {
+  const page = await openPage();
+  const error = { state: 'error', text: '', message: 'No text found.' };
+  page.showPanel(error);
+  await page.advance(200);
+  page.showPanel(error);
+  assert.equal(said(page), '', 'emptied, so it is read again');
+  await page.advance(200);
+  assert.equal(said(page), 'No text found.');
+  page.showPanel({ state: 'pageCheck', phase: 'done', rows: [], total: 300, found: 500, overLimit: true, seconds: 9, counts: { admin: 3 }, warnings: ['Flows.'], language: {} });
+  await page.advance(200);
+  assert.match(said(page), /3 Admin work required\. These come first\. /);
+  page.showPanel({ ...RESULTS, warnings: ['Flows.'] });
+  await page.advance(200);
+  assert.ok(said(page).startsWith('1 result.') && said(page).length > '1 result. First: Custom Labels, Label: Paint_Color.'.length);
+  page.close();
+});

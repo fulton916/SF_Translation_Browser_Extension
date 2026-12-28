@@ -525,6 +525,7 @@
   let live = null; // the status region screen readers listen to: it stays while the panel is redrawn
   let returnTo = null; // where the page's focus was last: it goes back there when the panel closes
   let held = null; // the panel's last focused element and the boxes around it, for keepFocus
+  let lastSaid = ''; // what the last drawing of the panel read out
 
   const focusedDeep = () => {
     let a = document.activeElement;
@@ -545,21 +546,28 @@
   document.addEventListener('pointerdown', (e) => host && !e.composedPath().includes(host) && (held = null), true);
 
   // Escape closes the panel while the focus is in it. On window, before the page's own Escape handlers: a
-  // Salesforce dialog behind the panel stays open. Typed text that is not saved takes a second Escape.
+  // Salesforce dialog behind the panel stays open. Text that is not saved, or still being saved, takes a second
+  // Escape; a key held down is not a second one.
   window.addEventListener(
     'keydown',
     (e) => {
       if (e.key !== 'Escape' || e.isComposing || !host || !e.composedPath().includes(host)) return;
       e.preventDefault();
       e.stopPropagation();
-      const unsaved = [...root.querySelectorAll('textarea[data-dirty="1"]')].filter((ta) => !ta.dataset.warned);
+      if (e.repeat) return;
+      const unsaved = [...root.querySelectorAll('textarea[data-dirty="1"], textarea[data-saving="1"]')].filter((ta) => !ta.dataset.warned);
       if (!unsaved.length) return void root.querySelector('.head .icon')?.click();
       for (const ta of unsaved) ta.dataset.warned = '1';
-      const status = unsaved[0].parentElement.querySelector('.edit-status');
-      status.className = 'error edit-status';
-      status.textContent = 'This text is not saved. Press Escape again to close the panel without saving it.';
-      status.scrollIntoView({ block: 'nearest' }); // under Save, which a long panel can have scrolled out of view
-      announce(status.textContent);
+      const said = unsaved[0].dataset.saving
+        ? 'Still saving. Press Escape again to close the panel without waiting for the answer.'
+        : 'This text is not saved. Press Escape again to close the panel without saving it.';
+      // A line of its own: the row's status can hold a save's error and its Go to translation button.
+      const row = unsaved[0].parentElement;
+      row.querySelector('.esc-warn')?.remove();
+      const warning = el('div', 'error esc-warn', said);
+      row.append(warning);
+      warning.scrollIntoView({ block: 'nearest' }); // under Save, which a long panel can have scrolled out of view
+      announce(said);
     },
     true
   );
@@ -590,12 +598,22 @@
     node.focus({ preventScroll: true });
   }
 
-  /** Says `text` to a screen reader. A change in a region already on the page is read, not one that arrives filled. */
+  /**
+   * Says `text` to a screen reader. A change in a region already on the page is read, not one that arrives filled;
+   * it is emptied first, so the same message twice is read twice.
+   */
   function announce(text) {
     const region = live;
     if (!region) return;
     clearTimeout(region.timer);
-    region.timer = setTimeout(() => region.textContent !== text && (region.textContent = text), 100);
+    region.textContent = '';
+    region.timer = setTimeout(() => (region.textContent = text), 100);
+  }
+
+  /** An error line in the panel, read out. */
+  function errorLine(text) {
+    announce(text);
+    return el('div', 'error', text);
   }
 
   /** What a screen reader hears when the panel is drawn. */
@@ -607,12 +625,15 @@
       const first = p.results?.[0];
       const found = first ? `${n} result${n === 1 ? '' : 's'}. First: ${first.source}, ${first.title}.` : 'No match found.';
       const more = p.more?.length || 0;
-      return more ? `${found} ${more} similar text${more === 1 ? '' : 's'}.` : found;
+      const similar = more ? ` ${more} similar text${more === 1 ? '' : 's'}.` : '';
+      return `${found}${similar}${p.warnings?.length ? ` ${NOT_ALL_READ}` : ''}`;
     }
     // Check this page: the count is left out while it runs, so it is not read again at every step.
     if (p.phase === 'collect') return 'Reading the texts on this page…';
     if (p.phase === 'running') return `Checking ${p.total} texts…`;
-    return [...panel.querySelectorAll(':scope > .muted, :scope > .summary, :scope > .ok')].slice(0, 2).map((e) => e.textContent).join(' ');
+    const count = panel.querySelector(':scope > .muted');
+    const gaps = panel.querySelector(':scope > .summary, :scope > .ok');
+    return [count?.textContent, gaps?.textContent, p.warnings?.length && NOT_ALL_READ].filter(Boolean).join(' ');
   }
 
   /** Takes the panel off the page. The focus goes back to the page if the panel had it. */
@@ -663,6 +684,8 @@
         held = [];
         for (let n = e.target; n && n !== root; n = n.parentNode) held.push(n);
       });
+      // A click moves the focus after this: what has it now is where closing goes back to (a frame sends no focusin).
+      host.addEventListener('mousedown', () => document.activeElement !== host && (returnTo = focusedDeep()), true);
       new window.MutationObserver(keepFocus).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
       document.documentElement.appendChild(host);
     }
@@ -673,7 +696,10 @@
     panel.tabIndex = -1;
     root.querySelector('.panel')?.remove();
     root.append(panel);
-    announce(spoken(p, panel));
+    // A running check is drawn again and again: its line is read once.
+    const said = spoken(p, panel);
+    if (p.phase !== 'running' || said !== lastSaid) announce(said);
+    lastSaid = said;
     // Opened by Alt+Shift+T: a keyboard user starts in the panel, not at the top of the page.
     if (p.focus) {
       if (document.activeElement !== host) returnTo = focusedDeep();
@@ -756,7 +782,7 @@
       foot.append(
         button('Refresh org data', 'link', 'Reload metadata from Salesforce', (ev) => {
           const b = ev.currentTarget;
-          ask({ type: 'sftl:refresh', text: p.text, hints: lastRequest?.hints, ...(lastRequest?.urls?.length ? { urls: lastRequest.urls } : {}) }).catch((e) => b.after(el('div', 'error', e.message)));
+          ask({ type: 'sftl:refresh', text: p.text, hints: lastRequest?.hints, ...(lastRequest?.urls?.length ? { urls: lastRequest.urls } : {}) }).catch((e) => b.after(errorLine(e.message)));
         }),
         document.createTextNode(' · ')
       );
@@ -886,7 +912,7 @@
         b.disabled = true;
         ask({ type: 'sftl:checkPage', fresh }).catch((e) => {
           b.disabled = false;
-          b.after(el('div', 'error', e.message));
+          b.after(errorLine(e.message));
         });
       })
     );
@@ -1055,7 +1081,7 @@
         renderLabelEditor(box, r, res);
       })
       .catch((e) => {
-        box.replaceChildren(el('div', 'error', e.message), button('Reload', 'link', 'Read the label again', () => loadLabelEditor(box, r)));
+        box.replaceChildren(errorLine(e.message), button('Reload', 'link', 'Read the label again', () => loadLabelEditor(box, r)));
       });
   }
 
@@ -1188,6 +1214,7 @@
     };
     ta.addEventListener('input', () => {
       delete ta.dataset.warned; // new typing: Escape warns again
+      row.querySelector('.esc-warn')?.remove();
       update();
     });
     update();
@@ -1199,7 +1226,13 @@
       status.textContent = op === 'remove' ? 'Removing…' : 'Saving…';
       // The row being saved is drawn fresh from the org: it is not typed text to keep.
       ta.dataset.dirty = '';
+      if (op === 'save') ta.dataset.saving = '1';
+      delete ta.dataset.warned;
+      row.querySelector('.esc-warn')?.remove();
       send(op, ta.value).catch((e) => {
+        delete ta.dataset.saving;
+        delete ta.dataset.warned;
+        row.querySelector('.esc-warn')?.remove();
         status.className = 'error edit-status';
         status.textContent = e.message;
         announce(e.message);
@@ -1268,7 +1301,7 @@
         after?.();
       })
       .catch((e) => {
-        box.replaceChildren(el('div', 'error', e.message), button('Reload', 'link', 'Read the translations again', () => loadWorkbenchEditor(box, r)));
+        box.replaceChildren(errorLine(e.message), button('Reload', 'link', 'Read the translations again', () => loadWorkbenchEditor(box, r)));
       });
   }
 
@@ -1343,6 +1376,7 @@
     const ol = el('ol', 'steps');
     removeSteps(p.name).forEach((t) => ol.append(el('li', '', t)));
     status.className = 'muted edit-status';
+    announce([intro, ...removeSteps(p.name)].join(' '));
     status.replaceChildren(el('div', '', intro), ol, button('Check again', 'link', `Read the ${p.name} translation again from Salesforce`, () => rereadRemoved(p)));
   }
 
@@ -1360,6 +1394,7 @@
       .catch((e) => {
         status.className = 'error edit-status';
         status.textContent = e.message;
+        announce(e.message);
         logEvent('error', 'panel', `Workbench Remove failed: ${e.message}`, { title: r.title, lang: lang.code, edit: item.target });
       })
       .finally(() => {
@@ -1410,6 +1445,7 @@
         const status = rowStatus(p.box, p.group, p.code);
         if (status) {
           status.className = 'error edit-status';
+          announce(e.message);
           status.replaceChildren(el('div', '', e.message), button('Check again', 'link', 'Read the translation again from Salesforce', () => rereadRemoved(p)));
         }
       })
@@ -1454,7 +1490,7 @@
         renderMyLanguage(box, res);
       })
       .catch((e) => {
-        box.replaceChildren(el('div', 'error', e.message), button('Reload', 'link', 'Read your language again', () => loadMyLanguage(box)));
+        box.replaceChildren(errorLine(e.message), button('Reload', 'link', 'Read your language again', () => loadMyLanguage(box)));
       });
   }
 
@@ -1499,6 +1535,7 @@
         .catch((e) => {
           status.className = 'error';
           status.textContent = e.message;
+          announce(e.message);
           update();
         });
     }
