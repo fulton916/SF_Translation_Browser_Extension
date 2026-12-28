@@ -4,8 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchingLabelIds, locate } from '../src/locator.js';
-import { languageGap } from '../src/pageCheck.js';
-import { soqlLike, loadLabelTranslations, LABEL_ROWS_MAX, LABEL_IDS_MAX, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from '../src/sfApi.js';
+import { languageGap, rowFor } from '../src/pageCheck.js';
+import { soqlLike, loadLabelTranslations, LABEL_ROWS_MAX, LABEL_IDS_MAX, CHECK_LABEL_LIMITS, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from '../src/sfApi.js';
 
 test('soqlLike escapes quotes, backslash, % and _', () => {
   assert.equal(soqlLike(String.raw`it's 50%_x\y`), String.raw`it\'s 50\%\_x\\y`);
@@ -18,11 +18,10 @@ test('label translations are searched by text and label ids, never loaded in ful
     return { ok: true, json: async () => ({ records: [], done: true }) };
   };
   await loadLabelTranslations({ host: 'x.my.salesforce.com', sid: 's' }, "Owner's  Name", ['000000000000001AAA']);
-  assert.equal(urls.length, 1);
+  assert.equal(urls.length, 2); // the matching labels first, then the search by text
   assert.match(urls[0], /\/tooling\/query\/\?q=SELECT Id, ExternalStringId, Language, Value FROM ExternalStringLocalization WHERE /);
-  assert.match(urls[0], /Value LIKE '%Owner\\'s_Name%'/);
-  assert.match(urls[0], /ExternalStringId IN \('000000000000001AAA'\)/);
-  assert.doesNotMatch(urls[0], /LIMIT/);
+  assert.match(urls[0], /ExternalStringId IN \('000000000000001AAA'\)$/);
+  assert.match(urls[1], /Value LIKE '%Owner\\'s_Name%'$/);
 });
 
 test('short text uses an exact match', async () => {
@@ -341,7 +340,7 @@ test('138: more than 300 labels are read in several queries, every translation k
   const ids = Array.from({ length: 700 }, (_, i) => labelId(i));
   const rows = await loadLabelTranslations(session138, 'Save', ids, { onWarning: (w) => warnings.push(w) });
   assert.equal(rows.length, 1400);
-  assert.deepEqual(urls.map((u) => idsIn(u).length), [300, 300, 100]);
+  assert.deepEqual(urls.map((u) => idsIn(u).length), [300, 300, 100, 0]); // the last one searches by text
   assert.deepEqual(warnings, []);
 });
 
@@ -361,7 +360,7 @@ test('138: more rows than the limit are cut with a warning', async () => {
   const rows = await loadLabelTranslations(session138, 'Texte', [], { onWarning: (w) => warnings.push(w) });
   assert.equal(rows.length, LABEL_ROWS_MAX);
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /^Not all custom label translations were read: this text is in too many/);
+  assert.match(warnings[0], /^Not all custom label translations were read: there are too many/);
 });
 
 test('138: more labels than the limit are cut with a warning, the first ones read', async () => {
@@ -375,13 +374,44 @@ test('138: more labels than the limit are cut with a warning, the first ones rea
   assert.equal(warnings.length, 1);
 });
 
+test('138: a search by text that finds too much does not push out the matching labels', async () => {
+  let n = 100;
+  globalThis.fetch = async (u) =>
+    /Value LIKE|next/.test(decodeURIComponent(String(u)))
+      ? reply({ done: false, nextRecordsUrl: '/next', records: Array.from({ length: 2000 }, () => trRow(n++)) })
+      : reply({ done: true, records: [trRow(1)] });
+  let read = null;
+  const rows = await loadLabelTranslations(session138, 'Texte', [labelId(1)], { onWarning: (_, r) => (read = r) });
+  assert.equal(rows.length, LABEL_ROWS_MAX);
+  assert.equal(rows[0].ExternalStringId, labelId(1));
+  assert.ok(read.has(labelId(1)));
+});
+
+test('138: a later page that fails keeps the pages read and says so', async () => {
+  globalThis.fetch = async (u) =>
+    String(u).includes('next-1')
+      ? { ok: false, status: 503, text: async () => 'Server busy' }
+      : reply({ done: false, nextRecordsUrl: '/next-1', records: [trRow(1)] });
+  const warnings = [];
+  const rows = await loadLabelTranslations(session138, 'Texte 1', [], { onWarning: (w) => warnings.push(w) });
+  assert.equal(rows.length, 1);
+  assert.equal(warnings.length, 1);
+});
+
+test('138: Check this page reads fewer labels for one text', async () => {
+  const asked = [];
+  globalThis.fetch = async (u) => (asked.push(...idsIn(decodeURIComponent(u))), reply({ done: true, records: [] }));
+  await loadLabelTranslations(session138, '', Array.from({ length: 900 }, (_, i) => labelId(i)), CHECK_LABEL_LIMITS);
+  assert.equal(asked.length, 300);
+});
+
 test('138: a later query that fails keeps the rows read and says so', async () => {
   globalThis.fetch = async (u) =>
     /Value LIKE/.test(decodeURIComponent(u))
-      ? reply({ done: true, records: [trRow(1)] })
-      : { ok: false, status: 503, text: async () => 'Server busy' };
+      ? { ok: false, status: 503, text: async () => 'Server busy' }
+      : reply({ done: true, records: [trRow(1)] });
   const warnings = [];
-  const rows = await loadLabelTranslations(session138, 'Texte 1', [], { onWarning: (w) => warnings.push(w) });
+  const rows = await loadLabelTranslations(session138, 'Texte 1', [labelId(1)], { onWarning: (w) => warnings.push(w) });
   assert.equal(rows.length, 1);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /^Not all custom label translations were read: /);
@@ -420,4 +450,7 @@ test('138: a label whose translations were not read is not called untranslated',
   const language = { user: 'fr', orgDefault: 'en_US' };
   assert.equal(languageGap('Save', read, language), 'No French translation');
   assert.equal(languageGap('Save', unread, language), 'French translation not read');
+  const status = (card) => rowFor({ text: 'Save' }, { results: [card], language }).status;
+  assert.equal(status(read), 'missing');
+  assert.equal(status(unread), 'error');
 });

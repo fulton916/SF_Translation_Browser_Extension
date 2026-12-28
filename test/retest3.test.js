@@ -98,7 +98,7 @@ test('4: a label found by its French text also gets its German translation, in o
   // Label already matched by its master value (its Id was passed): one query, as before.
   urls.length = 0;
   await loadLabelTranslations({ host: 'retest-labels.my.salesforce.com', sid: 's' }, 'Bienvenue au gadget', ['101000000000001AAA']);
-  assert.equal(urls.length, 1);
+  assert.equal(urls.length, 2); // the label's translations, then the search by text
   // Shown on the card.
   const org = {
     userLanguage: 'fr', defaultLanguage: 'en_US', objects: [], tabs: [], apps: [], validationRules: [],

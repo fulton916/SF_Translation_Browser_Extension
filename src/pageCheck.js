@@ -199,7 +199,8 @@ export function rowFor(item, result, masters = {}) {
   // Salesforce text from the page area alone).
   if (card.source === SOURCE.NOT_TRANSLATABLE) return { ...base, status: 'admin', note: null, card, more };
   const gap = languageGap(item.text, card, result.language, masters);
-  if (gap) return { ...base, status: 'missing', note: gap, card, more };
+  // A translation that was not read (issue #138) is "Not checked", not counted as untranslated.
+  if (gap) return { ...base, status: card.goto?.unread ? 'error' : 'missing', note: gap, card, more };
   if (card.source === SOURCE.SALESFORCE) return { ...base, status: 'salesforce', note: null, card, more };
   if (!isFound(card)) return { ...base, status: 'nomatch', note: null, card, more };
   return { ...base, status: 'ok', note: null, card, more };
