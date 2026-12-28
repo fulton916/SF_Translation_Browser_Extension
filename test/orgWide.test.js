@@ -359,3 +359,59 @@ test('field sets not read: not named as searched, and Field Set is a place to ch
   assert.match(out.notFoundHelp[0], /custom buttons, screen flows, Apex sharing reasons and workflow task subjects of the whole org\.$/);
   assert.equal(out.notFoundHelp[1], 'Other places to check in Translation Workbench: Lookup Filter, Field Set, Report, Dashboard.');
 });
+
+// Issue #137: one kind shows 5 cards; the rest are kept with their count, for the panel to list on request.
+const many = (n, make) => Array.from({ length: n }, (_, i) => make(i + 1));
+const buttonsNamed = (n) => many(n, (i) => ({ name: `Details_${i}`, label: 'Details', object: 'Account', namespace: null }));
+const withIndex = (over) => ({ ...org, orgIndex: { ...orgIndex, layouts: [], flows: [], buttons: [], fieldSets: [], sharingReasons: [], workflowTasks: [], ...over } });
+
+test('9 matching buttons: 5 cards, and the other 4 kept with the count of 9 (#137)', () => {
+  const out = run('Details', {}, withIndex({ buttons: buttonsNamed(9) }));
+  assert.equal(out.results.length, 5);
+  assert.deepEqual(out.overflow.map((k) => [k.kind, k.total, k.cards.length]), [['custom buttons and links', 9, 4]]);
+  const all = [...out.results, ...out.overflow[0].cards];
+  assert.equal(new Set(all.map((r) => r.key)).size, 9, 'every button can be listed');
+  assert.ok(all.every((r) => r.goto && r.linkText !== undefined && !('group' in r)), 'a held-back card is a whole card');
+});
+
+test('5 matches of a kind are all shown, with nothing held back (#137)', () => {
+  const out = run('Details', {}, withIndex({ buttons: buttonsNamed(5) }));
+  assert.equal(out.results.length, 5);
+  assert.deepEqual(out.overflow, []);
+});
+
+test('the button pointed at is shown first and counts as one of the 9 (#137)', () => {
+  const out = run('Details', { selectionNames: ['sfdc:CustomButton.Account.Details_9'] }, withIndex({ buttons: buttonsNamed(9) }));
+  assert.equal(out.results[0].key, 'btn:Account.Details_9');
+  assert.equal(out.results[0].confidence, 'confirmed');
+  assert.equal(out.overflow[0].total, 9);
+  assert.equal(out.results.filter((r) => r.key.startsWith('btn:')).length, 5);
+});
+
+test('every org-wide kind has its own count: sections, flows, field sets, sharing reasons, workflow tasks (#137)', () => {
+  const objects = many(6, (i) => `SFTL_O${i}__c`);
+  const out = run('Details', {}, withIndex({
+    layouts: objects.map((object) => ({ object, layout: `${object} Layout`, sections: ['Details'], standardSections: [] })),
+    flows: many(7, (i) => ({ ...orgIndex.flows[0], name: `SFTL_Flow_${i}`, screens: [{ name: 'S', label: 'S', fields: [{ name: 'T', fieldType: 'DisplayText', fieldText: 'Details', helpText: null, errorMessage: null }] }] })),
+    fieldSets: objects.map((object) => ({ object, name: 'Details_Set', label: 'Details', namespace: null })),
+    sharingReasons: objects.map((object) => ({ object, name: 'Details_Reason', label: 'Details' })),
+    workflowTasks: many(8, (i) => ({ object: 'SFTL_Widget__c', name: `Task_${i}`, subject: 'Details' })),
+  }));
+  assert.deepEqual(out.overflow.map((k) => `${k.total - k.cards.length} of ${k.total} ${k.kind}`).sort(), [
+    '5 of 6 Apex sharing reasons',
+    '5 of 6 field sets',
+    '5 of 6 page layout sections',
+    '5 of 7 screen flows',
+    '5 of 8 workflow task subjects',
+  ]);
+  assert.equal(out.results.length, 25);
+});
+
+test("a match on the page's object is among the 5 shown, however late it sorts (#137)", () => {
+  const others = many(8, (i) => ({ name: `Details_${i}`, label: 'Details', object: `AAA_${i}__c`, namespace: null }));
+  const out = run('Details', {}, withIndex({ buttons: [...others, { name: 'Details_9', label: 'Details', object: 'Account', namespace: null }] }));
+  assert.equal(out.results.length, 5);
+  assert.ok(out.results.some((r) => r.key === 'btn:Account.Details_9'));
+  assert.equal(out.overflow[0].total, 9);
+  assert.equal(out.overflow[0].cards.length, 4);
+});
