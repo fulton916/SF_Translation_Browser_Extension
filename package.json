@@ -9,5 +9,8 @@
     "test": "node --test \"test/*.test.js\"",
     "dev": "node dev/reload-server.mjs",
     "zip": "node dev/zip.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
   }
 }

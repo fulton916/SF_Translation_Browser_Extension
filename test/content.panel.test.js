@@ -1,0 +1,166 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// The panel src/content.js draws from what background.js sends it: searching, error and results, and what happens
+// when it is closed or the extension does not answer.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage, NO_REPLY } from './helpers/contentPage.js';
+
+const HINTS = { selectionNames: ['sfdc:RecordField.Widget__c.Color__c'] };
+const CARD = {
+  source: 'Translation Workbench', confidence: 'confirmed', title: 'Field label: Paint Color', subtitle: 'Widget__c.Color__c', steps: ['Setup → Translation Workbench → Translate', 'Find the row: Paint Color'],
+  notes: ['No French translation yet.'], goto: { page: 'workbench', component: 'CustomFieldDefinition', rows: ['Paint Color'] }, linkText: 'Open Translate', url: '/lightning/setup/LabelWorkbenchTranslate/home',
+};
+const RESULTS = { state: 'results', text: 'Paint Color', hints: HINTS, language: { user: 'fr', orgDefault: 'en_US' }, results: [CARD] };
+const ERROR = { state: 'error', text: 'Paint Color', hints: HINTS, message: 'Your Salesforce session has ended. Sign in again.' };
+
+const q = (page, sel) => page.panel().querySelector(sel);
+const texts = (page, sel) => [...page.panel().querySelectorAll(sel)].map((e) => e.textContent);
+const button = (page, name) => [...page.panel().querySelectorAll('button')].find((b) => b.textContent === name);
+
+test('searching: the text looked up and nothing else to click but Close', async () => {
+  const page = await openPage();
+  assert.equal(page.panel(), null);
+  page.showPanel({ state: 'loading', text: 'Paint Color' });
+  assert.equal(q(page, '.query').textContent, '"Paint Color"');
+  assert.equal(q(page, '.muted').textContent, 'Searching your org…');
+  assert.deepEqual(texts(page, 'button'), ['×']);
+  page.close();
+});
+
+test('error: the reason, and the ways on: try again, check the page, test log, report', async () => {
+  const page = await openPage();
+  page.showPanel({ state: 'loading', text: 'Paint Color' });
+  page.showPanel(ERROR);
+  assert.deepEqual(texts(page, '.error'), [ERROR.message]);
+  assert.ok(!texts(page, '.muted').includes('Searching your org…'));
+  for (const name of ['Check this page', 'Refresh org data', 'Test log', 'Missing translations', 'Report a problem']) assert.ok(button(page, name), name);
+  assert.equal(page.document.querySelectorAll('#sftl-panel-host').length, 1);
+
+  button(page, 'Refresh org data').click();
+  assert.deepEqual(page.sentOf('sftl:refresh'), [{ type: 'sftl:refresh', text: 'Paint Color', hints: HINTS }]);
+  page.close();
+});
+
+test('error with no text ("No text found"): the reason, and no Refresh', async () => {
+  const page = await openPage();
+  page.showPanel({ state: 'error', text: '', message: 'No text found.' });
+  assert.deepEqual(texts(page, '.error'), ['No text found.']);
+  assert.equal(q(page, '.query'), null);
+  assert.equal(button(page, 'Refresh org data'), undefined);
+  page.close();
+});
+
+test('results: one card per place, with its steps, notes and buttons', async () => {
+  const page = await openPage();
+  page.showPanel({ ...RESULTS, results: [CARD, { ...CARD, title: 'Second', confidence: 'possible', goto: null }], warnings: ['Flows could not be read.'] });
+  assert.deepEqual(texts(page, '.card-title'), ['Field label: Paint Color', 'Second']);
+  const card = q(page, '.card');
+  assert.equal(card.querySelector('.badge').textContent, 'Translation Workbench');
+  assert.deepEqual([...card.querySelectorAll('.steps li')].map((e) => e.textContent), CARD.steps);
+  assert.deepEqual([...card.querySelectorAll('.notes li')].map((e) => e.textContent), CARD.notes);
+  assert.equal(card.querySelector('a').href, 'https://test.lightning.force.com/lightning/setup/LabelWorkbenchTranslate/home');
+  assert.deepEqual(texts(page, '.warn'), ['Flows could not be read.']);
+  assert.ok(texts(page, '.muted').some((t) => t.startsWith('Viewing in French · org default English (United States)')));
+  page.close();
+});
+
+test('org texts are shown as text, never as markup', async () => {
+  const page = await openPage();
+  const markup = '<img src=x onerror=alert(1)>';
+  page.showPanel({ ...RESULTS, text: markup, results: [{ ...CARD, title: markup, notes: [markup], steps: [markup] }] });
+  assert.equal(q(page, '.card-title').textContent, markup);
+  assert.equal(q(page, 'img'), null);
+  page.close();
+});
+
+test('results: similar texts stay behind one button; no match shows its help', async () => {
+  const page = await openPage();
+  page.showPanel({ ...RESULTS, results: [], more: [{ ...CARD, title: 'Paint Colour' }], notFoundHelp: ['It can be record data.'] });
+  assert.deepEqual(texts(page, '.card-title'), ['No match found']);
+  button(page, 'Show 1 similar text in your org').click();
+  assert.deepEqual(texts(page, '.card-title'), ['Paint Colour', 'No match found']);
+  assert.equal(button(page, 'Show 1 similar text in your org'), undefined);
+  page.close();
+});
+
+test('Go to translation sends the card and the language picked; a refusal shows on the card', async () => {
+  const page = await openPage({ replies: { 'sftl:goto': { error: 'This tab was closed.' } } });
+  page.showPanel(RESULTS);
+  const pick = q(page, '.lang-select');
+  assert.equal(pick.value, 'fr', 'starts on the language the user views');
+  pick.value = 'de';
+  pick.dispatchEvent(new page.window.Event('change'));
+  button(page, 'Go to translation').click();
+  await page.until(() => q(page, '.card-error'), 'the error on the card');
+  assert.deepEqual(page.sentOf('sftl:goto'), [{ type: 'sftl:goto', goto: CARD.goto, lang: 'de', orgDefault: 'en_US' }]);
+  assert.equal(q(page, '.card-error').textContent, 'This tab was closed.');
+  assert.ok(button(page, 'Go to translation'), 'the button can be used again');
+  page.close();
+});
+
+test('the extension does not answer, or was reloaded: the panel says to refresh the page', async () => {
+  const silent = await openPage({ replies: { 'sftl:refresh': NO_REPLY } });
+  silent.showPanel(ERROR);
+  button(silent, 'Refresh org data').click();
+  await silent.advance(9000);
+  assert.deepEqual(texts(silent, '.foot .error'), []);
+  await silent.advance(2000);
+  assert.deepEqual(texts(silent, '.foot .error'), ['No reply from the extension. Refresh this page (F5) and try again.']);
+  silent.close();
+
+  const reloaded = await openPage({ replies: { 'sftl:refresh': new Error('Could not establish connection. Receiving end does not exist.') } });
+  reloaded.showPanel(ERROR);
+  button(reloaded, 'Refresh org data').click();
+  await reloaded.advance(100);
+  assert.deepEqual(texts(reloaded, '.foot .error'), ['The extension was reloaded. Refresh this Salesforce page (F5), then try again.']);
+  reloaded.close();
+});
+
+test('closed while searching: the result does not open it again, the next lookup does', async () => {
+  const page = await openPage();
+  page.showPanel({ state: 'loading', text: 'Paint Color' });
+  button(page, '×').click();
+  assert.equal(page.panel(), null);
+  page.showPanel(RESULTS);
+  page.showPanel(ERROR);
+  assert.equal(page.panel(), null);
+  page.showPanel({ state: 'loading', text: 'Size' });
+  page.showPanel({ ...RESULTS, text: 'Size' });
+  assert.equal(q(page, '.query').textContent, '"Size"');
+  page.close();
+});
+
+test('Check this page: progress, the list with gaps first in words, and its error', async () => {
+  const page = await openPage();
+  page.showPanel({ state: 'pageCheck', phase: 'collect' });
+  assert.equal(q(page, '.muted').textContent, 'Reading the texts on this page…');
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 5, total: 20 });
+  assert.equal(q(page, '.muted').textContent, 'Checking 5 of 20 texts…');
+  assert.equal(q(page, '.bar-fill').style.width, '25%');
+
+  const rows = [{ status: 'nomatch', text: 'Pant Color', kind: 'label' }, { status: 'ok', text: 'Paint Color', kind: 'label', card: CARD }];
+  page.showPanel({ state: 'pageCheck', phase: 'done', rows, total: 2, seconds: 3, counts: { nomatch: 1 }, language: RESULTS.language });
+  assert.deepEqual(texts(page, '.row-text'), ['Pant Color', 'Paint Color']);
+  assert.equal(q(page, '.summary').textContent, '1 with no match. These come first.');
+  const filter = [...page.panel().querySelectorAll('label')].find((l) => l.textContent.startsWith('Show ')).querySelector('select');
+  filter.value = 'ok';
+  filter.dispatchEvent(new page.window.Event('change'));
+  assert.deepEqual([...page.panel().querySelectorAll('.row')].map((r) => r.hidden), [true, false]);
+
+  page.showPanel({ state: 'pageCheck', phase: 'error', message: 'This page could not be read.' });
+  assert.deepEqual(texts(page, '.error'), ['This page could not be read.']);
+  assert.ok(button(page, 'Check again'));
+  page.close();
+});
+
+test('on an Experience Cloud site the page cannot reach into the panel', async () => {
+  const page = await openPage({ url: 'https://test.my.site.com/help/s/' });
+  page.showPanel(ERROR);
+  assert.ok(page.document.getElementById('sftl-panel-host'));
+  assert.equal(page.panel(), null, 'closed shadow root');
+  page.receive({ type: 'sftl:sites', on: false });
+  assert.equal(page.document.getElementById('sftl-panel-host'), null, 'sites turned off: the panel goes away');
+  page.close();
+});

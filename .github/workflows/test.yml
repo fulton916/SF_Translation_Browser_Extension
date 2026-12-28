@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install jsdom (tests only, no install scripts)
+        run: npm ci --ignore-scripts
       - name: Check script syntax
         run: for f in src/*.js; do node --check "$f"; done
       - name: Unit tests
