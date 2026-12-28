@@ -68,10 +68,13 @@ globalThis.sftlGotoAccess = (() => {
       `What I need: ${block.need}.`,
     ].join('\n');
 
-  /** The toast on a screen Salesforce refused after all. `page`: the auto-fill's page; `said`: Salesforce's own words. */
-  function refusedText(page, lang, said) {
+  /**
+   * The toast on a screen Salesforce refused after all. `page`: the auto-fill's page, or 'override'; `said`: Salesforce's
+   * own words. Overrides, bots and record data: which permission decides them was not checked, so none is named.
+   */
+  function refusedText(page, lang, orgDefault, said) {
     const kind = /^rename/.test(page) ? 'rename' : page;
-    return `Salesforce does not let your user translate this here${said ? `. It says: "${said.replace(/\.$/, '')}"` : ''}. ${ASK} for ${needFor(kind, lang, null)}.`;
+    return `Salesforce does not let your user translate this here${said ? `. It says: "${said.replace(/\.$/, '')}"` : ''}. ${ASK} for ${/^(override|botTranslations|dataTranslation)$/.test(page) ? 'access to this screen' : needFor(kind, lang, orgDefault)}.`;
   }
 
   return { gotoBlock, linkBlock, canTranslate, requestText, refusedText };

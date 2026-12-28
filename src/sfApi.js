@@ -442,7 +442,8 @@ const accessCache = hostCache();
  * not read, as in an org without Translation Workbench. null when the permissions could not be read. Never throws.
  */
 export function loadUserAccess(session, { refresh = false } = {}) {
-  return cached(accessCache, session.host, refresh, async (or) => {
+  // By session: another user can sign in to the same org ("Log in as").
+  return cached(accessCache, `${session.host}|${session.sid}`, refresh, async (or) => {
     const [perms, rows] = await Promise.all([
       queryAll(session, 'SELECT PermissionsViewSetup, PermissionsCustomizeApplication, PermissionsManageTranslation FROM UserPermissionAccess').catch(or(null)),
       queryAll(session, 'SELECT Language, CanManage FROM Translation').catch(or(null)),

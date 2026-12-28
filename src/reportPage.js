@@ -204,14 +204,15 @@ async function run() {
   try {
     session = await getSession(origin + '/');
     const read = await reading(async (s, say) => {
-      const r = await loadMissingTranslations(s, { only, onProgress: say });
+      // access: what this user may do on the translation screens (issue #181).
+      const [r, access] = await Promise.all([loadMissingTranslations(s, { only, onProgress: say }), loadUserAccess(s, { refresh: true }).catch(() => null)]);
+      r.access = access;
       delete r.missing; // a save changes the rows only: this list would go stale
       say('Preparing the table…');
       await new Promise((done) => setTimeout(done)); // shows that line first
       return { report: r, tables: prepareTables(r) };
     });
     ({ report, tables } = read);
-    report.access = await loadUserAccess(session, { refresh: true }).catch(() => null); // issue #181
     const took = Date.now() - started;
     $('status').textContent = `Read in ${duration(took)}, ${new Date().toLocaleTimeString()}.`;
     log(report.warnings.length ? 'warn' : 'info', `Report: ${report.languages.map((l) => `${l.code} ${l.missing} of ${l.checked} missing`).join(', ') || 'no active languages'}`, {
@@ -833,7 +834,7 @@ async function goTo(item, button) {
     const tab = await chrome.tabs.create({ url: origin + built.path, ...(me ? { index: me.index + 1, openerTabId: me.id } : {}) });
     // A Rename Tabs row (issue #32): the text typed in the row goes into the page's box, for the gender and the rest.
     const typed = item.goto.page === 'rename' && !item.translated ? String(drafts.get(rowKey(item)) || '').trim().slice(0, 80) : '';
-    if (built.autofill) await chrome.storage.session.set({ [PENDING_PREFIX + tab.id]: { ...built.autofill, ...(typed ? { value: typed } : {}), created: Date.now() } });
+    if (built.autofill) await chrome.storage.session.set({ [PENDING_PREFIX + tab.id]: { ...built.autofill, orgDefault: report.orgDefault, ...(typed ? { value: typed } : {}), created: Date.now() } });
     log('info', `Report: opened ${built.path.split('?')[0]}${built.autofill ? ` (auto-fill: ${built.autofill.page})` : ''}`, { type: item.type, name: item.name, lang: item.language });
   } catch (e) {
     notice('error', `Go to translation: ${e.message || e}`);

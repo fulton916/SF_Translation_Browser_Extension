@@ -77,10 +77,15 @@ test('the request for the admin names the text, the place, the language and the 
 });
 
 test('a refused page says who to ask, with Salesforce\'s own words when it has some', () => {
-  assert.match(refusedText('renameStage', 'de', 'Insufficient Privileges'), /says: "Insufficient Privileges"\. Ask your Salesforce admin for translator access for German, or the Customize Application permission\.$/);
+  assert.match(refusedText('renameStage', 'de', 'en_US', 'Insufficient Privileges'), /says: "Insufficient Privileges"\. Ask your Salesforce admin for translator access for German, or the Customize Application permission\.$/);
   assert.doesNotMatch(refusedText('renameHome', 'de'), /says|undefined/);
   assert.match(refusedText('workbench', 'de'), /Manage Translation/);
-  assert.match(refusedText('workbench', 'de', 'Contact your administrator.'), /says: "Contact your administrator"\. Ask/, 'one period');
+  assert.match(refusedText('workbench', 'de', 'en_US', 'Contact your administrator.'), /says: "Contact your administrator"\. Ask/, 'one period');
+});
+
+test('a refused page names no permission it did not check, and only Customize Application for the original language', () => {
+  for (const page of ['override', 'botTranslations', 'dataTranslation']) assert.match(refusedText(page, 'fr', 'en_US', 'No'), /admin for access to this screen\.$/, page);
+  assert.match(refusedText('renameStage', 'en_US', 'en_US'), /admin for the Customize Application permission\.$/);
 });
 
 let n = 0;
@@ -105,6 +110,8 @@ test('loadUserAccess reads the permissions and the languages once, and again on 
   assert.equal(o.calls, 2);
   await loadUserAccess(o.session, { refresh: true });
   assert.equal(o.calls, 4);
+  await loadUserAccess({ ...o.session, sid: 'another user' });
+  assert.equal(o.calls, 6, 'another user of the same org is asked anew');
 });
 
 test('loadUserAccess: a refused read is "not known", never a no', async () => {

@@ -642,7 +642,8 @@
     return foot;
   }
 
-  function card(r) {
+  /** `text`: the text the card is for, on a Check this page row; else it is the text looked up. */
+  function card(r, text) {
     // A confirmed "not translatable" result is the right answer but has no translation location.
     const conf = r.confidence === 'confirmed' && (r.source === 'Admin work required to translate' || r.source === 'Owned by Salesforce') ? 'confirmed-none' : r.confidence;
     const c = el('div', `card card-${conf}`);
@@ -659,7 +660,7 @@
       c.append(ul);
     }
     const actions = el('div', 'actions');
-    actions.append(...placeActions(r));
+    actions.append(...placeActions(r, text));
     if (r.copy) {
       actions.append(
         button(`Copy ${r.copy.length > 28 ? r.copyLabel || 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
@@ -682,10 +683,10 @@
   }
 
   /** A card's "Go to translation" button and its page link ("Open label", …): on its card and on its "Check this page" row. */
-  function placeActions(r) {
+  function placeActions(r, text) {
     const slot = el('div', 'place');
     // Drawn again when another "Translate into" language is picked: the user may translate only some (issue #181).
-    slot.drawPlace = () => slot.replaceChildren(...placeButtons(r));
+    slot.drawPlace = () => slot.replaceChildren(...placeButtons(r, text));
     slot.drawPlace();
     return [slot];
   }
@@ -693,7 +694,7 @@
   const drawPlaces = () => root?.querySelectorAll('.place').forEach((slot) => slot.drawPlace?.());
 
   /** In place of a button to a screen this user cannot use: why, and the text to send an admin. */
-  function noAccess(r, block) {
+  function noAccess(r, block, text = lastRequest?.text) {
     const box = el('div', 'no-access');
     const others = block.kind === 'language' ? canTranslate(lastLanguage?.access) : [];
     box.append(el('div', 'warn', `${block.text}${others.length ? ` You can translate into ${others.join(', ')}: pick it under Translate into.` : ''}`));
@@ -701,7 +702,7 @@
       button('Copy request for admin', 'btn secondary', 'Copy a message with the text, the place, the language and the access you need', (ev) => {
         const b = ev.currentTarget;
         navigator.clipboard
-          .writeText(requestText({ text: lastRequest?.text, where: `${r.source}: ${r.title}` }, targetLang, block))
+          .writeText(requestText({ text, where: `${r.source}: ${r.title}` }, targetLang, block))
           .then(() => (b.textContent = 'Copied'))
           .catch(() => (b.textContent = 'Could not copy'));
       })
@@ -709,12 +710,12 @@
     return box;
   }
 
-  function placeButtons(r) {
+  function placeButtons(r, text) {
     const out = [];
     const access = lastLanguage?.access;
     const block = gotoBlock(r.goto, targetLang, lastLanguage?.orgDefault, access);
     const noLink = r.linkText ? linkBlock(r.url, access) : null;
-    if (block || (noLink && !r.goto)) out.push(noAccess(r, block || noLink));
+    if (block || (noLink && !r.goto)) out.push(noAccess(r, block || noLink, text));
     if (r.goto && !block) {
       out.push(
         button('Go to translation', 'btn', 'Open the exact translation screen and fill in the choices', (ev) => {
@@ -861,7 +862,7 @@
       row.append(el('div', 'muted', `${kind ? `${kind} · ` : ''}${nomatch ? 'Closest text: ' : ''}${r.card.source}: ${r.card.title}`));
       const actions = el('div', 'actions');
       actions.append(
-        ...(nomatch ? [] : placeActions(r.card)),
+        ...(nomatch ? [] : placeActions(r.card, r.text)),
         button('Details', 'link', 'Show the full card for this text', (ev) => {
           const b = ev.currentTarget;
           const open = row.querySelector('.card');
@@ -869,7 +870,7 @@
             open.remove();
             b.textContent = 'Details';
           } else {
-            row.append(card(r.card));
+            row.append(card(r.card, r.text));
             b.textContent = 'Hide details';
           }
         })
@@ -1677,7 +1678,7 @@
 
   /** Salesforce let this user open the screen but not translate on it, or refused the page (issue #181). */
   function refused(p, said) {
-    toast(refusedText(p.page, p.lang, said), true);
+    toast(refusedText(p.package ? 'override' : p.page, p.lang, p.orgDefault, said), true);
     return finish();
   }
 
@@ -2016,7 +2017,9 @@
     }
     // "Contact your administrator for privileges to translate in this language", or "… to modify overrides".
     const denied = document.querySelector('.message.errorM4 .messageText')?.innerText.trim();
-    if (denied) return refused(p, denied);
+    if (denied && (p.package || langSet)) return refused(p, denied);
+    // No language was picked: the page opened on one this user cannot translate. The rest is still filled in.
+    if (denied && !p.lang) warnings.push('Pick a language you can translate into.');
     const objectListBefore = q('assocEntSelect');
     const componentBefore = q('setupEntSelect')?.value;
     if (!(await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]))) {
