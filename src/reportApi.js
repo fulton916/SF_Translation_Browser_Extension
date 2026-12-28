@@ -41,6 +41,7 @@ import {
   valueSetItems,
   STANDARD_VALUE_SETS,
   standardValueSetField,
+  standardValueSetUses,
   standardValueSetItems,
   isOwnItem,
   summarize,
@@ -681,7 +682,7 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
   const known = new Set(STANDARD_VALUE_SETS);
   const sets = [...STANDARD_VALUE_SETS, ...[...translated].filter((n) => !known.has(n) && !/^Address(Country|State)Code$/.test(n))]
     .filter((n) => API_NAME.test(n))
-    .map((name) => ({ name, ...(standardValueSetField(name, objects) || { object: null, field: null }) }))
+    .map((name) => ({ name, ...(standardValueSetField(name, objects) || { object: null, field: null }), uses: standardValueSetUses(name, objects) }))
     .filter((s) => s.object || translated.has(s.name));
   if (!sets.length) return [];
   part('standard', 'standard picklist values');
@@ -689,8 +690,12 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
   // no Idea.ThemeStatus), and its label in the user's language, as the Workbench tree names it: "Lead Status" or
   // "Statut de la piste" for Lead.Status, whose describe label is "Status" (dev org, Dec 2026). Not read: every set
   // with an object is checked, and its rows name the field by the set.
-  const objectNames = [...new Set(sets.map((s) => s.object).filter(Boolean))];
-  const fieldNames = [...new Set(sets.map((s) => s.field).filter(Boolean))];
+  // It also says which of a set's other fields are there (issue #141: they decide who sees its values).
+  const used = sets.flatMap((s) => s.uses.map((f) => f.split('.')));
+  const objectNames = [...new Set(used.map(([object]) => object))];
+  // FieldDefinition leaves out the parts of a name (Salutation): the object's Name field says whether it is there.
+  const existsAs = (f) => f.replace(/\.Salutation$/, '.Name');
+  const fieldNames = [...new Set(used.flatMap(([, field]) => (field === 'Salutation' ? [field, 'Name'] : [field])))];
   const defs = objectNames.length
     ? await queryAll(session, `SELECT EntityDefinition.QualifiedApiName, QualifiedApiName, Label FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName IN ('${objectNames.join("','")}') AND QualifiedApiName IN ('${fieldNames.join("','")}')`, { tooling: true }).catch((e) => {
         if (e?.status === 401 || session.signal?.aborted) throw e;
@@ -715,7 +720,8 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
     // A translated set whose field was not found is named by its set, not by a guessed object.
     const fields = fieldOf(s);
     const object = fields.length || !defs ? s.object : null;
-    const valueSet = { name: s.name, object, objectLabel: labelOf.get(object), fieldLabels: fields.map((f) => f.label) };
+    const usedBy = s.uses.filter((f) => treeLabel.has(existsAs(f)));
+    const valueSet = { name: s.name, object, objectLabel: labelOf.get(object), fieldLabels: fields.map((f) => f.label), usedBy };
     return codes.flatMap((c) => standardValueSetItems({ language: c, valueSet, values: parseValueSetTranslation(xml[`${s.name}-${c}`]) }));
   });
 }
@@ -772,6 +778,7 @@ export function scopeTargets(items) {
     // A global quick action has no object (its object is "Global"): the global publisher layout decides where it shows.
     const global = i.type === ITEM_TYPE.QUICK_ACTION && i.object === GLOBAL_ACTION_OBJECT;
     if (i.object && !global) objects.add(i.object);
+    for (const f of i.usedBy || []) objects.add(f.split('.')[0]);
     if (i.type === ITEM_TYPE.TAB) tabs.add(i.object || i.name);
     if (!i.object || global) continue;
     if (i.type === ITEM_TYPE.LAYOUT_SECTION) layouts.add(i.object);

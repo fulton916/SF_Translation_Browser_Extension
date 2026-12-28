@@ -256,21 +256,35 @@ export function itemScope(item, access, scope) {
     return unknown ? kept('Page layout contents could not be read') : result(false);
   }
 
+  // Read on one field: true, false, or null when no permission decides it; a string: why it cannot be told.
+  const fieldRead = (object, name) => {
+    if (!scope.fields || !access.fields) return 'Field permissions could not be read';
+    const o = objectOf(object);
+    if (o.unknown) return 'Object permissions could not be read';
+    const fieldScoped = scope.fields.has(`${object}.${name}`);
+    if (o.free && !fieldScoped) return null;
+    return (o.free || o.read) && (!fieldScoped || o.viewAllFields || access.fields.has(`${object}.${name}`));
+  };
+  // Kept when one of the fields is readable. `everyOne`: hidden only when permissions decide all of them.
+  const byFields = (list, everyOne = false) => {
+    const reads = list.map(([object, name]) => fieldRead(object, name));
+    const why = reads.find((r) => typeof r === 'string');
+    if (why) return kept(why);
+    if (reads.includes(true)) return result(true);
+    const open = everyOne ? reads.includes(null) : !reads.includes(false);
+    return open ? kept('No permission decides this field') : result(false);
+  };
+
+  // A standard value set's values (issue #141): every field of the org that uses the set (report.js `usedBy`).
+  if (item.valueSet) {
+    if (!item.usedBy?.length) return kept('The fields that use this standard value set are not known');
+    return byFields(item.usedBy.map((f) => f.split('.')), true);
+  }
+
   if ([ITEM_TYPE.FIELD_LABEL, ITEM_TYPE.HELP_TEXT, ITEM_TYPE.PICKLIST_VALUE, ITEM_TYPE.RELATED_LIST_LABEL, ITEM_TYPE.RENAMED].includes(item.type)) {
     const f = field(item);
     if (!f) return kept('Global value set values: the fields that use them are not checked');
-    const objects = ACTIVITY[f.object] || [f.object];
-    if (!scope.fields || !access.fields) return kept('Field permissions could not be read');
-    let decided = false;
-    for (const name of objects) {
-      const o = objectOf(name);
-      if (o.unknown) return kept('Object permissions could not be read');
-      const fieldScoped = scope.fields.has(`${name}.${f.field}`);
-      if (o.free && !fieldScoped) continue;
-      decided = true;
-      if ((o.free || o.read) && (!fieldScoped || o.viewAllFields || access.fields.has(`${name}.${f.field}`))) return result(true);
-    }
-    return decided ? result(false) : kept('No permission decides this field');
+    return byFields((ACTIVITY[f.object] || [f.object]).map((object) => [object, f.field]));
   }
 
   return kept('Not scoped');

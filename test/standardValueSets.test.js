@@ -4,7 +4,7 @@
 // Report rows for standard picklist values (issue #6): StandardValueSetTranslation "<set>-<language>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ITEM_TYPE, STANDARD_VALUE_SETS, metadataRecords, parseValueSetTranslation, standardValueSetField, standardValueSetItems, summarize } from '../src/report.js';
+import { ITEM_TYPE, STANDARD_VALUE_SETS, metadataRecords, parseValueSetTranslation, standardValueSetField, standardValueSetItems, standardValueSetUses, summarize } from '../src/report.js';
 import { saveTarget, savedNote } from '../src/reportSave.js';
 import { workbenchEntry } from '../src/sfApi.js';
 
@@ -35,6 +35,15 @@ test('a standard value set names its picklist field', () => {
   assert.equal(standardValueSetField('Case', OBJECTS), null, 'an object name alone is not a set of it');
   assert.equal(STANDARD_VALUE_SETS.length, 143, '142 from the CLI list, and ForecastCategoryName (issue #8)');
   assert.equal(new Set(STANDARD_VALUE_SETS).size, 143);
+});
+
+test('the fields that use a standard value set (issue #141)', () => {
+  assert.deepEqual(standardValueSetUses('LeadSource', OBJECTS), ['Lead.LeadSource', 'Account.AccountSource', 'Account.PersonLeadSource', 'Contact.LeadSource', 'Opportunity.LeadSource']);
+  assert.deepEqual(standardValueSetUses('LeadSource', []).length, 5, 'not cut by the objects the running user can read');
+  assert.deepEqual(standardValueSetUses('WorkOrderPriority', []), ['WorkOrder.Priority', 'WorkOrderLineItem.Priority']);
+  assert.deepEqual(standardValueSetUses('Industry', OBJECTS), ['Account.Industry', 'Lead.Industry']);
+  assert.deepEqual(standardValueSetUses('CaseStatus', OBJECTS), ['Case.Status'], 'one field: the one the set names');
+  assert.deepEqual(standardValueSetUses('AOIMediaType', OBJECTS), []);
 });
 
 test('standard value set rows: one per value, matched by the label Salesforce shows', () => {
@@ -107,7 +116,7 @@ test('a saved standard picklist value says users see it after a save on the Work
 test('the report reads the standard value sets of the org\'s objects, names each field as the Workbench tree does, and logs a wrong split', async () => {
   const { loadMissingTranslations } = await import('../src/reportApi.js');
   const envelope = (records) => `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body><readMetadataResponse><result>${records.join('')}</result></readMetadataResponse></soapenv:Body></soapenv:Envelope>`;
-  const sets = { 'LeadStatus-fr': '<valueTranslation><masterLabel>Working - Contacted</masterLabel><translation>En cours - Contacté</translation></valueTranslation><valueTranslation><masterLabel>Closed - Converted</masterLabel><translation><!-- Closed - Converted --></translation></valueTranslation>', 'CareItemStatus-fr': '<valueTranslation><masterLabel>Open</masterLabel><translation>Ouvert</translation></valueTranslation>' };
+  const sets = { 'Salutation-fr': '<valueTranslation><masterLabel>Dr.</masterLabel><translation>Dr</translation></valueTranslation>', 'LeadSource-fr': '<valueTranslation><masterLabel>Web</masterLabel><translation>Site web</translation></valueTranslation>', 'LeadStatus-fr': '<valueTranslation><masterLabel>Working - Contacted</masterLabel><translation>En cours - Contacté</translation></valueTranslation><valueTranslation><masterLabel>Closed - Converted</masterLabel><translation><!-- Closed - Converted --></translation></valueTranslation>', 'CareItemStatus-fr': '<valueTranslation><masterLabel>Open</masterLabel><translation>Ouvert</translation></valueTranslation>' };
   const read = [];
   let fieldQuery = '';
   globalThis.fetch = async (u, init = {}) => {
@@ -115,7 +124,7 @@ test('the report reads the standard value sets of the org\'s objects, names each
     if (init.method === 'POST') {
       const standard = /StandardValueSetTranslation/.test(init.body);
       // listMetadata: CareItemStatus has a translation (no object for it in this org); address codes are left out.
-      if (/<s:listMetadata>/.test(init.body)) return { ok: true, text: async () => `<listMetadataResponse>${(standard ? ['CareItemStatus-fr', 'AddressCountryCode-fr'] : []).map((n) => `<result><fullName>${n}</fullName></result>`).join('')}</listMetadataResponse>` };
+      if (/<s:listMetadata>/.test(init.body)) return { ok: true, text: async () => `<listMetadataResponse>${(standard ? ['CareItemStatus-fr', 'AddressCountryCode-fr', 'Salutation-fr'] : []).map((n) => `<result><fullName>${n}</fullName></result>`).join('')}</listMetadataResponse>` };
       const names = [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]);
       if (standard) read.push(...names);
       return { ok: true, text: async () => envelope(names.filter((n) => sets[n]).map((n) => `<records xsi:type="StandardValueSetTranslation"><fullName>${n}</fullName>${sets[n]}</records>`)) };
@@ -127,21 +136,27 @@ test('the report reads the standard value sets of the org\'s objects, names each
     else if (/FROM Translation$/.test(url)) rows = [{ Language: 'fr', IsActive: true }];
     else if (/FROM FieldDefinition/.test(url)) {
       fieldQuery = url;
-      rows = [{ EntityDefinition: { QualifiedApiName: 'Lead' }, QualifiedApiName: 'Status', Label: 'Lead Status' }, { EntityDefinition: { QualifiedApiName: 'Lead' }, QualifiedApiName: 'LeadSource', Label: 'Lead Source' }, { EntityDefinition: { QualifiedApiName: 'Idea' }, QualifiedApiName: 'Status', Label: 'Status' }];
+      rows = [{ EntityDefinition: { QualifiedApiName: 'Lead' }, QualifiedApiName: 'Status', Label: 'Lead Status' }, { EntityDefinition: { QualifiedApiName: 'Lead' }, QualifiedApiName: 'LeadSource', Label: 'Lead Source' }, { EntityDefinition: { QualifiedApiName: 'Idea' }, QualifiedApiName: 'Status', Label: 'Status' }, { EntityDefinition: { QualifiedApiName: 'Contact' }, QualifiedApiName: 'LeadSource', Label: 'Lead Source' }, { EntityDefinition: { QualifiedApiName: 'Contact' }, QualifiedApiName: 'Name', Label: 'Full Name' }];
     }
     return { ok: true, json: async () => ({ records: rows, done: true }) };
   };
   const out = await loadMissingTranslations({ host: 'svs6.my.salesforce.com', sid: 's' });
-  assert.match(fieldQuery, /EntityDefinition\.QualifiedApiName IN \('Idea','Lead'\)/);
-  assert.deepEqual(read.sort(), ['CareItemStatus-fr', 'IdeaStatus-fr', 'LeadSource-fr', 'LeadStatus-fr'], 'IdeaThemeStatus (no Idea.ThemeStatus field) and the address codes are not read');
+  assert.match(fieldQuery, /EntityDefinition\.QualifiedApiName IN \([^)]*'Contact'[^)]*\)/, 'asked, though the object list has only Lead and Idea');
+  assert.deepEqual(read.sort(), ['CareItemStatus-fr', 'IdeaStatus-fr', 'LeadSource-fr', 'LeadStatus-fr', 'Salutation-fr'], 'IdeaThemeStatus (no Idea.ThemeStatus field) and the address codes are not read');
   assert.ok(out.notes.some((n) => /Standard value sets not checked, their field was not found: .*IdeaThemeStatus/.test(n)), out.notes.join(' | '));
   const rows = out.items.filter((i) => i.valueSet);
+  assert.deepEqual(rows.find((i) => i.valueSet === 'LeadSource').usedBy, ['Lead.LeadSource', 'Contact.LeadSource'], 'only fields the org has, whoever runs the report');
   assert.deepEqual(rows.map((i) => [i.name, i.object, i.translation]), [
+    ['LeadSource: Web', 'Lead', 'Site web'],
     ['LeadStatus: Closed - Converted', 'Lead', null],
     ['LeadStatus: Working - Contacted', 'Lead', 'En cours - Contacté'],
     ['CareItemStatus: Open', null, 'Ouvert'],
+    ['Salutation: Dr.', null, 'Dr'],
   ]);
+  assert.deepEqual(rows.find((i) => i.valueSet === 'Salutation').usedBy, ['Contact.Salutation'], 'a name part is not in FieldDefinition: the Name field stands for it');
   const closed = rows.find((i) => i.master === 'Closed - Converted');
   assert.equal(closed.goto.parent, 'Lead Status', "the tree's label, not the describe's \"Status\"");
+  assert.deepEqual(closed.usedBy, ['Lead.Status'], 'only fields the org has');
+  assert.equal(rows.find((i) => i.valueSet === 'CareItemStatus').usedBy, undefined);
   assert.deepEqual(out.missing.filter((i) => i.valueSet).map((i) => i.name), ['LeadStatus: Closed - Converted']);
 });
