@@ -16,7 +16,8 @@ const root = new URL('../../', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', root), 'utf8'));
 const scripts = manifest.content_scripts[0].js.map((file) => {
   const url = new URL(file, root);
-  return new vm.Script(readFileSync(url, 'utf8'), { filename: url.href }); // a file URL: --experimental-test-coverage counts it
+  // In a function, so the script's `location` can be a stand-in. A file URL as its name: --experimental-test-coverage counts it.
+  return new vm.Script(`(function (location) {${readFileSync(url, 'utf8')}\n})`, { filename: url.href });
 });
 
 const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BODY|DD|DIV|DL|DT|FOOTER|FORM|H[1-6]|HEADER|LI|NAV|OL|P|SECTION|TABLE|TR|UL)$/;
@@ -55,6 +56,24 @@ function addLayoutStandIns(window) {
     scrolled.push(this);
   };
   return scrolled;
+}
+
+/** The page's address as the scripts see it. jsdom does not leave the page: where they go, and 'reload', are kept in `went`. */
+function standInLocation(window, went) {
+  const { location } = window;
+  return Object.freeze({
+    get href() {
+      return location.href;
+    },
+    set href(url) {
+      went.push(new URL(url, location.href).href);
+    },
+    reload: () => void went.push('reload'),
+    ...Object.fromEntries(['origin', 'host', 'hostname', 'pathname', 'search'].map((k) => [k, location[k]])),
+    get hash() {
+      return location.hash;
+    },
+  });
 }
 
 /** The page's own setTimeout and Date.now, moved by hand. Timers run in order of time, promises settle in between. */
@@ -112,6 +131,8 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
   const { window } = dom;
   if (window.document.readyState !== 'complete') await new Promise((r) => window.addEventListener('load', r, { once: true }));
   const scrolled = addLayoutStandIns(window);
+  const went = [];
+  const location = standInLocation(window, went);
   const clock = addClock(window);
   const sent = [];
   const listeners = [];
@@ -135,7 +156,7 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
   window.chrome = { runtime };
   before?.(window);
   const context = dom.getInternalVMContext();
-  for (const s of scripts) s.runInContext(context);
+  for (const s of scripts) s.runInContext(context)(location);
 
   return {
     window,
@@ -143,7 +164,18 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
     ...clock,
     sent,
     scrolled,
+    went,
     errors,
+    /** What the scripts wrote to the test log: "level: message". */
+    logs: () => sent.filter((m) => m.type === 'sftl:log').map((m) => `${m.level}: ${m.message}`),
+    /** Auto-fill's message on the page, or null. */
+    toast: () => window.document.querySelector('#sftl-toast [role="status"]')?.textContent.replace(/^SF Translation Locator: /, '') || null,
+    /** Waits until auto-fill says it is done and returns its message on the page. */
+    async finished() {
+      await clock.until(() => sent.some((m) => m.type === 'sftl:pendingUpdate' && m.done), 'auto-fill to finish');
+      await clock.advance(200); // the message is filled in a moment after its box, for screen readers
+      return this.toast();
+    },
     /** Messages of one type the scripts sent, oldest first. */
     sentOf: (type) => sent.filter((m) => m.type === type),
     /** A message from the background. Returns the scripts' reply. */

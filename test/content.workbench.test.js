@@ -117,6 +117,63 @@ test('removing a layout section: only the copy in the named layout is marked', a
   page.close();
 });
 
+// ---------- Flow: its own lists, each filled after the one before it ----------
+
+const FLOWS = [['300000000000001', 'Order Intake'], ['300000000000002', 'Order Intake'], ['300000000000003', 'Survey']];
+// What the lists after Flow Component are depends on it; a screen's components depend on the screen.
+const flowComponent = {
+  FlowDefinition: {
+    label: 'Flow',
+    lists: ({ flowTypeSelect: type, flowCompSelect: part, flowScreenSelect: screen }) => [
+      ['flowTypeSelect', [['Auto', 'Autolaunched Flow'], ['Flow', 'Screen Flow']]],
+      ['flowDefSelect', type === 'Flow' ? FLOWS : [['300000000000009', 'Nightly Job']]],
+      ['flowCompSelect', [['ver', 'Version Name'], ['scr', 'Screen Info'], ['fld', 'Screen Component']]],
+      ...(part === 'scr' ? [['flowVersionSelect', [['1', '1'], ['2', '2'], ['3', '3']]]] : []),
+      ...(part === 'fld' ? [['flowScreenSelect', [['s1', 'Welcome'], ['s2', 'Survey']]], ['flowScreenFieldSelect', screen === 's2' ? [['f4', 'Reason'], ['f3', 'Rating']] : [['f1', 'Intro'], ['f2', 'Name']]]] : []),
+      ...(part === 'ver' ? [] : [['aspectSelect', [['label', 'Field Label'], ['desc', 'Description']]]]),
+    ],
+    rows: (picked) => (picked.flowScreenFieldSelect === 'f3' && picked.aspectSelect === 'desc' ? ['How was it?', 'Other'] : ['Finish', 'Back']),
+  },
+};
+const flowText = (flow, row, extra) => ({ ...target({ component: 'Flow', row }, extra), flow: { label: 'Order Intake', name: 'Order_Intake', id: '300000000000002AAA', type: 'Screen Flow', version: null, ...flow } });
+const ON_SCREEN = { component: 'Screen Component', screen: 'Survey', screenName: 'Survey_Screen', screenComponent: 'Rating', aspect: 'Description' };
+
+test('Flow: sets each list in turn, the flow by its Id, then marks the row', async () => {
+  const page = await openTranslatePage({ components: flowComponent, pending: flowText(ON_SCREEN, 'How was it?') });
+  assert.match(await page.finished(), /^Found "How was it\?" \(marked\)\. Double-click/);
+  assert.deepEqual(page.changes, [
+    'lang=fr', 'component=FlowDefinition', 'flowTypeSelect=Flow', 'flowDefSelect=300000000000002', 'flowCompSelect=fld', 'flowScreenSelect=s2', 'flowScreenFieldSelect=f3', 'aspectSelect=desc',
+  ]);
+  assert.deepEqual(page.marked(), ['How was it?']);
+  page.close();
+});
+
+test('Flow: a footer button needs its version; without one, the lists from there on are left to the user', async () => {
+  const button = { component: 'Screen Info', aspect: 'Field Label' };
+  const page = await openTranslatePage({ components: flowComponent, pending: flowText({ ...button, version: 3 }, 'Finish') });
+  assert.match(await page.finished(), /^Found "Finish" \(marked\)/);
+  assert.equal(page.state.picked.flowVersionSelect, '3');
+  page.close();
+
+  const unread = await openTranslatePage({ components: flowComponent, pending: flowText(button, 'Send') });
+  assert.equal(
+    await unread.finished(),
+    'Set: Language, Setup Component "Flow", Flow Type "Screen Flow", Flow "Order Intake", Flow Component "Screen Info". Pick Flow Version (the newest one), Aspect "Field Label" yourself. Then find the row "Send".'
+  );
+  assert.deepEqual([unread.state.picked.flowVersionSelect, unread.marked()], ['1', []]);
+  unread.close();
+});
+
+test('Flow: a flow that is not in the list: stops there and names every list still to pick', async () => {
+  const page = await openTranslatePage({ components: flowComponent, pending: flowText({ ...ON_SCREEN, label: 'Old Flow', name: 'Old_Flow', id: '300000000000007AAA' }, 'How was it?') });
+  assert.equal(
+    await page.finished(),
+    'Set: Language, Setup Component "Flow", Flow Type "Screen Flow". Pick Flow "Old Flow", Flow Component "Screen Component", Screen "Survey", Screen Component "Rating", Aspect "Description" yourself. Then find the row "How was it?".'
+  );
+  assert.deepEqual(page.marked(), []);
+  page.close();
+});
+
 test('a language and an object that are not in the lists are named in the message', async () => {
   const components = field([['Paint Color']]);
   const page = await openTranslatePage({ components, pending: target({ component: 'Custom Field', object: 'Gadget__c', objectLabel: 'Gadget', row: 'Paint Color' }, { lang: 'ja' }) });
