@@ -7,6 +7,7 @@
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { addEntry, getEntries } from '../src/logStore.js';
+import { forgetOrgCaches } from '../src/sfApi.js';
 
 const PAGE = 'https://demo.my.salesforce.com/lightning/r/Demo_Gadget__c/a00000000000001AAA/view';
 const NO_SESSION_PAGE = 'https://nosid.my.salesforce.com/lightning/page/home';
@@ -161,6 +162,24 @@ test('the right-click menu sends the results to the tab\'s panel', async () => {
   const [entry] = await logged('lookup');
   assert.equal(entry.level, 'info');
   assert.match(entry.message, /^"Gadget Title": \d+ result\(s\)$/);
+});
+
+test('#25: the lookup reads the Decision Explainer templates only when nothing was confirmed', async () => {
+  const lookUp = async (text, hints) => {
+    forgetOrgCaches('demo.my.salesforce.com');
+    const urls = org();
+    sent = [];
+    target = { hints };
+    rightClick({ selectionText: text });
+    const [, result] = await panel('results');
+    return { result, read: urls.some((u) => /FROM ExplainabilityMsgTemplate\b/.test(u)) };
+  };
+  const confirmed = await lookUp('Edit', { selectionNames: ['sfdc:StandardButton.Demo_Gadget__c.Edit'] });
+  assert.ok(confirmed.result.results.some((r) => r.confidence === 'confirmed'));
+  assert.equal(confirmed.read, false);
+  const unconfirmed = await lookUp('zzqx nothing here', { selectionNames: [] });
+  assert.ok(!unconfirmed.result.results.some((r) => r.confidence === 'confirmed'));
+  assert.equal(unconfirmed.read, true);
 });
 
 test('the shortcut runs the same lookup, with the target\'s own text', async () => {

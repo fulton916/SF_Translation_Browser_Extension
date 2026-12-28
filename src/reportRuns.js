@@ -132,6 +132,21 @@ export async function writeRuns(store, runs, snapshots) {
   return Object.keys(save);
 }
 
+/**
+ * Keeps a run of the report: writes it (writeRuns), then removes the lists no run uses any more. `forgotten`: true when
+ * "Forget earlier runs" was clicked while it was being written; then what was written is removed and null is returned.
+ * `dropFailed`: told when the unused lists could not be removed (the run is kept).
+ */
+export async function keepRun(store, runs, snapshots, { forgotten = () => false, dropFailed = () => {} } = {}) {
+  const written = await writeRuns(store, runs, snapshots);
+  if (forgotten()) {
+    await store.remove(written);
+    return null;
+  }
+  await dropUnusedLists(store, runs.orgId).catch(dropFailed);
+  return written;
+}
+
 /** Removes the org's lists that no kept run uses. */
 export async function dropUnusedLists(store, orgId) {
   const keys = await keptRunKeys(store, orgId);

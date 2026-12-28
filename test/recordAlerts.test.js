@@ -215,7 +215,7 @@ test('#28: loadRecordAlerts reads both lists and their Localization rows; an org
   assert.deepEqual(await loadRecordAlerts({ host: 'ra-none.my.salesforce.com', sid: 's' }), { categories: [], templates: [] });
   // Items read, translations refused: an error, not every text untranslated.
   globalThis.fetch = async (u) => (decodeURIComponent(u).includes('Localization') ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' } : { ok: true, json: async () => ({ done: true, records: CATEGORIES }) });
-  await assert.rejects(loadRecordAlerts({ host: 'ra-nolocal.my.salesforce.com', sid: 's' }));
+  await assert.rejects(loadRecordAlerts({ host: 'ra-nolocal.my.salesforce.com', sid: 's' }), /boom/);
 });
 
 /** A zip of stored (uncompressed) files. */

@@ -275,7 +275,7 @@ test('Cancel stops the report, also while it waits for the retrieve, and keeps n
   const stop = new AbortController();
   stop.abort();
   const host = 'cancelled.my.salesforce.com';
-  await assert.rejects(loadOrgData({ host, sid: 's', signal: stop.signal }));
+  await assert.rejects(loadOrgData({ host, sid: 's', signal: stop.signal }), (e) => e.name === 'AbortError');
   globalThis.fetch = async (u) => ({ ok: true, json: async () => (/sobjects$/.test(u) ? { sobjects: [] } : { records: [], done: true }) });
   assert.deepEqual((await loadOrgData({ host, sid: 's' })).warnings, []);
   // Nor is an object's description.
