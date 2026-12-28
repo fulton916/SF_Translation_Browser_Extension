@@ -9,7 +9,7 @@ import { bindSeparator } from './csvSeparator.js';
 import { checkCsv, filterRows, kindText, loadCheck, placeText, rowPage, sortRows } from './checkView.js';
 import { orgOrigin } from './hosts.js';
 
-const { NO_ENTRY, NOT_ALL_READ, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText;
+const { NO_ENTRY, NOT_ALL_READ, PAGE_CUT, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText;
 const { gotoBlock, linkBlock, requestText } = globalThis.sftlGotoAccess;
 const $ = (id) => document.getElementById(id);
 
@@ -205,6 +205,7 @@ if (!check || !origin) {
   if (check.page.title) document.title = `Texts: ${check.page.title}`;
   if (check.cancelled) notice(`Stopped: ${n} of ${check.total} texts were checked.`);
   if (check.overLimit) notice(`The page shows ${check.found} texts: the first ${check.total} were checked.`);
+  if (check.cut) notice(PAGE_CUT);
   // What the lookups could not read (issue #188).
   if (check.warnings?.length) {
     const box = el('div', 'notice', NOT_ALL_READ);

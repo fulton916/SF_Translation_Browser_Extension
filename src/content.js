@@ -28,7 +28,7 @@
   });
 
   const HINT_ATTRS = ['data-target-selection-name', 'field-name', 'data-field-api-name', 'data-api-name', 'object-api-name', 'data-id'];
-  const { KIND_TEXT, NO_ENTRY, NOT_ALL_READ, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText; // src/panelText.js
+  const { KIND_TEXT, NO_ENTRY, NOT_ALL_READ, PAGE_CUT, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText; // src/panelText.js
   const { gotoBlock, linkBlock, canTranslate, requestText, refusedText } = globalThis.sftlGotoAccess; // src/gotoAccess.js
   let lastTarget = null;
   let lastRequest = null;
@@ -104,7 +104,8 @@
   // it gives. background.js runs this in every frame with chrome.scripting.executeScript.
   window.__sftlCollectPage = () => {
     let failed = 0;
-    const texts = (globalThis.sftlPageTexts?.collect(document) || []).map(({ text, kind, field, el }) => {
+    const found = globalThis.sftlPageTexts?.collect(document) || [];
+    const texts = found.map(({ text, kind, field, el }) => {
       let hints = {};
       try {
         hints = describeTarget(globalThis.sftlPointer.composedAncestors(el)).hints;
@@ -114,7 +115,7 @@
       return { text, kind, field, hints };
     });
     if (failed) logEvent('warn', 'check-page', `Could not read where ${failed} text(s) are on the page`, { page: location.pathname });
-    return { url: location.href, texts };
+    return { url: location.href, texts, cut: !!found.cut };
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -634,7 +635,7 @@
     if (p.phase === 'running') return `Checking ${p.total} texts…`;
     const count = panel.querySelector(':scope > .muted');
     const gaps = panel.querySelector(':scope > .summary, :scope > .ok');
-    return [count?.textContent, gaps?.textContent, p.warnings?.length && NOT_ALL_READ].filter(Boolean).join(' ');
+    return [count?.textContent, gaps?.textContent, p.cut && PAGE_CUT, p.warnings?.length && NOT_ALL_READ].filter(Boolean).join(' ');
   }
 
   /** Takes the panel off the page. The focus goes back to the page if the panel had it. */
@@ -691,13 +692,19 @@
       document.documentElement.appendChild(host);
     }
     loadFonts();
-    const panel = p.state === 'pageCheck' ? buildCheck(p) : build(p);
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', panel.querySelector('.title').textContent);
-    panel.tabIndex = -1;
-    root.querySelector('.panel')?.remove();
-    root.append(panel);
-    // A running check is drawn again and again: its line is read once.
+    // A running check reports its progress often: the panel stays, so the focus, the scroll and a click on Cancel do
+    // too, and "Stopping…" stays (issue #145). 'collect' starts a new check, with a new panel.
+    let panel = p.state === 'pageCheck' && p.phase === 'running' ? root.querySelector('.panel[data-progress]') : null;
+    if (panel) showProgress(panel, p);
+    else {
+      panel = p.state === 'pageCheck' ? buildCheck(p) : build(p);
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-label', panel.querySelector('.title').textContent);
+      panel.tabIndex = -1;
+      root.querySelector('.panel')?.remove();
+      root.append(panel);
+    }
+    // A running check reports again and again: its line is read once.
     const said = spoken(p, panel);
     if (p.phase !== 'running' || said !== lastSaid) announce(said);
     lastSaid = said;
@@ -930,6 +937,12 @@
     return row;
   }
 
+  /** The progress line and bar of a running check. */
+  function showProgress(panel, p) {
+    panel.querySelector('.progress').textContent = p.phase === 'collect' ? 'Reading the texts on this page…' : `Checking ${p.done} of ${p.total} texts…`;
+    panel.querySelector('.bar-fill').style.width = `${p.total ? Math.round((100 * p.done) / p.total) : 0}%`;
+  }
+
   function buildCheck(p) {
     const panel = el('div', 'panel');
     const head = el('div', 'head');
@@ -945,11 +958,9 @@
     );
     panel.append(head);
     if (p.phase === 'collect' || p.phase === 'running') {
-      panel.append(el('div', 'muted', p.phase === 'collect' ? 'Reading the texts on this page…' : `Checking ${p.done} of ${p.total} texts…`));
+      panel.dataset.progress = '1';
       const bar = el('div', 'bar');
-      const fill = el('div', 'bar-fill');
-      fill.style.width = `${p.total ? Math.round((100 * p.done) / p.total) : 0}%`;
-      bar.append(fill);
+      bar.append(el('div', 'bar-fill'));
       const actions = el('div', 'actions');
       actions.append(
         button('Cancel', 'btn secondary', 'Stop checking. The texts checked so far are listed.', (ev) => {
@@ -958,7 +969,8 @@
           ask({ type: 'sftl:checkPageCancel' }, 3000).catch(() => {});
         })
       );
-      panel.append(bar, actions);
+      panel.append(el('div', 'muted progress'), bar, actions);
+      showProgress(panel, p);
       return panel;
     }
     if (p.phase === 'error') {
@@ -974,6 +986,7 @@
       el('div', 'muted', p.cancelled ? `Stopped: ${rows.length} of ${p.total} texts checked in ${p.seconds} s.` : `${rows.length} text${rows.length === 1 ? '' : 's'} checked in ${p.seconds} s.`)
     );
     if (p.overLimit) panel.append(el('div', 'muted', `The page shows ${p.found} texts: the first ${p.total} were checked.`));
+    if (p.cut) panel.append(el('div', 'warn', PAGE_CUT));
     // What the lookups could not read (issue #188): a text that is only there shows as "No match found".
     if (p.warnings?.length) panel.append(el('div', 'warn', NOT_ALL_READ), ...p.warnings.map((w) => el('div', 'warn', w)));
     const gaps = [

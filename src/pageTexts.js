@@ -78,9 +78,30 @@ globalThis.sftlPageTexts = (() => {
   }
 
   /**
+   * A table of records (issue #145): a grid, an SLDS table, or one with column or row headers. Its td cells are record
+   * data. Layout tables (Classic detail pages, Visualforce page headers) have none of that, and their cells are read.
+   */
+  function isDataTable(table) {
+    const role = table.getAttribute?.('role');
+    const cls = clsOf(table);
+    if (role === 'presentation' || role === 'none' || /\bdetailList\b/.test(cls)) return false;
+    if (role === 'grid' || role === 'treegrid' || /\bslds-table\b/.test(cls)) return true;
+    // Its own rows only, not those of a table inside it. A header over several columns titles a section.
+    const stack = [...(table.children || [])];
+    while (stack.length) {
+      const el = stack.pop();
+      if (el.tagName === 'THEAD') return true;
+      if (el.tagName === 'TH' && !(Number(el.getAttribute?.('colspan')) > 1)) return true;
+      if (el.tagName === 'TBODY' || el.tagName === 'TR') stack.push(...(el.children || []));
+    }
+    return false;
+  }
+
+  /**
    * Texts of one document (open shadow roots too), in page order, one per text (first wins).
    * Returns [{ text, kind, field, el }]: kind is button, tab, picklist value, section, header, label, text or
-   * value; field is 'Object.Field' for a record field's label or value.
+   * value; field is 'Object.Field' for a record field's label or value. The list's `cut` is true when the page was
+   * too large to read to its end (`max` texts or `maxNodes` elements).
    */
   function collect(doc, { isVisible = defaultVisible, max = 1000, maxNodes = 30000, skipId = 'sftl-panel-host' } = {}) {
     const out = [];
@@ -99,9 +120,14 @@ globalThis.sftlPageTexts = (() => {
       const role = el.getAttribute?.('role') || null;
       if (DATA_TAGS.test(tag) || DATA_CLASS.test(cls) || el.getAttribute?.('slot') === 'primaryField' || el.isContentEditable) continue;
       // Table data: Lightning grids (role gridcell / rowheader), Classic lists (tr.dataRow) and detail values (td.dataCol).
+      // Plain td cells of a table of records, too; a Classic label cell is not one.
+      if (tag === 'TD' && parent.dataTable && !/\blabelCol\b/.test(cls)) continue;
       if (role === 'gridcell' || role === 'rowheader' || (tag === 'TH' && el.getAttribute?.('scope') === 'row') || /\b(dataRow|dataCol|dataCell)\b/.test(cls) || isRecordLink(el)) continue;
       if (el.getAttribute?.('aria-hidden') === 'true') continue;
       const ctx = { ...parent };
+      if (tag === 'TABLE') ctx.dataTable = isDataTable(el);
+      // A td in the table head is a column header.
+      if (tag === 'THEAD') ctx.dataTable = false;
       const tsn = el.getAttribute?.('data-target-selection-name') || '';
       const fm = /^sfdc:RecordField\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)$/.exec(tsn);
       if (fm) ctx.field = fm[1];
@@ -124,6 +150,7 @@ globalThis.sftlPageTexts = (() => {
       const kids = [...(el.shadowRoot?.children || []), ...(el.children || [])];
       for (let i = kids.length - 1; i >= 0; i--) stack.push({ el: kids[i], ctx });
     }
+    out.cut = stack.length > 0;
     return out;
   }
 
