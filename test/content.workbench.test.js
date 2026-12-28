@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Auto-fill on the Translation Workbench Translate page (src/content.js fillWorkbench), run on the saved page: the
+// Auto-fill on the Translation Workbench Translate page (src/autofill.js fillWorkbench), run on the saved page: the
 // lists it picks, the row it marks and what its message says. The panel's "Go to translation" opens this page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

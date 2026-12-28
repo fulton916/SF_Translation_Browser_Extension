@@ -187,7 +187,7 @@ test('Pipeline Inspection: a Salesforce metric name stays Salesforce text; the n
 });
 
 // ---------- Forecast category tiles and Forecasts page columns (issue #137, checked live in a scratch org) ----------
-// A tile carries button[data-api-name] (content.js: hints.attrs), the same in every language and both rollups.
+// A tile carries button[data-api-name] (targetCapture.js: hints.attrs), the same in every language and both rollups.
 const tileHints = (api) => ({ ...kpi, attrs: { 'data-api-name': api } });
 const fcField = {
   name: 'ForecastCategoryName', label: 'Forecast Category', custom: false, type: 'picklist',

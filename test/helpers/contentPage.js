@@ -17,7 +17,7 @@ const manifest = JSON.parse(readFileSync(new URL('manifest.json', root), 'utf8')
 const scripts = manifest.content_scripts[0].js.map((file) => {
   const url = new URL(file, root);
   // In a function, so the script's `location` can be a stand-in. A file URL as its name: --experimental-test-coverage counts it.
-  return new vm.Script(`(function (location) {${readFileSync(url, 'utf8')}\n})`, { filename: url.href });
+  return { file, script: new vm.Script(`(function (location) {${readFileSync(url, 'utf8')}\n})`, { filename: url.href }) };
 });
 
 const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BODY|DD|DIV|DL|DT|FOOTER|FORM|H[1-6]|HEADER|LI|NAV|OL|P|SECTION|TABLE|TR|UL)$/;
@@ -121,9 +121,9 @@ function addClock(window) {
  * Opens `html` at `url` with the content scripts running.
  * replies: { 'sftl:pending': value | (msg) => value }, the background's answers; NO_REPLY never answers, an Error
  * becomes chrome.runtime.lastError. A message with no entry gets undefined, as from a listener that ignores it.
- * before(window): changes the page before the scripts load.
+ * before(window): changes the page before the scripts load. missing: files the first load leaves out.
  */
-export async function openPage({ url = 'https://test.lightning.force.com/lightning/page/home', html = '<body></body>', replies = {}, before } = {}) {
+export async function openPage({ url = 'https://test.lightning.force.com/lightning/page/home', html = '<body></body>', replies = {}, before, missing = [] } = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => errors.push(e));
@@ -156,7 +156,8 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
   window.chrome = { runtime };
   before?.(window);
   const context = dom.getInternalVMContext();
-  for (const s of scripts) s.runInContext(context)(location);
+  const inject = (left = []) => scripts.forEach((s) => left.includes(s.file) || s.script.runInContext(context)(location));
+  inject(missing);
 
   return {
     window,
@@ -166,6 +167,8 @@ export async function openPage({ url = 'https://test.lightning.force.com/lightni
     scrolled,
     went,
     errors,
+    /** Loads the scripts again into the same page, as background.js does for a tab it cannot reach. */
+    inject: () => inject(),
     /** What the scripts wrote to the test log: "level: message". */
     logs: () => sent.filter((m) => m.type === 'sftl:log').map((m) => `${m.level}: ${m.message}`),
     /** Auto-fill's message on the page, or null. */

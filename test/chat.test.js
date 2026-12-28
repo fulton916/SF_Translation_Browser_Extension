@@ -3,7 +3,7 @@
 
 // Chatbots and messaging (issue #140, scratch org checked live Dec 2026). The fixtures are the scratch org's
 // retrieve: a bot (5 dialogs), a messaging component (a title and 2 options) and the French Translations file cut
-// to those two. Page hints are what content.js sends for the real element paths.
+// to those two. Page hints are what targetCapture.js sends for the real element paths.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

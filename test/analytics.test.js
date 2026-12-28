@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // Reports, dashboards and report types (#138). The describes below have the shape of the dev org's Analytics REST
-// replies (checked live, Dec 2026) with made-up names and Ids. hints.analytics is what content.js analyticsTarget
+// replies (checked live, Dec 2026) with made-up names and Ids. hints.analytics is what targetCapture.js analyticsTarget
 // sends: the part its page marker names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

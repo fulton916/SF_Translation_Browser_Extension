@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Auto-fill after "Go to translation" outside the Translate page (src/content.js): custom labels, Rename Tabs and
+// Auto-fill after "Go to translation" outside the Translate page (src/autofill.js): custom labels, Rename Tabs and
 // Labels, a bot's Dialog Translations tab and a record's Translations tab. The pages are made up here from the
 // element names seen in the dev orgs; what is pending is what the lookup's own code builds (buildGotoUrl).
 import { test } from 'node:test';

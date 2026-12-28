@@ -578,7 +578,7 @@ export async function loadReportChat(session, codes, { pollMs } = {}) {
     bots.length || templates.length || blocks.length ? queryAll(session, 'SELECT Id, DeveloperName, ParentId FROM ConversationDefinitionDialog').catch(none) : [],
   ]);
   const chat = buildReportChat({ files, bots, versions, templates, blocks, dialogRows });
-  // A component's Id names it in Translation Workbench's list (content.js picks by Id, then by name).
+  // A component's Id names it in Translation Workbench's list (autofill.js picks by Id, then by name).
   const idOf = new Map(comps.map((c) => [c.fullName, c.id]));
   for (const c of chat.components) c.id = idOf.get(c.name) || null;
   return { ...chat, botsUnread };

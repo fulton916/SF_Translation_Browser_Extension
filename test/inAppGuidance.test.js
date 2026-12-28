@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // In-App Guidance prompts and walkthroughs (issue #139, dev org checked live Dec 2026). Page hints are what
-// content.js sends for the real element paths; names and Ids are made up.
+// targetCapture.js sends for the real element paths; names and Ids are made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { locate, detectAreas, needsOrgWideSearch, SOURCE } from '../src/locator.js';
@@ -41,7 +41,7 @@ const org = {
   customLabels: [{ Id: '101D00000000060', Name: 'Demo_Got_It', MasterLabel: 'Demo_Got_It', NamespacePrefix: null, Value: 'Got it', Language: 'en_US' }],
   prompts,
 };
-// The paths content.js walks (dev org): floating prompt h2.slds-popover_prompt__heading < … < section.slds-popover_prompt
+// The paths targetCapture.js walks (dev org): floating prompt h2.slds-popover_prompt__heading < … < section.slds-popover_prompt
 // < one-floating-panel-content; docked prompt h3.header < … < force-declarative-docked-content < … < div.slds-docked-composer.
 const floating = (promptPart, promptTitle = 'Gadget tip') => ({ tags: ['h2', 'div', 'one-floating-panel-content-layout', 'section', 'one-floating-panel-content'], auraClasses: ['uiPanel--floatingPanel'], prompt: 'floating', promptPart, promptTitle });
 const docked = (promptPart) => ({ tags: ['h3', 'div', 'force-declarative-docked-content', 'div'], auraClasses: ['forceFeatureDiscoveryDockedContent', 'forceDockingPanel--xlarge'], prompt: 'docked', promptPart, promptTitle: 'Docked help' });

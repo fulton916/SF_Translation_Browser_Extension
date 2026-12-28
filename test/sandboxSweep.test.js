@@ -218,7 +218,7 @@ test('SB-04: a FeedItem action (New Note) is a Salesforce standard action, not a
 
 test('SB-04 review: feed actions in the describe give no TW Action card (R-20, R-21)', () => {
   const withFeed = { ...contact, quickActions: [...contact.quickActions, { label: 'Post', name: 'FeedItem.TextPost', type: 'Post' }, { label: 'New Note', name: 'FeedItem.ContentNote', type: 'Create' }] };
-  // "Post" tab: content.js maps FeedItem.TextPostTab to this selection name.
+  // "Post" tab: targetCapture.js maps FeedItem.TextPostTab to this selection name.
   const post = locate({ text: 'Post', org: baseOrg, describes: [withFeed], hints: { selectionNames: ['sfdc:QuickAction.FeedItem.TextPost'] } }).results;
   assert.equal(post.length, 1);
   assert.equal(post[0].key, 'stdaction:FeedItem.TextPost');

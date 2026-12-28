@@ -95,7 +95,7 @@ export function withOwnNames(goto) {
   return { ...rest, rows: withPlainNames(rest.rows || [], own), ...(parents.length ? { parents: withPlainNames(parents, own) } : {}) };
 }
 
-/** Page to open plus what content.js should auto-fill there. Pure, so it is unit tested. */
+/** Page to open plus what autofill.js should auto-fill there. Pure, so it is unit tested. */
 export function buildGotoUrl(goto, lang, orgDefault) {
   if (goto.page === 'label') {
     // Same language as the label itself (e.g. English for an English label): that is the master
@@ -108,7 +108,7 @@ export function buildGotoUrl(goto, lang, orgDefault) {
   if (goto.page === 'rename') {
     const l = lang || orgDefault || 'en_US';
     // Standard objects open their Edit page directly. Custom objects only appear in a
-    // non-default language, so start from the list and let content.js click Edit.
+    // non-default language, so start from the list and let autofill.js click Edit.
     if (goto.object && !goto.custom) {
       // Object names: Step 1 marks the Singular or Plural input (bug: Plural was never marked).
       return {
@@ -125,7 +125,7 @@ export function buildGotoUrl(goto, lang, orgDefault) {
   if (goto.page === 'workbench' || goto.page === 'override') {
     return { path: goto.page === 'override' ? SETUP.override : SETUP.workbench, autofill: { ...withOwnNames(goto), page: 'workbench', lang: lang || null } };
   }
-  // A bot's text (#140): the dialog's Dialog Translations tab in the bot builder; content.js picks the language there.
+  // A bot's text (#140): the dialog's Dialog Translations tab in the bot builder; autofill.js picks the language there.
   if (goto.page === 'botTranslations') {
     const translation = (lang && goto.translations?.[lang]) || null;
     return { path: botTranslationsPath(goto), autofill: { page: 'botTranslations', kind: goto.kind || 'bot', lang: lang || null, rowIndex: goto.rowIndex, rowCount: goto.rowCount || null, rowType: goto.rowType, text: goto.text, translation, dialogId: goto.dialogId } };
@@ -398,7 +398,7 @@ export function detectAreas(hints = {}) {
     areas.add(hints.recordTitle ? 'recordTitle' : has(/^records-highlights-details-item$/) ? 'highlightsField' : 'highlights');
   }
   if (hints.helpIcon) areas.add('helpIcon');
-  // The error popup of a failed save (content.js hints.errorPopover): its heading is Salesforce's.
+  // The error popup of a failed save (targetCapture.js hints.errorPopover): its heading is Salesforce's.
   if (hints.errorPopover) areas.add(hints.errorPopover === 'header' ? 'errorPopoverHeader' : 'errorPopover');
   // Salesforce's own components on a record page (component ids seen live in an Account page DOM).
   const comps = [...(hints.componentIds || []), ...(hints.sfComponents || [])];
@@ -429,7 +429,7 @@ export function detectAreas(hints = {}) {
   // Path parts by page marker, so they are found in every language (dev org, checked live Nov 2026):
   // - the step button (Mark Stage as Complete, Mark as Current Stage, Select Closed Stage):
   //   span < button.slds-path__mark-complete < div < div[data-aura-class=runtime_sales_pathassistantPathAssistantHeader];
-  // - the generic last step: span < a < li[data-target-selection-name=closedPathTab] (content.js keeps it in componentIds);
+  // - the generic last step: span < a < li[data-target-selection-name=closedPathTab] (targetCapture.js keeps it in componentIds);
   // - the headings "Key Fields" and "Guidance for Success": an h2 in …PathAssistantFields / …PathAssistantInfo,
   //   outside the guidance text (div.uiOutputRichText).
   // A path with no path assistant marker (lightning-path, an LWC) is 'pathNoMarker': English words only there.
@@ -455,7 +455,7 @@ export function detectAreas(hints = {}) {
     areas.add('calendar');
     if (aura.includes('calendarListItem')) areas.add('calendarList');
     // My Events is Salesforce's own calendar: its checkbox is input#calendarToggle-03A0000000000000001 in every
-    // org and language (dev org, checked live). content.js sends that Id as hints.calendarId.
+    // org and language (dev org, checked live). targetCapture.js sends that Id as hints.calendarId.
     if (areas.has('calendarList') && hints.calendarId === MY_EVENTS_CALENDAR_ID) areas.add('calendarOwn');
   }
   // Pipeline Inspection (/lightning/o/Opportunity/pipelineInspection, checked live Nov 2026): Salesforce's own
@@ -478,7 +478,7 @@ export function detectAreas(hints = {}) {
   // cumulative ones (Commit Forecast…) are Salesforce text, custom columns are ForecastingColumnDefinition names.
   if (aura.some((a) => /^runtime_sales_forecasting/.test(a)) || has(/^runtime_sales_forecasting-/)) {
     areas.add('forecasts');
-    // content.js keeps the first class of each data-aura-class: the grid is table[forceVirtualTreeGrid] inside
+    // targetCapture.js keeps the first class of each data-aura-class: the grid is table[forceVirtualTreeGrid] inside
     // div[uiScroller runtime_sales_forecastingForecastingTreeView].
     if (has(/^th$/) && aura.some((a) => a === 'forceVirtualTreeGrid' || a === 'runtime_sales_forecastingForecastingTreeView')) areas.add('forecastColumn');
   }
@@ -487,7 +487,7 @@ export function detectAreas(hints = {}) {
   // item's panel title is h2.panelTitle < div[oneUtilityBarPanel]. Item labels are set in App Manager → Utility Items.
   // Only the label: the item's button, or the open panel's own title (not the records listed in the panel).
   // The open panel is outside the item's component (dev org, checked live: h2.panelTitle < … < div[oneUtilityBarPanel]
-  // < div[oneUtilityBarContainer]); content.js sends the component inside the panel as hints.utilityPanelComponent
+  // < div[oneUtilityBarContainer]); targetCapture.js sends the component inside the panel as hints.utilityPanelComponent
   // (To Do List: div[data-aura-class=runtime_sales_todo_listUnifiedToDoListAuraWrapper]).
   if (utilityLabel) {
     areas.add('utilityBar');
@@ -496,11 +496,11 @@ export function detectAreas(hints = {}) {
   // File upload area of the Files related list (checked live): "Upload Files" / "Or drop files" are a span <
   // label < lightning-primitive-file-droppable-zone < lightning-input < div[forceContentFileDroppableZone].
   if (aura.includes('forceContentFileDroppableZone') || has(/^lightning-primitive-file-droppable-zone$/)) areas.add('fileUpload');
-  // In-App Guidance (dev org, Dec 2026, issue #139): content.js sends hints.prompt ('floating': a floating prompt or
+  // In-App Guidance (dev org, Dec 2026, issue #139): targetCapture.js sends hints.prompt ('floating': a floating prompt or
   // walkthrough step, one-floating-panel-content > section.slds-popover_prompt; 'docked': a docked prompt,
   // force-declarative-docked-content in div.slds-docked-composer) and hints.promptPart (which text of it).
   if (hints.prompt === 'floating' || hints.prompt === 'docked') areas.add('inAppGuidance');
-  // Chatbots and messaging (issue #140): content.js sends hints.chat ('bot': the Einstein Bot Builder;
+  // Chatbots and messaging (issue #140): targetCapture.js sends hints.chat ('bot': the Einstein Bot Builder;
   // 'messagingComponent': a messaging component's page; 'conversation': the agent's conversation panel).
   if (hints.chat === 'bot') areas.add('chatbot');
   if (hints.chat === 'messagingComponent') areas.add('messagingComponent');
@@ -1131,7 +1131,7 @@ function dataResult(org, dt, f, confidence, row) {
   };
 }
 
-/** A value shown in a record field (content.js hints.fieldPart === 'value') that is not a picklist value. */
+/** A value shown in a record field (targetCapture.js hints.fieldPart === 'value') that is not a picklist value. */
 function recordValueResult(d, f) {
   const base = { key: `value:${d.name}.${f.name}`, source: SOURCE.NOT_TRANSLATABLE, confidence: 'confirmed', url: SETUP.objectFields(d.name), copy: `${d.name}.${f.name}`, notes: [] };
   if (f.name === 'CurrencyIsoCode') {
@@ -2403,7 +2403,7 @@ function pipelineMetricResult(org, m) {
 }
 
 /**
- * The forecast category tile a lookup was on, from its page marker: button[data-api-name] (content.js keeps it in
+ * The forecast category tile a lookup was on, from its page marker: button[data-api-name] (targetCapture.js keeps it in
  * hints.attrs), the same in every language and in both rollups (scratch org, Dec 2026): Total_Pipeline, Closed,
  * Commit, Best_Case, Open_Pipeline, Closed_Lost; pipeline change tiles are ChangeMovedIn, ChangeNew…
  * Returns { change: true }, { metric } (a PIPELINE_METRICS key) or null (no marker, or one not known).
@@ -3170,7 +3170,7 @@ function addExplanationResults(org, text, results, add) {
 
 // ---------- In-App Guidance (issue #139) ----------
 
-// The parts of a prompt content.js tells apart (hints.promptPart), the PromptVersion field each shows and its
+// The parts of a prompt targetCapture.js tells apart (hints.promptPart), the PromptVersion field each shows and its
 // Aspect on Translation Workbench → Prompt Version (dev org, Dec 2026). With an Aspect chosen, a row shows that
 // text itself (the title, the body…), and the row's Id is the PromptVersion Id.
 // `tag`: the text's tag in the Translations file, which the panel's Edit saves (issue #15).
@@ -3322,7 +3322,7 @@ function addPromptResults(org, needle, hints, results, add) {
 }
 
 // ---------- chatbots and messaging (issue #140) ----------
-// content.js (chatHints) names the page and the part: the Einstein Bot Builder (a dialog name, a message, the
+// targetCapture.js (chatHints) names the page and the part: the Einstein Bot Builder (a dialog name, a message, the
 // builder's own text), a messaging component's page, or the agent's conversation. background.js reads the bot
 // (chatApi loadBot) into org.bot and the messaging components (loadMessagingComponents) into org.messagingComponents.
 // Bot text is translated in the bot builder itself; Translation Workbench has no bot component (scratch org with
@@ -3453,7 +3453,7 @@ function botTextResult(org, bot, { d, part, index, message, language }, confiden
       `Find the row: ${row}${tabRow ? ` (row ${tabRow} of ${1 + d.rows.length})` : part === 'message' && d.messages.length > 1 ? ` (message ${index} of ${d.messages.length})` : ''}, "${truncate(shown, 60)}"`,
     ],
     url: botTranslationsPath(where),
-    // The rows have no text of their own in the primary language: content.js finds the row by its place.
+    // The rows have no text of their own in the primary language: autofill.js finds the row by its place.
     // rowCount: the rows the tab has for the dialog as saved; translations: this row's text in each language, to find
     // the row by it when the tab shows another number of rows.
     goto: botTextGoto(bot, d, part, message, index),
@@ -4155,7 +4155,7 @@ function addHelpIconResults(org, describes, confirmedFields, results, add, hints
     return { d, f: d?.fields?.find((x) => x.name === n) };
   };
   const fields = confirmedFields.map((cf) => fieldOf(...cf.split('.'))).filter((x) => x.f);
-  // No field in the path: content.js sends the help text itself as the text (the icon button's
+  // No field in the path: targetCapture.js sends the help text itself as the text (the icon button's
   // aria-description, in the language you view) and the label shown beside the icon as hints.helpLabel.
   // Describes hold both in that language. Older content.js sent the label as the text.
   const withHelp = describes.flatMap((d) => (d.fields || []).filter((f) => f.inlineHelpText).map((f) => ({ d, f })));
@@ -4211,7 +4211,7 @@ function addRecordValueResults(org, d, f, results, add) {
 /**
  * @param {object} input
  * @param {string} input.text   selected or clicked text
- * @param {object} input.hints  page metadata collected by content.js
+ * @param {object} input.hints  page metadata collected by targetCapture.js
  * @param {object} input.org    org-wide data (labels, objects, tabs, apps, validation rules, languages)
  * @param {object[]} input.describes  sObject describes for context objects (with quickActions)
  */
@@ -4669,7 +4669,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
 }
 
 // ---------- reports, dashboards and report types (#138) ----------
-// content.js (analyticsTarget) names the clicked part by its page marker; background.js reads the report or dashboard
+// targetCapture.js (analyticsTarget) names the clicked part by its page marker; background.js reads the report or dashboard
 // describe (master text, analyticsApi.js) into org.analytics. Each part is its own Translation Workbench component.
 
 const ANALYTICS_WHY = 'report and dashboard texts are translated in Translation Workbench, not with custom labels.';

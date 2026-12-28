@@ -197,7 +197,7 @@ test('A-15: a page with custom component identifiers is read; a {!$Label} tab ti
   });
   const FLEXI = 'forcegenerated-flexipage_demo_gadget_record_page_demo_gadget__c__view_js___lmt___1';
   const s = { host: 'devorg-test.my.salesforce.com', sid: 's' };
-  // Nearest first, as content.js lists them: an identifier the page metadata does not know (a custom
+  // Nearest first, as targetCapture.js lists them: an identifier the page metadata does not know (a custom
   // component's inner element), the tab's page element, then its tab set.
   const pc = await loadNearestFlexiPageComponent(s, FLEXI, ['demo_inner_widget', 'demo_tab_greetingTab', 'demo_tabset'], ['Demo_Gadget__c']);
   assert.deepEqual([pc.id, pc.component, pc.label], ['demo_tab_greeting', 'flexipage:tab', '{!$Label.Demo_Greeting}']);

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// What a lookup gets from the element right-clicked (src/content.js describeTarget): its text and the page markers that
-// say which field, list, dialog, report or bot it belongs to. The markup is cut down from the pages named in content.js.
+// What a lookup gets from the element right-clicked (src/targetCapture.js describeTarget): its text and the page markers that
+// say which field, list, dialog, report or bot it belongs to. The markup is cut down from the pages named in targetCapture.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from './helpers/contentPage.js';
@@ -152,6 +152,26 @@ test('Alt+Shift+T looks up the element under the pointer, but not the panel itse
   over(page.panel().querySelector('.title'));
   press();
   assert.equal(page.sentOf('sftl:shortcut').length, 1);
+  page.close();
+});
+
+test('the scripts loaded again into a page that has them: one shortcut message, and the right-click is kept', async () => {
+  const page = await openPage({ url: RECORD, html: FIELD });
+  const { window } = page;
+  assert.equal(page.rightClick($(page, 'label')).text, 'Paint Color');
+  page.inject();
+  assert.equal(page.receive({ type: 'sftl:getTarget' }).text, 'Paint Color');
+  $(page, 'label').dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, composed: true }));
+  window.document.body.dispatchEvent(new window.KeyboardEvent('keydown', { code: 'KeyT', altKey: true, shiftKey: true, bubbles: true }));
+  assert.equal(page.sentOf('sftl:shortcut').length, 1);
+  page.close();
+});
+
+test('a page that got an older list of files works once every file is loaded', async () => {
+  const page = await openPage({ url: RECORD, html: FIELD, missing: ['src/pageTools.js', 'src/targetCapture.js', 'src/autofill.js'] });
+  assert.equal(page.receive({ type: 'sftl:getTarget' }), undefined);
+  page.inject();
+  assert.equal(page.rightClick($(page, 'label')).text, 'Paint Color');
   page.close();
 });
 
