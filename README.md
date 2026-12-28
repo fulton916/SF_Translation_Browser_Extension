@@ -79,7 +79,8 @@ Log in to Salesforce. Your user needs:
 - **View All Data**: for the report to find custom fields on standard objects.
 
 When a source can't be read, the panel and the report name the permission it needs. Each was tested on a Developer
-Edition org by giving a Minimum Access user one permission at a time (December 2026).
+Edition org by giving a Minimum Access user one permission at a time (December 2026); Timeline names and Pipeline
+Inspection metric names, which that edition lacks, on a Health Cloud org.
 - Salesforce gives the same answer for a feature the org does not have and one your user can't use. With Modify
   Metadata, the extension asks which features the org has, and says nothing about one it does not have. Without it, the
   note says "or this org does not have the feature".
