@@ -8,6 +8,7 @@ const needs = (permission) => `this needs the ${permission} permission.`;
 export const READ_MESSAGES = {
   metadata: 'this needs the Modify Metadata Through Metadata API Functions permission (or Modify All Data).',
   setupOrFeature: 'this needs the View Setup and Configuration permission, or this org does not have the feature.',
+  customizeOrFeature: 'this needs the Customize Application permission, or this org does not have the feature.',
   noAccess: 'your Salesforce user has no access to it.',
   notInOrg: 'your Salesforce user cannot see it, or this org does not have it.',
   unreachable: 'Salesforce could not be reached. Check your connection and try again in a minute.',
@@ -26,9 +27,14 @@ const VIEW_SETUP = new Set([
   'CustomTab', 'CustomApplication', 'Layout', 'FieldSet', 'GlobalValueSet', 'QuickActionDefinition', 'ValidationRule', 'ExternalString', 'ExternalStringLocalization',
   'FlexiPage', 'LocalizedValue', 'StandardValueSet', 'WorkflowTask', 'RecordType', 'ProfileLayout',
   'PermissionSetAssignment', 'ObjectPermissions', 'FieldPermissions', 'PermissionSetTabSetting', 'Organization',
+  // Read only after Prompt, which every user reads: the org has In-App Guidance (issue #139).
+  'PromptVersion', 'PromptVersionLocalization',
 ]);
 // Salesforce answers the same when the org does not have the feature, so the note names both causes.
-const VIEW_SETUP_OR_FEATURE = new Set(['BotDefinition', 'BotVersion', 'ConversationDefinitionDialog', 'PromptVersion']);
+const VIEW_SETUP_OR_FEATURE = new Set(['BotDefinition', 'BotVersion', 'ConversationDefinitionDialog', 'ForecastingColumnDefinition', 'TimelineObjectDefinition']);
+// Product specification types, identity verification fields and explanation templates are not named above: View Setup
+// does not show them, and the permission that does comes with a feature's license (Health Cloud org, Dec 2026).
+const CUSTOMIZE_OR_FEATURE = new Set(['PipelineInspMetricConfig']);
 
 /**
  * Salesforce refuses this user every Metadata API call: "INSUFFICIENT_ACCESS: use of the Metadata API requires a user
@@ -45,6 +51,7 @@ export function plainReadError(e) {
   if (object && OBJECT_PERMISSION[object]) return needs(OBJECT_PERMISSION[object]);
   if (object && VIEW_SETUP.has(object)) return needs('View Setup and Configuration');
   if (object && VIEW_SETUP_OR_FEATURE.has(object)) return READ_MESSAGES.setupOrFeature;
+  if (object && CUSTOMIZE_OR_FEATURE.has(object)) return READ_MESSAGES.customizeOrFeature;
   if (object || code === 'INVALID_TYPE') return READ_MESSAGES.notInOrg;
   if (/^INSUFFICIENT_ACCESS/.test(code) || /^INSUFFICIENT_ACCESS/.test(message)) return READ_MESSAGES.noAccess;
   // Chrome's words for a call that got no answer.

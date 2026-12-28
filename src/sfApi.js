@@ -757,21 +757,55 @@ export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
   }).then((rows) => (rows[0] ? { app: appEntry.app, page: rows[0].MasterLabel || rows[0].DeveloperName, current: appEntry.current, items: utilityItems(rows[0]) } : null));
 }
 
+// Salesforce answers "sObject type 'X' is not supported" both when the org does not have the object and when this user
+// cannot read it (issue #139).
+const hiddenObject = (e) => /not supported|INVALID_TYPE/i.test(e?.message || '');
+
+// For translations of records that were read: a user who reads the records reads these too, so they are absent because
+// Translation Workbench is off (Developer Edition org, Dec 2026): there are none.
+const noTranslations = (e) => {
+  if (hiddenObject(e)) return [];
+  throw e;
+};
+
+/**
+ * A feature's list, read once per org and kept 5 minutes. `load(none)` puts `.catch(none)` on the query of the
+ * feature's own records: when they are hidden, it gives an empty list only if describeMetadata leaves `type` out, so
+ * the org does not have the feature. When the org has it, or this user may not ask (no Modify Metadata), the read fails
+ * and the caller's note says why. That refusal is kept as long as a list.
+ */
+function featureList(cache, session, refresh, type, load) {
+  const none = async (e) => {
+    if (!hiddenObject(e)) throw e;
+    const types = await metadataTypes(session).catch((failed) => {
+      if (isMetadataRefusal(failed)) return null;
+      throw failed;
+    });
+    if (types?.size && !types.has(type)) return [];
+    throw e;
+  };
+  return cached(cache, session.host, refresh, () =>
+    load(none).catch((e) => {
+      if (hiddenObject(e)) return { refused: e };
+      throw e;
+    })
+  ).then((list) => {
+    if (list.refused) throw list.refused;
+    return list;
+  });
+}
+
 const metricCache = hostCache();
 
 /**
  * Pipeline Inspection metric names an admin set (Pipeline Inspection Setup → Define How Metrics Are Grouped): one PipelineInspMetricConfig
  * row per renamed metric, MasterLabel = the name on the tile, Metric = which tile (OpenPipeline, ClosedWon…).
  * Checked live: REST and Tooling both answer. An org without Pipeline Inspection has no such
- * object (dev org: "not supported"): that is an empty list, not an error.
+ * object (dev org: "not supported"): that is an empty list (featureList).
  */
 export function loadPipelineMetrics(session, { refresh = false } = {}) {
-  return cached(metricCache, session.host, refresh, () =>
-    queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Language, Metric FROM PipelineInspMetricConfig').catch((e) => {
-      if (e?.status === 401) throw e;
-      if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-      throw e;
-    })
+  return featureList(metricCache, session, refresh, 'PipelineInspMetricConfig', (none) =>
+    queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Language, Metric FROM PipelineInspMetricConfig').catch(none)
   );
 }
 
@@ -835,18 +869,13 @@ const forecastColumnCache = hostCache();
  * Custom columns of the Forecasts page (Setup → Forecasts Settings → a forecast type → Manage Custom Columns):
  * ForecastingColumnDefinition { Id, DeveloperName, MasterLabel } with `translations` [{ Language, Value }] from
  * ForecastingColumnDefinitionLocalization (Translation Workbench → Forecasting Column Definition). Both answer
- * over REST (scratch org, Dec 2026). An org without forecasts has no such object: an empty list.
+ * over REST (scratch org, Dec 2026). An org without forecasts has no such object: an empty list (featureList).
  */
 export function loadForecastColumns(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(forecastColumnCache, session.host, refresh, async () => {
+  return featureList(forecastColumnCache, session, refresh, 'ForecastingType', async (none) => {
     const columns = await queryAll(session, 'SELECT Id, DeveloperName, MasterLabel FROM ForecastingColumnDefinition').catch(none);
     if (!columns.length) return [];
-    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ForecastingColumnDefinitionLocalization').catch(none);
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ForecastingColumnDefinitionLocalization').catch(noTranslations);
     return columns.map((c) => ({ ...c, translations: local.filter((l) => l.ParentId === c.Id).map((l) => ({ Language: l.Language, Value: l.Value })) }));
   });
 }
@@ -865,16 +894,10 @@ const timelineCache = hostCache();
 /**
  * The Industries Timeline setups (Setup → Timeline) with every translation of their names (Translation Workbench →
  * Timeline Object Definition). REST answers (Health Cloud org, Dec 2026, issue #31). An org without an Industries
- * cloud has no such object (Developer Edition: not in the object list), and a user who cannot see it gets the same
- * answer: an empty list.
+ * cloud has no such object (Developer Edition: not in the object list): an empty list (featureList).
  */
 export function loadTimelines(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(timelineCache, session.host, refresh, async () => {
+  return featureList(timelineCache, session, refresh, 'TimelineObjectDefinition', async (none) => {
     const definitions = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, BaseObject, IsActive, NamespacePrefix FROM TimelineObjectDefinition').catch(none));
     if (!definitions.length) return [];
     // Setups read but their translations refused: an error (the caller warns), not every name untranslated.
@@ -898,15 +921,10 @@ const specTypeCache = hostCache();
  * The product specification types (Product Catalog Management, Setup → Product Specification Type) with every
  * translation of their names (Translation Workbench → Product Specification Type), issue #27. REST answers (Health
  * Cloud org, Dec 2026). An org without Product Catalog Management has no such object (Developer Edition: "not
- * supported"): an empty list.
+ * supported"): an empty list (featureList).
  */
 export function loadSpecTypes(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(specTypeCache, session.host, refresh, async () => {
+  return featureList(specTypeCache, session, refresh, 'ProductSpecificationType', async (none) => {
     const types = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM ProductSpecificationType').catch(none));
     if (!types.length) return [];
     // Types read but their translations refused: an error (the caller warns), not every name untranslated.
@@ -941,15 +959,10 @@ const verificationCache = hostCache();
  * The fields of the org's identity verification processes (Setup → Identity Verification; Industries clouds) with
  * every translation of their Custom Field Labels (Translation Workbench → Identity Verification Process Custom Field
  * Label). REST answers (Health Cloud org, Dec 2026, issue #26). An org without the feature has no such object: an
- * empty list, as for Timeline setups.
+ * empty list (featureList).
  */
 export function loadVerificationFields(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(verificationCache, session.host, refresh, async () => {
+  return featureList(verificationCache, session, refresh, 'IdentityVerificationProcDef', async (none) => {
     const fields = await asOwn(session, queryAll(
       session,
       'SELECT Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldName, FieldType, IsActive, NamespacePrefix, IdentityVerificationProcDtl.MasterLabel, IdentityVerificationProcDtl.ObjectName, IdentityVerificationProcDtl.IdentityVerificationProcDef.MasterLabel FROM IdentityVerificationProcFld'
@@ -976,16 +989,11 @@ const explanationCache = hostCache();
 /**
  * The Decision Explainer message templates (Setup → Explainability Message Template, issue #25) with every
  * translation of their messages (Translation Workbench → Explainability Message Template). REST answers (Health
- * Cloud org, Dec 2026). An org without Business Rules Engine has no such object (Developer Edition: INVALID_TYPE),
- * and a user who cannot see it gets the same answer: an empty list.
+ * Cloud org, Dec 2026). An org without Business Rules Engine has no such object (Developer Edition: INVALID_TYPE):
+ * an empty list (featureList).
  */
 export function loadExplanationTemplates(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(explanationCache, session.host, refresh, async () => {
+  return featureList(explanationCache, session, refresh, 'ExplainabilityMsgTemplate', async (none) => {
     const templates = await asOwn(session, queryAll(
       session,
       'SELECT Id, DeveloperName, MasterLabel, Message, ResultType, ExpressionSetStepType, EmtUsageType, IsDefault, NamespacePrefix FROM ExplainabilityMsgTemplate'
@@ -1026,24 +1034,19 @@ const PV_FIELDS = 'MasterLabel, Title, Header, Body, ActionButtonLabel, DismissB
  * The org's own In-App Guidance prompts and walkthroughs (Setup → In-App Guidance), with every translation
  * (Translation Workbench → Prompt Version). REST answers (dev org, Dec 2026, issue #139); the prompts Salesforce
  * ships (standard__…) are not returned. A walkthrough has one PromptVersion per step (StepNumber 1, 2…). An org
- * without In-App Guidance has no such object: an empty list.
+ * without In-App Guidance has no such object: an empty list (featureList). Every user reads Prompt; PromptVersion
+ * needs View Setup and Configuration (dev org, a Minimum Access user), so a refusal of it is not "no prompts".
  */
 export function loadPrompts(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(promptCache, session.host, refresh, async () => {
+  return featureList(promptCache, session, refresh, 'Prompt', async (none) => {
     const prompts = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM Prompt').catch(none), 'DeveloperName');
     if (!prompts.length) return [];
     const [versions, local] = await Promise.all([
       // MasterLabel names the version for the panel's Edit (issue #15). An org that refuses the column still gets its
       // prompts: the card then names the version by the prompt's label.
       queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS} FROM PromptVersion`)
-        .catch((e) => (/INVALID_FIELD/.test(`${e?.code || ''} ${e?.message || ''}`) ? queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS.replace('MasterLabel, ', '')} FROM PromptVersion`) : Promise.reject(e)))
-        .catch(none),
-      queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(none),
+        .catch((e) => (/INVALID_FIELD/.test(`${e?.code || ''} ${e?.message || ''}`) ? queryAll(session, `SELECT Id, ParentId, ${PV_FIELDS.replace('MasterLabel, ', '')} FROM PromptVersion`) : Promise.reject(e))),
+      queryAll(session, 'SELECT ParentId, Language, Value FROM PromptVersionLocalization').catch(noTranslations),
     ]);
     return groupPrompts(prompts, versions, local);
   });

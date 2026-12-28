@@ -9,6 +9,7 @@ import { locate, detectAreas, pageLinkText, SOURCE } from '../src/locator.js';
 import { groupVerificationFields, loadVerificationFields } from '../src/sfApi.js';
 import { ITEM_TYPE, ITEM_TYPES, summarize, verificationItems } from '../src/report.js';
 import { itemScope } from '../src/accessScope.js';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 
 const fld = (Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldType, translations = [], extra = {}) => ({
   Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldType, FieldName: 'X', IsActive: true, NamespacePrefix: null,
@@ -130,7 +131,7 @@ test('#26: groupVerificationFields and loadVerificationFields; an org without th
   globalThis.fetch = async (u) => (urls.push(u), { ok: true, json: async () => ({ done: true, records: [{ Id: 'F1', MasterLabel: 'A', CustomFieldLabel: null }] }) });
   assert.equal((await loadVerificationFields({ host: 'iv-nolabels.my.salesforce.com', sid: 's' }))[0].translations.length, 0);
   assert.equal(urls.length, 1);
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'IdentityVerificationProcFld\' is not supported.","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('sObject type \'IdentityVerificationProcFld\' is not supported.');
   assert.deepEqual(await loadVerificationFields({ host: 'iv-none.my.salesforce.com', sid: 's' }), []);
   // Fields read, translations refused: an error, not every label untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')

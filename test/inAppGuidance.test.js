@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { locate, detectAreas, needsOrgWideSearch, SOURCE } from '../src/locator.js';
 import { groupPrompts, loadPrompts } from '../src/sfApi.js';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 
 const version = (Id, ParentId, fields, translations = []) => ({ Id, ParentId, Title: null, Header: null, Body: null, ActionButtonLabel: null, DismissButtonLabel: null, StepNumber: null, ...fields, translations });
 const prompts = [
@@ -234,7 +235,7 @@ test('groupPrompts and loadPrompts: versions and translations under their prompt
   const loaded = await loadPrompts({ host: 'iag.my.salesforce.com', sid: 's' });
   assert.equal(loaded[0].versions[0].translations[0].Value, 'Tf');
   assert.equal(urls.length, 3);
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'Prompt\' is not supported.","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('sObject type \'Prompt\' is not supported.');
   assert.deepEqual(await loadPrompts({ host: 'iag-none.my.salesforce.com', sid: 's' }), []);
 });
 

@@ -9,6 +9,7 @@ import { locate, isSpecTypeSetupPage, SOURCE } from '../src/locator.js';
 import { groupSpecTypes, loadSpecTypes } from '../src/sfApi.js';
 import { ITEM_TYPE, ITEM_TYPES, summarize, specTypeItems } from '../src/report.js';
 import { itemScope } from '../src/accessScope.js';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 
 const st = (Id, DeveloperName, MasterLabel, translations = [], extra = {}) => ({ Id, DeveloperName, MasterLabel, NamespacePrefix: null, translations, ...extra });
 const specTypes = [
@@ -111,7 +112,7 @@ test('#27: groupSpecTypes and loadSpecTypes; an org without Product Catalog Mana
   // Kept 5 minutes: no second read.
   await loadSpecTypes({ host: 'st.my.salesforce.com', sid: 's' });
   assert.equal(urls.length, 2);
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'ProductSpecificationType\' is not supported.","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('sObject type \'ProductSpecificationType\' is not supported.');
   assert.deepEqual(await loadSpecTypes({ host: 'st-none.my.salesforce.com', sid: 's' }), []);
   // Types read, translations refused: an error, not every name untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')

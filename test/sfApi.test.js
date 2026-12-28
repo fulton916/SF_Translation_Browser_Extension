@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { matchingLabelIds, locate } from '../src/locator.js';
 import { languageGap, rowFor } from '../src/pageCheck.js';
 import { soqlLike, loadLabelTranslations, LABEL_ROWS_MAX, LABEL_IDS_MAX, CHECK_LABEL_LIMITS, stripAttributes, loadFlexiPageComponent, loadOrgData, utilityItems, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, parsePipelineMetricTranslations, loadPipelineMetricTranslations, translationsTabIds, loadTranslationsTabIds, tabObject, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches, queryAll } from '../src/sfApi.js';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 
 test('soqlLike escapes quotes, backslash, % and _', () => {
   assert.equal(soqlLike(String.raw`it's 50%_x\y`), String.raw`it\'s 50\%\_x\\y`);
@@ -176,7 +177,7 @@ test('loadUtilityApps puts the current app first; loadUtilityBar reads a package
 });
 
 test('loadPipelineMetrics: an org without Pipeline Inspection has no metric names, not an error', async () => {
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => JSON.stringify([{ message: "sObject type 'PipelineInspMetricConfig' is not supported.", errorCode: 'INVALID_TYPE' }]) });
+  globalThis.fetch = hiddenOrg("sObject type 'PipelineInspMetricConfig' is not supported.");
   assert.deepEqual(await loadPipelineMetrics({ host: 'nopipeline.example.com', sid: 's' }), []);
   const urls = [];
   globalThis.fetch = async (u) => (urls.push(decodeURIComponent(u)), { ok: true, json: async () => ({ done: true, records: [{ Id: '0ZZ000000000001', MasterLabel: 'Example Open Deals', Metric: 'OpenPipeline' }] }) });
