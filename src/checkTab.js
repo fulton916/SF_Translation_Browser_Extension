@@ -5,6 +5,7 @@
 // check background.js kept and reads nothing from the org. "Go to translation" runs in background.js, as the panel's does.
 import './panelText.js';
 import './gotoAccess.js';
+import { bindSeparator } from './csvSeparator.js';
 import { checkCsv, filterRows, kindText, loadCheck, placeText, rowPage, sortRows } from './checkView.js';
 import { orgOrigin } from './hosts.js';
 
@@ -173,7 +174,7 @@ async function goTo(card, b, box) {
 /** The rows that match the filter, as a CSV file (saved by the browser; nothing is sent anywhere). */
 function exportCsv() {
   const rows = shownRows();
-  const csv = checkCsv(rows, { pageOf: (r) => rowPage(r, origin, $('lang').value, orgDefault) });
+  const csv = checkCsv(rows, { pageOf: (r) => rowPage(r, origin, $('lang').value, orgDefault), separator: $('csv-sep').value });
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const a = el('a');
   a.href = url;
@@ -233,6 +234,7 @@ if (!check || !origin) {
   });
   $('search').addEventListener('input', drawRows);
   $('csv').addEventListener('click', exportCsv);
+  bindSeparator($('csv-sep'));
   $('back').addEventListener('click', backToPage);
   for (const b of document.querySelectorAll('th button.sort')) {
     b.addEventListener('click', () => {

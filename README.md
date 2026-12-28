@@ -262,7 +262,10 @@ editor below); over it, Save is off and the row names the limit. A save that fai
 standard fields the org has not renamed have **Go to translation** only. Running the report itself changes nothing in the org.
 
 **Import CSV (many translations at once):** click **Export CSV**, fill in the **Translation** column (in Excel: save as
-"CSV UTF-8"; plain "CSV" and files with `;` between cells also work), then click **Import CSV** next to it. The file is read
+"CSV UTF-8"; plain "CSV" and files with `;` between cells also work), then click **Import CSV** next to it.
+The list next to **Export CSV** picks what goes between the columns: a comma, or a semicolon for Excel set to French,
+German, Polish and other regions, where a comma file opens in one column. It starts from your browser's language and
+keeps your pick. If a file opens in one column, pick the other one and export again. The file is read
 on this computer only. Each row with a translation is matched to a report row by language code, type, object and API name,
 and a preview lists them, 500 at a time (**Show more** adds the next 500; the counts are for the whole file), before anything is saved: **New**, **Changed** (the old text struck through), **Same**, and
 **Skipped** with the reason (no matching row, a language not in this run, the master text changed since the export, over the
@@ -317,7 +320,7 @@ every frame it runs in (Lightning pages, Classic Setup pages in their frame, flo
    last, or, before you pick one, the language you view. **Details** shows the whole card.
    A **No match found** row names the closest text in the org instead; its buttons are in **Details**.
 4. **Open in new tab** shows the same list in a full-width tab for long lists: click a status to see only those texts,
-   filter by any word, sort by a column, and save the rows you see with **Export CSV**. It is a copy of that check: reload
+   filter by any word, sort by a column, and save the rows you see with **Export CSV** (with the same comma or semicolon list). It is a copy of that check: reload
    the tab as often as you like, and check the page again for a new list. The newest 5 lists are kept until the browser closes.
 5. **Check again** reads every text anew. Results are kept 5 minutes otherwise, by text and page (every record of an
    object shares them), and forgotten when you save a translation in the panel.
@@ -752,6 +755,7 @@ by hand on live Salesforce pages. Record what you test in an issue.
 | `src/pageCheck.js` | Check this page: one list from every frame, lookups a few at a time, cache, row status and order (unit tested) |
 | `src/panelText.js` | Status names, languages and other words the panel and the Check this page tab share (unit tested) |
 | `src/gotoAccess.js` | Whether this user can use the screen Go to translation opens, and the access to ask for (unit tested) |
+| `src/csvSeparator.js` | Export CSV: comma or semicolon, by the browser's language until picked (unit tested) |
 | `src/checkView.js` | Check this page in a new tab: keeps the finished check; filter, sort and CSV (unit tested) |
 | `src/check.html`, `src/checkTab.js` | Check this page in a new tab: the page itself |
 | `src/waitUntil.js` | Auto-fill retry: searches again until the Translate page's tree has loaded (unit tested) |
