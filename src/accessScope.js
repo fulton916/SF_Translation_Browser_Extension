@@ -29,7 +29,7 @@ const VISIBLE_TABS = new Set(['DefaultOn', 'DefaultOff', 'Visible', 'Available']
 // Activities have no object permissions; their fields are set on Task and on Event.
 const ACTIVITY = { Activity: ['Task', 'Event'] };
 const LAYOUT_BATCH = 10; // readMetadata reads at most 10 names per call
-const PARALLEL = 3;
+const PARALLEL = 5; // queries and readMetadata calls of all the access reads together (issue #144)
 
 const quote = (list) => list.map((s) => `'${s}'`).join(',');
 const chunks = (list, size = IN_CHUNK) => {
@@ -45,13 +45,50 @@ const layoutKey = (fullName, own) => {
   const n = layoutName(fullName);
   return n && { object: TABLE_OBJECTS[n.object] || n.object, layout: plainName(n.layout, own) };
 };
+/**
+ * Runs `work()` when fewer than `max` others run. One limit for all the access reads: Salesforce keeps about 10 query
+ * cursors open per user (a later page of an older one then fails), and limits the long calls running at once.
+ */
+function limiter(max) {
+  let free = max;
+  const waiting = [];
+  return async (work) => {
+    if (free) free--;
+    else await new Promise((start) => waiting.push(start));
+    try {
+      return await work();
+    } finally {
+      const start = waiting.shift();
+      if (start) start();
+      else free++;
+    }
+  };
+}
+const limited = limiter(PARALLEL);
+/** `run(item)` for every item, as the limit allows: the results in the order of `list`. After a failure no more start. */
+async function inPool(list, run) {
+  const out = new Array(list.length);
+  let next = 0;
+  const one = async () => {
+    if (next >= list.length) return;
+    const i = next++;
+    try {
+      out[i] = await run(list[i]);
+    } catch (e) {
+      next = list.length;
+      throw e;
+    }
+  };
+  const worker = async () => {
+    while (next < list.length) await limited(one);
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, list.length) }, worker));
+  return out;
+}
 /** `soql(a, b)` for every chunk of `list` (and of `list2`, when given): the rows of all of them. */
 async function queryIn(session, soql, list, list2 = null, size = IN_CHUNK, options = {}) {
-  const out = [];
-  for (const a of chunks(list, size)) {
-    for (const b of list2 ? chunks(list2, size) : [null]) out.push(...(await queryAll(session, soql(quote(a), b && quote(b)), options)));
-  }
-  return out;
+  const pairs = chunks(list, size).flatMap((a) => (list2 ? chunks(list2, size) : [null]).map((b) => [a, b]));
+  return (await inPool(pairs, ([a, b]) => queryAll(session, soql(quote(a), b && quote(b)), options))).flat();
 }
 
 /**
@@ -327,25 +364,13 @@ async function listMetadata(session, type, own) {
   return xmlBlocks(xml, 'result').map((b) => ({ fullName: nameOf(b), id: xmlValue(b, 'id') })).filter((r) => r.fullName);
 }
 
-/** readMetadata of `type` for `names`, `batch` per call, 3 calls at a time: { fullName → record XML }. */
+/** readMetadata of `type` for `names`, `batch` per call: { fullName → record XML }. */
 async function readMetadata(session, type, names, batch) {
-  const list = chunks(names, batch);
-  const out = {};
-  let next = 0;
-  const worker = async () => {
-    while (next < list.length) {
-      const part = list[next++];
-      const body = `<s:readMetadata><s:type>${type}</s:type>${part.map((n) => `<s:fullNames>${escapeXml(n)}</s:fullNames>`).join('')}</s:readMetadata>`;
-      try {
-        Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
-      } catch (e) {
-        next = list.length; // the read failed: the other workers send no more calls
-        throw e;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, list.length) }, worker));
-  return out;
+  const records = await inPool(chunks(names, batch), async (part) => {
+    const body = `<s:readMetadata><s:type>${type}</s:type>${part.map((n) => `<s:fullNames>${escapeXml(n)}</s:fullNames>`).join('')}</s:readMetadata>`;
+    return metadataRecords(await soapCall(session, 'metadata', '', body));
+  });
+  return Object.assign({}, ...records);
 }
 
 /** An error as an unchecked part ({ failed: text }); an expired session (401) is thrown. */
