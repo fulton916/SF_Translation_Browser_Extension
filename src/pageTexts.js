@@ -77,10 +77,34 @@ globalThis.sftlPageTexts = (() => {
     return !!el.getClientRects?.().length;
   }
 
+  /** Any text in the element or below it: an empty corner th heads nothing. */
+  const hasText = (el) => !!ownText(el) || [...(el.shadowRoot?.children || []), ...(el.children || [])].some(hasText);
+
+  /**
+   * A table of records (issue #145): a grid, an SLDS table, or one with column or row headers. Its td cells are record
+   * data, apart from the buttons and form labels in them. Layout tables (Classic detail pages, Visualforce page headers) have none of that, and their cells are read.
+   */
+  function isDataTable(table) {
+    const role = table.getAttribute?.('role');
+    const cls = clsOf(table);
+    if (role === 'presentation' || role === 'none' || /\bdetailList\b/.test(cls)) return false;
+    if (role === 'grid' || role === 'treegrid' || /\bslds-table\b/.test(cls)) return true;
+    // Its own rows only, not those of a table inside it. A header over several columns titles a section.
+    const stack = [...(table.children || [])];
+    while (stack.length) {
+      const el = stack.pop();
+      if (el.tagName === 'THEAD') return true;
+      if (el.tagName === 'TH' && !(Number(el.getAttribute?.('colspan')) > 1) && hasText(el)) return true;
+      if (el.tagName === 'TBODY' || el.tagName === 'TR') stack.push(...(el.children || []));
+    }
+    return false;
+  }
+
   /**
    * Texts of one document (open shadow roots too), in page order, one per text (first wins).
    * Returns [{ text, kind, field, el }]: kind is button, tab, picklist value, section, header, label, text or
-   * value; field is 'Object.Field' for a record field's label or value.
+   * value; field is 'Object.Field' for a record field's label or value. The list's `cut` is true when the page was
+   * too large to read to its end (`max` texts or `maxNodes` elements).
    */
   function collect(doc, { isVisible = defaultVisible, max = 1000, maxNodes = 30000, skipId = 'sftl-panel-host' } = {}) {
     const out = [];
@@ -102,6 +126,11 @@ globalThis.sftlPageTexts = (() => {
       if (role === 'gridcell' || role === 'rowheader' || (tag === 'TH' && el.getAttribute?.('scope') === 'row') || /\b(dataRow|dataCol|dataCell)\b/.test(cls) || isRecordLink(el)) continue;
       if (el.getAttribute?.('aria-hidden') === 'true') continue;
       const ctx = { ...parent };
+      if (tag === 'TABLE') ctx.dataTable = isDataTable(el);
+      // A td in the table head is a column header.
+      if (tag === 'THEAD') ctx.dataTable = false;
+      // A plain td of a table of records is record data too; a Classic label cell is not.
+      if (tag === 'TD' && parent.dataTable && !/\blabelCol\b/.test(cls)) Object.assign(ctx, { record: true, kind: 'text' });
       const tsn = el.getAttribute?.('data-target-selection-name') || '';
       const fm = /^sfdc:RecordField\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)$/.exec(tsn);
       if (fm) ctx.field = fm[1];
@@ -110,8 +139,10 @@ globalThis.sftlPageTexts = (() => {
       const kind = KINDS.find(([, test]) => test(el, tag, cls, role))?.[0];
       if (kind) ctx.kind = kind;
       if (kind === 'label') ctx.value = false;
+      // A button or a form label in a record cell is the page's own text, and so is what is inside it.
+      if (ctx.record && (kind === 'button' || tag === 'LABEL' || /\bslds-form-element__label\b/.test(cls))) ctx.record = false;
 
-      const text = ownText(el);
+      const text = ctx.record ? '' : ownText(el);
       if (text && !isDataText(text)) {
         // A field value: only with its field (background.js keeps picklist values); else it is record data.
         const asValue = ctx.value && ctx.kind !== 'button';
@@ -124,6 +155,8 @@ globalThis.sftlPageTexts = (() => {
       const kids = [...(el.shadowRoot?.children || []), ...(el.children || [])];
       for (let i = kids.length - 1; i >= 0; i--) stack.push({ el: kids[i], ctx });
     }
+    // Only elements that would be read count: scripts left at the end are no missing text.
+    out.cut = stack.some(({ el }) => el?.nodeType === 1 && !SKIP_TAGS.has(el.tagName) && el.id !== skipId && el.id !== 'sftl-toast');
     return out;
   }
 

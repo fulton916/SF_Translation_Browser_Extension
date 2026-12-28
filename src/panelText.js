@@ -14,6 +14,7 @@ globalThis.sftlPanelText = (() => {
   const STATUS_TEXT = { admin: 'Admin work required', nomatch: 'No match found', error: 'Not checked', salesforce: 'Owned by Salesforce', ok: 'Found' };
   const KIND_TEXT = { button: 'Button', tab: 'Tab', 'picklist value': 'Picklist value', section: 'Section', header: 'Header', label: 'Label' };
   const NOT_ALL_READ = 'Not everything was read from the org. A text that is only in a part named below shows as "No match found".';
+  const PAGE_CUT = 'This page is too large to read to its end. Texts further down are not listed.';
   const NO_ENTRY = 'No custom label, Rename Tabs, Workbench or Data Translation entry has this text.';
 
   // Kept by code: a report asks for the same few names once per row, and Intl is slow to set up.
@@ -47,5 +48,5 @@ globalThis.sftlPanelText = (() => {
     return [...(orgDefault ? [[`${langName(orgDefault)} (org default)`, orgDefault]] : []), ...rest.map((c) => [`${langName(c)} (${c})`, c]), ['(choose on the page)', '']];
   }
 
-  return { KIND_TEXT, NO_ENTRY, NOT_ALL_READ, langName, statusText, statusChoices, languageOptions };
+  return { KIND_TEXT, NO_ENTRY, NOT_ALL_READ, PAGE_CUT, langName, statusText, statusChoices, languageOptions };
 })();

@@ -90,6 +90,62 @@ test('record data values are skipped; a record field value is kept with its fiel
   assert.deepEqual(texts(d), ['label:Industry@Account.Industry', 'value:Banking@Account.Industry', 'label:Phone', 'label:Opportunity Name', 'label:Classic Label']);
 });
 
+test('a plain table of records: its td cells are skipped, its headers are kept (issue #145)', () => {
+  const row = (...cells) => E('tr', {}, ...cells);
+  const d = doc(
+    // Column headers in a thead; a td there is a header too.
+    E('table', {}, E('thead', {}, row(E('th', {}, 'Widget Name'), E('td', {}, 'Widget Color'))), E('tbody', {}, row(E('td', {}, 'Acme Widget'), E('td', {}, E('button', {}, 'Red'))))),
+    // No thead: the header row, or a header beside its value.
+    E('table', {}, row(E('th', {}, 'Stage'), E('th', {}, 'Owner')), row(E('td', {}, 'Closed Deal'), E('td', {}, 'Jane Doe'))),
+    E('table', {}, E('tbody', {}, row(E('th', {}, 'Manager'), E('td', {}, E('span', {}, 'Joe Bloggs'))))),
+    // SLDS tables and ARIA grids, with no header at all.
+    E('table', { class: 'slds-table' }, row(E('td', {}, 'Big Account'))),
+    E('table', { role: 'grid' }, row(E('td', {}, 'Big Contact')))
+  );
+  assert.deepEqual(texts(d), ['label:Widget Name', 'text:Widget Color', 'button:Red', 'label:Stage', 'label:Owner', 'label:Manager']);
+});
+
+test('in a record cell, buttons and form labels are still read (issue #145)', () => {
+  const d = doc(
+    // A wrapper styled as a label does not turn the record cells inside it into labels.
+    E('div', { class: 'slds-text-title' },
+      E('table', {},
+        E('tr', {},
+          E('th', {}, 'Shipping'),
+          E('td', {}, E('span', {}, 'Acme Freight'), E('button', {}, E('span', {}, 'Recalculate rates'))),
+          E('td', {}, E('label', {}, 'Delivery speed'), E('span', { class: 'slds-form-element__label' }, 'Carrier'), E('input', { type: 'submit', value: 'Remove' }))
+        )
+      )
+    ),
+    // An empty corner header heads nothing: the table is a layout.
+    E('table', {}, E('tr', {}, E('th', {}), E('td', {}, E('h2', {}, 'Payment options'))))
+  );
+  assert.deepEqual(texts(d), ['label:Shipping', 'button:Recalculate rates', 'label:Delivery speed', 'label:Carrier', 'button:Remove', 'header:Payment options']);
+});
+
+test('layout tables keep their cells: no headers, section titles, Classic detail pages (issue #145)', () => {
+  const row = (...cells) => E('tr', {}, ...cells);
+  const d = doc(
+    E('table', {}, row(E('td', { class: 'pbTitle' }, E('h2', {}, 'Widget Detail')), E('td', { class: 'pbButton' }, E('input', { type: 'submit', value: 'Save' })))),
+    E('table', {}, row(E('th', { colspan: '2' }, 'Your details')), row(E('td', {}, E('label', {}, 'Nickname')))),
+    E('table', { role: 'presentation' }, row(E('th', {}, 'Heading'), E('td', {}, 'Help text'))),
+    E('table', { class: 'detailList' }, row(E('th', { class: 'labelCol' }, 'Phone'), E('td', { class: 'dataCol' }, 'Some value'), E('td', { class: 'data2Col' }, E('a', {}, 'Show map')))),
+    // A table of records inside a layout table is still skipped; a label cell in a table of records is kept.
+    E('table', {}, row(E('td', {}, E('table', {}, row(E('th', {}, 'Size'), E('td', {}, 'Large one'), E('td', { class: 'labelCol' }, 'Weight'))))))
+  );
+  assert.deepEqual(texts(d), ['header:Widget Detail', 'button:Save', 'label:Your details', 'label:Nickname', 'label:Heading', 'text:Help text', 'label:Phone', 'text:Show map', 'label:Size', 'label:Weight']);
+});
+
+test('a page too large to read to its end says so (issue #145)', () => {
+  const d = doc(...Array.from({ length: 20 }, (_, i) => E('label', {}, `Label number ${String.fromCharCode(65 + i)}`)));
+  assert.equal(collect(d, { isVisible: visible }).cut, false);
+  assert.equal(collect(d, { isVisible: visible, maxNodes: 10 }).cut, true);
+  assert.equal(collect(d, { isVisible: visible, max: 5 }).cut, true);
+  assert.equal(collect(d, { isVisible: visible, maxNodes: 21 }).cut, false, 'the body and its 20 labels');
+  const tail = doc(E('label', {}, 'Last label'), E('script', {}), E('div', { id: 'sftl-panel-host' }));
+  assert.equal(collect(tail, { isVisible: visible, max: 1 }).cut, false, 'only what is never read is left');
+});
+
 test('flow screens: labels and display text drawn as rich text are kept (seen live)', () => {
   const d = doc(
     E('flowruntime-screen-field', {},

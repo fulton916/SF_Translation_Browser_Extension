@@ -84,6 +84,48 @@ test('a redraw keeps the button that had the focus; one turned off leaves it in 
   page.close();
 });
 
+test('Check this page: progress keeps the Cancel button, so one click stops and "Stopping…" stays (issue #145)', async () => {
+  const page = await openPage({ replies: { 'sftl:checkPageCancel': () => ({ ok: true }) } });
+  page.showPanel({ state: 'pageCheck', phase: 'collect' });
+  const cancel = button(page, 'Cancel');
+  const first = panel(page);
+  cancel.focus();
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 1, total: 4 });
+  assert.equal(panel(page), first, 'the same panel');
+  assert.equal(button(page, 'Cancel'), cancel, 'the same button');
+  assert.equal(page.panel().activeElement, cancel);
+  assert.equal(panel(page).querySelector('.progress').textContent, 'Checking 1 of 4 texts…');
+  cancel.click();
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 2, total: 4 });
+  assert.equal(cancel.textContent, 'Stopping…');
+  assert.equal(cancel.disabled, true);
+  assert.equal(panel(page).querySelector('.bar-fill').style.width, '50%');
+  // The next check starts with a new panel.
+  page.showPanel({ state: 'pageCheck', phase: 'collect' });
+  assert.ok(button(page, 'Cancel'));
+  assert.equal(button(page, 'Cancel').disabled, false);
+  page.close();
+});
+
+test('Check this page: a Cancel that did not stop the check can be pressed again (issue #145)', async () => {
+  const page = await openPage({ replies: { 'sftl:checkPageCancel': () => ({ ok: false }) } });
+  page.showPanel({ state: 'pageCheck', phase: 'running', done: 1, total: 4 });
+  const cancel = button(page, 'Cancel');
+  cancel.click();
+  await page.advance(10);
+  assert.deepEqual([cancel.textContent, cancel.disabled], ['Cancel', false]);
+  page.close();
+});
+
+test('Check this page: a page too large to read to its end is named and read out (issue #145)', async () => {
+  const page = await openPage();
+  page.showPanel({ state: 'pageCheck', phase: 'done', rows: [], total: 0, seconds: 1, counts: {}, cut: true });
+  await page.advance(200);
+  assert.match(panel(page).querySelector('.warn').textContent, /too large to read to its end/);
+  assert.match(said(page), /too large to read to its end/);
+  page.close();
+});
+
 test('the user went back to the page: a redraw does not take the focus', async () => {
   const page = await openPage({ html: PAGE });
   page.showPanel(LOADING);

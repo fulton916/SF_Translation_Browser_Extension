@@ -515,7 +515,7 @@ async function markFields(url, target) {
   if (isSite(url)) await chrome.scripting.executeScript({ target, world: 'MAIN', func: markSiteFields }).catch(() => {}); // the lookup goes on without them
 }
 
-/** Every frame's texts (content.js __sftlCollectPage): [{ frameId, url, texts }]. Frames it cannot reach are left out. */
+/** Every frame's texts (content.js __sftlCollectPage): [{ frameId, url, texts, cut }]. Frames it cannot reach are left out. */
 async function collectFrames({ id: tabId, url }) {
   await markFields(url, { tabId, allFrames: true });
   const run = () =>
@@ -526,7 +526,7 @@ async function collectFrames({ id: tabId, url }) {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: CONTENT_FILES }).catch(() => {});
     frames = await run();
   }
-  return frames.filter((f) => f.result).map((f) => ({ frameId: f.frameId, url: f.result.url, texts: f.result.texts || [] }));
+  return frames.filter((f) => f.result).map((f) => ({ frameId: f.frameId, url: f.result.url, texts: f.result.texts || [], cut: !!f.result.cut }));
 }
 
 async function checkPage(tab, fresh = false) {
@@ -598,7 +598,8 @@ async function checkPage(tab, fresh = false) {
       details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates + merged, values: page.values, frames: frames.length, warnings },
     });
     if (!run.replaced) {
-      const result = { rows, counts, warnings, total: items.length - merged, found: page.found - merged, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault, access } : null };
+      const cut = frames.some((f) => f.cut);
+      const result = { rows, counts, warnings, cut, total: items.length - merged, found: page.found - merged, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault, access } : null };
       // Kept for "Open in new tab" (issue #116). When that fails, the panel shows the list without the button.
       const checkId = await keepCheck(chrome.storage.session, checkSnapshot({ url: tab.url, title, tabId }, result)).catch((e) => {
         log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
