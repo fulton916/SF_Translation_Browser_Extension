@@ -1685,7 +1685,7 @@
         const line = errorLine(e.message);
         line.classList.add('foot-error');
         b.parentElement.querySelector('.foot-error')?.remove(); // one line, however often it was clicked
-        b.after(line);
+        b.parentElement.append(line); // below the links, not between them
       });
   }
 
