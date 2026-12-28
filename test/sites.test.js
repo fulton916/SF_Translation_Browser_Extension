@@ -49,7 +49,7 @@ before(async () => {
     tabs: {
       onRemoved: event(),
       // Without the permission Chrome matches no site page by its address.
-      query: async ({ url }) => (url ? (granted && url.includes(SITE_PAGES[0]) ? [SITE_TAB] : []) : [SITE_TAB, ORG_TAB]),
+      query: async ({ url }) => (url ? [...(url.includes(ORG_PAGES[0]) ? [ORG_TAB] : []), ...(granted && url.includes(SITE_PAGES[0]) ? [SITE_TAB] : [])] : [SITE_TAB, ORG_TAB]),
       sendMessage: async (id, msg) => void sent.push([id, msg]),
       create: async (o) => (opened.push(o.url), { id: 9 }),
     },
@@ -88,11 +88,24 @@ test('sites: without the permission nothing runs on site pages and the menu does
   await fire(on.installed);
   assert.deepEqual(scripts, []);
   assert.deepEqual(menuPages(), [ORG_PAGES, ORG_PAGES]);
-  assert.deepEqual([injected, sent], [[], []]);
+  assert.deepEqual([injected, sent], [[ORG_TAB.id], []]);
+});
+
+test('install and update: open org tabs get the content scripts, in every frame (issue #133)', async () => {
+  const real = chrome.scripting.executeScript;
+  const calls = [];
+  chrome.scripting.executeScript = async (o) => void calls.push(o);
+  try {
+    await fire(on.installed);
+  } finally {
+    chrome.scripting.executeScript = real;
+  }
+  assert.deepEqual(calls, [{ target: { tabId: ORG_TAB.id, allFrames: true }, files: manifest.content_scripts[0].js }]);
 });
 
 test('sites: a grant registers the manifest\'s own scripts, shows the menu and starts open site pages', async () => {
   await fire(on.installed);
+  injected = [];
   granted = true;
   await fire(on.added);
   assert.equal(scripts.length, 1);
@@ -120,7 +133,7 @@ test('sites: an update of the extension keeps them on, with this version\'s file
   await fire(on.installed);
   assert.deepEqual(scripts.map((s) => s.js), [manifest.content_scripts[0].js]);
   assert.deepEqual(menuPages()[0], [...ORG_PAGES, ...SITE_PAGES]);
-  assert.deepEqual(injected, [], 'open pages are left alone');
+  assert.deepEqual(injected, [ORG_TAB.id, SITE_TAB.id], 'open pages get the new scripts');
 });
 
 test('sites: two events at once register the scripts once', async () => {

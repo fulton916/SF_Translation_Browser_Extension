@@ -32,15 +32,14 @@ pages with fades, and the scroll to the row is added: the extension goes straigh
 5. Pin the extension: puzzle-piece menu → **SF Translation Locator** (a grey letter icon). Clicking it
    opens a menu: **Check this page**, **Missing translations report** and **Test log**. **Turn on for Experience
    Cloud sites** is there too until you use it. It is optional: Chrome then asks for access to `my.site.com` pages.
-6. Reload any open Salesforce tabs.
-7. In Salesforce, highlight a word, right-click, and choose **Find Salesforce translation for "..."**.
+6. In Salesforce (tabs that were already open work too, without a reload), highlight a word, right-click, and choose **Find Salesforce translation for "..."**.
    With nothing highlighted, right-click the text and choose **Find Salesforce translation for this text**,
    or point at it and press **Alt + Shift + T** (**Option + Shift + T** on a Mac).
 
 To update to a newer version: download the new zip from the Releases page and unzip it over the same
-folder (replace the files). Click reload on the extension in `chrome://extensions`, then press F5 on your
-Salesforce tabs. Panels left open from before the reload stop working. The version shows at the bottom
-right of every panel.
+folder (replace the files). Click reload on the extension in `chrome://extensions`. Open Salesforce tabs
+get the new version without a page reload. A panel left open from before stops working: close it and look the text
+up again. The version shows at the bottom right of every panel.
 
 ## Requirements
 
