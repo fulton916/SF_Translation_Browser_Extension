@@ -13,6 +13,8 @@ const org = {
   userLanguage: 'en_US',
   defaultLanguage: 'en_US',
   labelTranslations: [],
+  // Metric names read: one renamed metric, not the text of any tile below.
+  pipelineMetrics: [{ Id: '0ZZ000000000999', DeveloperName: 'Example_Other', MasterLabel: 'Example Other Metric', Language: 'en_US', Metric: 'MostLikely' }],
   objects: [{ name: 'Opportunity', label: 'Opportunity', labelPlural: 'Opportunities', custom: false }],
   tabs: [{ Name: 'standard-Opportunity', Label: 'Opportunities', IsCustom: false, SobjectName: 'Opportunity' }],
   apps: [],
@@ -307,10 +309,37 @@ test('#137: Forecasts single category columns are Forecast Category values; cumu
   }
 });
 
-test('#137: when metric names or custom columns were not read, the cards are context', () => {
+test('#128: metric names not read: the card names them and says nothing about a name of its own', () => {
   const r = tileRun('Commit', 'Commit', { pipelineRollup: 'cumulative', pipelineMetrics: null })[0];
-  assert.equal(r.key, 'pipelineMetricUnnamed:Commit');
+  assert.equal(r.key, 'pipelineMetricUnread:Commit');
   assert.equal(r.confidence, 'context');
+  assert.equal(r.source, SOURCE.CONTEXT);
+  assert.equal(r.steps[0], 'The Pipeline Inspection metric names could not be read.');
+  assert.doesNotMatch(JSON.stringify(r), /none yet|own name|Until then/);
+});
+
+test('#128: metric names not read: a tile with no marker is not confirmed Salesforce text', () => {
+  const r = locate({ text: 'Example Open Deals', org: { ...org, pipelineMetrics: null }, describes: [opp], hints: kpi }).results[0];
+  assert.equal(r.confidence, 'context');
+  assert.equal(r.notes[0], 'The Pipeline Inspection metric names could not be read.');
+});
+
+test('#128: Forecast Category values not read: Commit, Best Case and Open Pipeline stay translatable', () => {
+  for (const [api, value] of [['Commit', 'Commit'], ['Best_Case', 'Best Case'], ['Open_Pipeline', 'Pipeline']]) {
+    for (const describes of [[], [opp]]) {
+      const r = locate({ text: 'Engager', org: { ...org, pipelineRollup: 'single' }, describes, hints: tileHints(api) }).results[0];
+      assert.match(r.key, /^pipelineCategoryUnread:/, api);
+      assert.equal(r.source, SOURCE.WORKBENCH, api);
+      assert.equal(r.confidence, 'context', api);
+      assert.equal(r.steps[0], "The Opportunity's Forecast Category values could not be read.", api);
+      assert.ok(r.steps.includes('Setup Component: Picklist Value'), api);
+      assert.ok(r.steps.at(-1).includes(`API name "${value}"`), api);
+      assert.doesNotMatch(JSON.stringify(r), /cannot (rename|translate)/, api);
+    }
+  }
+});
+
+test('#137: when custom columns were not read, the card is context', () => {
   const c = fcRun('Example Gap', { forecastColumns: null })[0];
   assert.equal(c.key, 'sfdctext:forecastColumn');
   assert.equal(c.confidence, 'context');

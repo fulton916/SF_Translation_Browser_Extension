@@ -2439,6 +2439,50 @@ function unnamedMetricResult(tile) {
   };
 }
 
+/**
+ * A forecast category metric with cumulative rollups when the metric names were not read (issue #128): whether it
+ * has a name of its own is not known, so the card names what was not read and where each case is handled.
+ */
+function unreadMetricResult(tile) {
+  return {
+    key: `pipelineMetricUnread:${tile}`,
+    source: SOURCE.CONTEXT,
+    confidence: 'context',
+    title: `Pipeline Inspection metric: ${tile}`,
+    subtitle: `The ${tile} metric with cumulative forecast category rollups`,
+    steps: [
+      'The Pipeline Inspection metric names could not be read.',
+      `See the metric's name in Setup → Pipeline Inspection Setup → Define How Metrics Are Grouped → Edit → ${tile}.`,
+      'A name an admin gave it is translated in Setup → Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration (column "Pipeline Inspection Metric Custom Label").',
+      'A metric with no name of its own has no row there: give it one first with Edit Metric.',
+    ],
+    url: SETUP.pipelineInspection,
+    notes: [],
+  };
+}
+
+/**
+ * A single category tile that shows a Forecast Category value, when the Opportunity describe does not give that value
+ * (issue #128): where it is translated, without the value's label, which was not read.
+ */
+function unreadForecastCategoryResult(org, tile, value) {
+  const { steps } = workbench(org, { component: 'Picklist Value' });
+  return {
+    key: `pipelineCategoryUnread:${tile}`,
+    source: SOURCE.WORKBENCH,
+    confidence: 'context',
+    title: `Pipeline Inspection metric: ${tile}`,
+    subtitle: `The ${tile} metric with single category rollups: a Forecast Category value`,
+    steps: [
+      "The Opportunity's Forecast Category values could not be read.",
+      ...steps,
+      `Object: Opportunity, field: Forecast Category, the value with API name "${value}" (the row shows its label, "${value}" unless an admin changed it)`,
+    ],
+    url: SETUP.workbench,
+    notes: [],
+  };
+}
+
 /** The renamed metric's card (cumulative rollups), with what the name does not change. */
 function cumulativeMetricResult(org, m) {
   const r = pipelineMetricResult(org, m);
@@ -2460,13 +2504,15 @@ function addForecastTileResults(org, tile, describes, results, add) {
     r.notes = ['Same words only: this tile is a Pipeline Inspection forecast category metric.', ...(r.notes || [])];
   }
   const value = SINGLE_CATEGORY_VALUE[tile.metric];
-  const single = () => (value && forecastCategoryResult(org, describes, value)) || salesforceTextResult(`sfdctext:pipelineMetric.${tile.metric}`, 'confirmed', {
-    subtitle: `The ${label} metric with single category rollups`,
-    notes: ['With single category rollups admins cannot rename or translate this tile. With cumulative rollups it can be renamed in Setup → Pipeline Inspection Setup.'],
-  });
+  const single = () => {
+    if (value) return forecastCategoryResult(org, describes, value) || unreadForecastCategoryResult(org, label, value);
+    return salesforceTextResult(`sfdctext:pipelineMetric.${tile.metric}`, 'confirmed', {
+      subtitle: `The ${label} metric with single category rollups`,
+      notes: ['With single category rollups admins cannot rename or translate this tile. With cumulative rollups it can be renamed in Setup → Pipeline Inspection Setup.'],
+    });
+  };
   const row = (org.pipelineMetrics || []).find((m) => m.Metric === tile.metric && m.MasterLabel);
-  // Metric names not read: the unnamed card cannot be sure, so it is context.
-  const unnamed = () => Object.assign(unnamedMetricResult(label), Array.isArray(org.pipelineMetrics) ? {} : { confidence: 'context' });
+  const unnamed = () => (Array.isArray(org.pipelineMetrics) ? unnamedMetricResult(label) : unreadMetricResult(label));
   const cumulative = () => (row ? cumulativeMetricResult(org, row) : unnamed());
   if (org.pipelineRollup === 'single') return add(single());
   if (org.pipelineRollup === 'cumulative') return add(cumulative());
@@ -3790,7 +3836,9 @@ function addPipelineResults(areas, results, add, hints = {}, needle = '', org = 
   // metric stays possible, so the tile is Salesforce text only as context and the renamed metrics are listed.
   const unresolved = translations ? [] : renamed;
   const renamedElsewhere = unresolved.length > 0;
-  const r = standardTextResult('pipelineInspection', areas.has('pipelineStatus') || orgName || renamedElsewhere ? 'context' : 'confirmed');
+  // Metric names not read (issue #128): a tile's text may be a name an admin gave it.
+  const namesUnread = areas.has('pipelineMetric') && !Array.isArray(org.pipelineMetrics);
+  const r = standardTextResult('pipelineInspection', areas.has('pipelineStatus') || orgName || renamedElsewhere || namesUnread ? 'context' : 'confirmed');
   if (areas.has('pipelineStatus')) {
     r.notes = ['"items" and "Filtered by" are Salesforce text. The filter names after them are field labels and values from your org.'];
   }
@@ -3799,6 +3847,7 @@ function addPipelineResults(areas, results, add, hints = {}, needle = '', org = 
   if (areas.has('pipelineMetric') && !(Array.isArray(org.pipelineMetrics) && !org.pipelineMetrics.length)) {
     r.notes = ['A metric name an admin set in Pipeline Inspection Setup → Define How Metrics Are Grouped is translated in Translation Workbench → Translate → Setup Component: Pipeline Inspection Metric Configuration (column "Pipeline Inspection Metric Custom Label"). Salesforce\'s own metric names are not listed there.'];
   }
+  if (namesUnread) r.notes = ['The Pipeline Inspection metric names could not be read.', ...(r.notes || [])];
   add(r);
   for (const m of unresolved) {
     const mr = pipelineMetricResult(org, m);
