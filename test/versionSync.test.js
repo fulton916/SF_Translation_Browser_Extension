@@ -13,3 +13,8 @@ test('manifest.json version equals package.json version', () => {
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(manifest.version, pkg.version);
 });
+
+// Issue #131: the service worker reads the sid cookie of the normal window, so an incognito tab would act as its user.
+test('the extension is off in incognito windows', () => {
+  assert.equal(read('manifest.json').incognito, 'not_allowed');
+});
