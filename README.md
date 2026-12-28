@@ -676,7 +676,7 @@ Bugs and test findings: open a [new issue](https://github.com/fulton916/SF_Trans
 The repository is public: paste what **Test log → Copy for a public issue** copies, never **Copy all**, a downloaded log or
 the **Report a problem** text.
 
-Needs Node.js 22.22.2 or newer (CI uses the newest 22). Run `npm ci --ignore-scripts` once: it installs jsdom, the
+Needs Node.js 22.22.2 or newer (CI uses the newest 22). The first `npm test` installs jsdom, the
 simulated page the tests of `src/content.js` run in. The extension itself has no dependencies, and jsdom is not in the zip.
 
 ```bash
