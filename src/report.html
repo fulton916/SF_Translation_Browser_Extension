@@ -36,6 +36,9 @@
     table { border-collapse: collapse; width: 100%; font-size: 13px; }
     th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
     th { position: sticky; top: 0; background: var(--panel); font-weight: 600; white-space: nowrap; }
+    /* Narrow windows: less space between columns, so all of them fit at 768px. Below that the table scrolls sideways (issue #186). */
+    @media (max-width: 820px) { th, td { padding: 6px; } }
+    .table-wrap:focus-visible, .import-wrap:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
     td.api { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
     td.master { overflow-wrap: anywhere; }
     td.go { white-space: nowrap; }
@@ -163,7 +166,7 @@
         </select>
         <span class="status" id="import-status" role="status"></span>
       </div>
-      <div class="import-wrap">
+      <div class="import-wrap" id="import-wrap" tabindex="0" role="region" aria-label="Import rows">
         <table>
           <thead><tr><th>Row</th><th>Status</th><th>Language</th><th>Type</th><th>API name</th><th>Translation</th><th>Result</th></tr></thead>
           <tbody id="import-rows"></tbody>
@@ -171,7 +174,7 @@
         <div id="import-more"></div>
       </div>
     </section>
-    <div class="table-wrap" id="table-wrap" hidden>
+    <div class="table-wrap" id="table-wrap" tabindex="0" role="region" aria-label="Report rows" hidden>
       <table>
         <thead><tr>
           <th><button class="sort" data-key="language">Language</button></th>
@@ -223,7 +226,7 @@
         <summary>How do I add a missing translation?</summary>
         <ul>
           <li><b>The row has a text box:</b> type the translation and click Save. Only that one translation is written to the org. If the save fails, the row says why.</li>
-          <li><b>The row has no text box:</b> click Go to translation and add it in Salesforce. This is the way for standard fields and Salesforce's own texts.</li>
+          <li><b>The row has no text box:</b> click Go to translation and add it in Salesforce. This is the way for standard fields your org has not renamed and Salesforce's own texts.</li>
           <li><b>Many at once:</b> click Export CSV, fill in the Translation column in Excel, save the file (CSV UTF-8 keeps every character), then click Import CSV. The import first lists the rows as New, Changed, Same, or Skipped with the reason (500 at a time; the counts are for the whole file). Nothing is saved until you click Save. A text someone changed in the org after your run is not overwritten: run the report again, then import again to replace it. After saving, Export previous values gives a file that puts the replaced texts back. The file is read on your computer only.</li>
         </ul>
         <p>To save custom labels you need the Manage Translation permission, or your user set up as a translator for that language. To save anything else you need "Modify Metadata Through Metadata API Functions" or Modify All Data.</p>

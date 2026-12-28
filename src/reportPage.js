@@ -21,7 +21,7 @@ import { CHANGE, compareRun, notCheckedParts, optionsKey } from './reportCompare
 import { dropUnusedLists, keptRunKeys, readRuns, writeRuns } from './reportRuns.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
-import { STATUS, countStatuses, decodeCsvBytes, matchImport, previousItems, readImportRows, saveImport, skipSavedRows } from './reportImport.js';
+import { STATUS, countStatuses, decodeCsvBytes, matchImport, previousItems, readImportRows, saveImport, skipSavedRows, skipTypedRows } from './reportImport.js';
 import { SAVE_KIND, checkValue, countSaved, hasTypedText, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength } from './reportSave.js';
 
 const $ = (id) => document.getElementById(id);
@@ -103,7 +103,7 @@ const duration = (ms) => {
 
 /**
  * Runs `work(reading, say)` with Cancel on and the time passed next to the status. `reading`: the session with Cancel's
- * signal and the time limit of one read; saves keep using `session`, so Cancel never stops a save.
+ * signal and the time limit of one read; saves use `session` without the signal, so Cancel never stops a save.
  * Returns work's value, or rejects with what work threw; `cancelled` then says whether Cancel was clicked.
  */
 async function reading(work) {
@@ -703,8 +703,17 @@ function redrawRow(key) {
   const item = filteredRow(key);
   if (!item) return;
   const names = new Map([[report.orgDefault, languageName(report.orgDefault) || report.orgDefault], ...report.languages.map((l) => [l.code, l.name])]);
+  // The keyboard may be on this row, for example on its Go button after Shift+Tab while it saves: it stays here (issue #193).
+  const held = tr.contains(document.activeElement) && document.activeElement;
+  const inGo = held && tr.lastElementChild.contains(held);
   tr.children[5].replaceWith(translationCell(item, names));
   tr.lastElementChild.replaceWith(goCell(item));
+  if (!held) return;
+  const go = tr.lastElementChild.querySelector('button');
+  const next = (inGo ? go : openBox(tr)) || openBox(tr) || go;
+  if (next?.matches('textarea')) focusBox(next);
+  else if (next) next.focus({ preventScroll: true });
+  else focusNextBox(tr);
 }
 
 /** Focuses a row's text box, scrolling only as far as needed to show the whole row, so the rows above stay. */
@@ -762,6 +771,7 @@ function saveRow(item, target, value) {
   saves
     .add(async () => {
       setState('saving', 'Saving…');
+      session = await getSession(origin + '/'); // signed in again since the last run: save with the new session (issue #184)
       return saveOne(target, value);
     })
     .then(({ saved, existing }) => {
@@ -910,7 +920,7 @@ async function readImport(file) {
       notice('error', `Import CSV: ${file.name} has no ${read.missing.join(', ')} column. Use a file from Export CSV, with its first row kept.`);
       return;
     }
-    imported = { file: file.name, encoding, ...read, rows: matchImport(read.records, report, { encoding }), results: null, rowSaved: new Set() };
+    imported = { file: file.name, encoding, ...read, rows: skipTypedRows(matchImport(read.records, report, { encoding }), drafts), results: null, rowSaved: new Set() };
     $('import-show').value = '';
     importShown = PAGE_SIZE;
     $('import-status').textContent = '';
@@ -1003,7 +1013,8 @@ function showImport() {
 
 /**
  * Save N translations: queued after the row saves before it, then matched again against the report as it is then
- * (a row saved since the preview is Same, or keeps its own row's text), then saved in groups.
+ * (a row saved since the preview is Same, or keeps its own row's text; so does a row with other text typed in its box,
+ * issue #183), then saved in groups.
  */
 function saveImported() {
   if (!imported || importing || imported.results || !toSave().length) return;
@@ -1023,7 +1034,7 @@ function saveImported() {
   };
   const task = saves.add(async () => {
     session = await getSession(origin + '/'); // signed in again since the last run: save with the new session
-    mine.rows = skipSavedRows(matchImport(mine.records, forReport, { encoding: mine.encoding }), mine.rowSaved);
+    mine.rows = skipTypedRows(skipSavedRows(matchImport(mine.records, forReport, { encoding: mine.encoding }), mine.rowSaved), drafts);
     rows = mine.rows.filter((r) => r.status === STATUS.NEW || r.status === STATUS.CHANGED);
     $('import-status').textContent = `Saving 0 of ${rows.length}…`;
     showImport();
@@ -1102,6 +1113,13 @@ addEventListener('beforeunload', (e) => {
   e.preventDefault();
   e.returnValue = true; // Chrome before 119 asks only with this
 });
+// The tables scroll sideways in a narrow window (issue #186). Chrome does not scroll a control that the keyboard reaches
+// fully into view there, so the page does. A mouse click scrolls nothing: the control would move from under the pointer.
+for (const id of ['table-wrap', 'import-wrap']) {
+  $(id).addEventListener('focusin', (e) => {
+    if (e.target !== e.currentTarget && e.target.matches(':focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+}
 $('run').addEventListener('click', run);
 $('cancel').addEventListener('click', () => {
   $('cancel').disabled = true;
