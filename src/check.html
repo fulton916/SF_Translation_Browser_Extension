@@ -47,6 +47,7 @@
     .s-ok { background: var(--good-bg); color: var(--good); }
     tr.more td { background: var(--raised); }
     tr.more ol, tr.more ul { margin: 6px 0; padding-left: 20px; }
+    .no-access { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; }
     .msg { font-size: 12px; margin-top: 4px; color: var(--muted); }
     .msg.error { color: var(--risk); }
     .empty { padding: 24px; color: var(--muted); }
@@ -58,6 +59,7 @@
     <h1>Texts on this page</h1>
     <p class="sub" id="page"></p>
     <div id="notices"></div>
+    <div id="access" aria-live="polite"></div>
     <div id="view" hidden>
       <div class="bar" id="counts" role="group" aria-label="Status"></div>
       <div class="bar">

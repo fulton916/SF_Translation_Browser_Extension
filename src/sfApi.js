@@ -433,6 +433,32 @@ export function loadUserLanguage(session, { refresh = false } = {}) {
   return cached(languageCache, session.host, refresh, (or) => sfFetch(session, '/services/oauth2/userinfo').then((u) => u.language || null).catch(or(null)), { ttl: LANGUAGE_TTL_MS });
 }
 
+const accessCache = hostCache();
+
+/**
+ * What this user may do on the translation screens (issue #181, gotoAccess.js): { viewSetup, customize, manage, languages }.
+ * UserPermissionAccess answers for the user who asks, whatever their permissions (dev org, a Minimum Access user).
+ * `languages`: { code → can translate it } (Translation.CanManage: Manage Translation, or a translator for it); null when
+ * not read, as in an org without Translation Workbench. null when the permissions could not be read. Never throws.
+ */
+export function loadUserAccess(session, { refresh = false } = {}) {
+  // By session: another user can sign in to the same org ("Log in as").
+  return cached(accessCache, `${session.host}|${session.sid}`, refresh, async (or) => {
+    const [perms, rows] = await Promise.all([
+      queryAll(session, 'SELECT PermissionsViewSetup, PermissionsCustomizeApplication, PermissionsManageTranslation FROM UserPermissionAccess').catch(or(null)),
+      queryAll(session, 'SELECT Language, CanManage FROM Translation').catch(or(null)),
+    ]);
+    const p = perms?.[0];
+    if (!p) return null;
+    return {
+      viewSetup: p.PermissionsViewSetup,
+      customize: p.PermissionsCustomizeApplication,
+      manage: p.PermissionsManageTranslation,
+      languages: rows ? Object.fromEntries(rows.map((r) => [r.Language, r.CanManage])) : null,
+    };
+  });
+}
+
 /** The language just saved for this user (myLanguage.js) replaces the cached one: the next lookup uses it. */
 export function setUserLanguage(session, language) {
   languageCache.set(session.host, { at: Date.now(), ttl: LANGUAGE_TTL_MS, promise: Promise.resolve(language) });

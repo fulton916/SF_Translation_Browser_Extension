@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadUserAccess, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
 import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, dropCount, pageText, matchType, matchingLabelIds, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
@@ -47,7 +47,7 @@ const MENU_SELECTION = 'sftl-selection';
 const MENU_ELEMENT = 'sftl-element';
 
 // The content scripts: the same files as manifest.json content_scripts.
-const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/content.js'];
+const CONTENT_FILES = ['src/pointerTarget.js', 'src/waitUntil.js', 'src/renameRow.js', 'src/pageTexts.js', 'src/panelText.js', 'src/gotoAccess.js', 'src/content.js'];
 
 // ---------- Experience Cloud site pages (issue #84) ----------
 // *.my.site.com is an optional host: the toolbar popup asks for it. While Chrome grants it, the content scripts are
@@ -430,6 +430,7 @@ async function openTranslation({ goto, lang, orgDefault, value }, fromTab) {
   if (!built) throw new Error('No direct page for this result.');
   // A Rename Tabs name the API could not save alone (issue #32): the page gets the text typed in the panel.
   if (goto?.page === 'rename' && built.autofill && typeof value === 'string' && value.trim()) built.autofill = { ...built.autofill, value: value.trim().slice(0, 80) };
+  if (built.autofill) built.autofill = { ...built.autofill, orgDefault: orgDefault || null }; // for a refused page's message
   return openBuilt(built, fromTab, { goto, lang: lang || null });
 }
 
@@ -486,7 +487,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'sftl:checkPage') {
     // "Check again": read every text anew.
     if (msg.fresh) checkResults.clear();
-    checkPage(tab);
+    checkPage(tab, !!msg.fresh);
     sendResponse({ ok: true });
   } else if (msg?.type === 'sftl:checkPageCancel') {
     const run = pageChecks.get(tab.id);
@@ -516,7 +517,7 @@ async function collectFrames({ id: tabId, url }) {
   return frames.filter((f) => f.result).map((f) => ({ frameId: f.frameId, url: f.result.url, texts: f.result.texts || [] }));
 }
 
-async function checkPage(tab) {
+async function checkPage(tab, fresh = false) {
   const tabId = tab.id;
   const run = { cancelled: false, replaced: false, site: isSite(tab.url) };
   // A second click while one runs: the first one stops and shows nothing.
@@ -530,7 +531,8 @@ async function checkPage(tab) {
     const title = (await chrome.tabs.get(tabId).catch(() => null))?.title || null;
     const frames = await collectFrames(tab);
     const session = await getSession(tab.url);
-    const language = await loadUserLanguage(session);
+    // Read here, not taken from the lookups: those can be kept from before the user's access changed (issue #181).
+    const [language, access] = await Promise.all([loadUserLanguage(session), loadUserAccess(session, { refresh: fresh }).catch(() => null)]);
     // Field values are kept only for picklists: the describes say which fields are (cached, one call per object).
     const describes = await Promise.all(valueObjects(frames).slice(0, 10).map((o) => loadDescribe(session, o, { language }).catch(() => null)));
     const types = new Map(describes.filter(Boolean).flatMap((d) => (d.fields || []).map((f) => [`${d.name}.${f.name}`, f.type])));
@@ -579,7 +581,7 @@ async function checkPage(tab) {
       details: { counts, found: page.found, overLimit: page.overLimit, duplicates: page.duplicates, values: page.values, frames: frames.length },
     });
     if (!run.replaced) {
-      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault } : null };
+      const result = { rows, counts, total: items.length, found: page.found, overLimit: page.overLimit, cancelled: run.cancelled, seconds, language: lang ? { user: lang.user, orgDefault: lang.orgDefault, access } : null };
       // Kept for "Open in new tab" (issue #116). When that fails, the panel shows the list without the button.
       const checkId = await keepCheck(chrome.storage.session, checkSnapshot({ url: tab.url, title, tabId }, result)).catch((e) => {
         log('warn', 'check-page', `The list could not be kept for a new tab: ${e.message || e}`, { page: pathOf(tab.url) });
@@ -628,6 +630,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // The user's language now (one small call, cached 15 s): labels read in another language are read again.
   const language = await loadUserLanguage(session, { refresh });
   const orgLoad = loadOrgData(session, { refresh, language });
+  const accessLoad = loadUserAccess(session, { refresh }).catch(() => null);
   // In a dialog (or a picklist popup of one), its title names the object being added or edited
   // ("Add Opportunity Team Members"): search that object first.
   if (hints?.dialogTitle) {
@@ -1151,7 +1154,8 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     hints,
     contextObjects: listObject && !objects.includes(listObject) ? [...objects, listObject] : objects,
     warnings,
-    language: { user: org.userLanguage, orgDefault: org.defaultLanguage },
+    // access: what this user may do on the translation screens (issue #181), for the language picked in the panel.
+    language: { user: org.userLanguage, orgDefault: org.defaultLanguage, access: await accessLoad },
   };
 }
 

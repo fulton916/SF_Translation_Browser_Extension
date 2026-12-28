@@ -29,6 +29,7 @@
 
   const HINT_ATTRS = ['data-target-selection-name', 'field-name', 'data-field-api-name', 'data-api-name', 'object-api-name', 'data-id'];
   const { KIND_TEXT, NO_ENTRY, langName, statusText, statusChoices, languageOptions } = globalThis.sftlPanelText; // src/panelText.js
+  const { gotoBlock, linkBlock, canTranslate, requestText, refusedText } = globalThis.sftlGotoAccess; // src/gotoAccess.js
   let lastTarget = null;
   let lastRequest = null;
 
@@ -641,7 +642,8 @@
     return foot;
   }
 
-  function card(r) {
+  /** `text`: the text the card is for, on a Check this page row; else it is the text looked up. */
+  function card(r, text) {
     // A confirmed "not translatable" result is the right answer but has no translation location.
     const conf = r.confidence === 'confirmed' && (r.source === 'Admin work required to translate' || r.source === 'Owned by Salesforce') ? 'confirmed-none' : r.confidence;
     const c = el('div', `card card-${conf}`);
@@ -658,7 +660,7 @@
       c.append(ul);
     }
     const actions = el('div', 'actions');
-    actions.append(...placeActions(r));
+    actions.append(...placeActions(r, text));
     if (r.copy) {
       actions.append(
         button(`Copy ${r.copy.length > 28 ? r.copyLabel || 'API name' : r.copy}`, 'btn secondary', `Copy ${r.copy}`, (ev) => {
@@ -681,9 +683,40 @@
   }
 
   /** A card's "Go to translation" button and its page link ("Open label", …): on its card and on its "Check this page" row. */
-  function placeActions(r) {
+  function placeActions(r, text) {
+    const slot = el('div', 'place');
+    // Drawn again when another "Translate into" language is picked: the user may translate only some (issue #181).
+    slot.drawPlace = () => slot.replaceChildren(...placeButtons(r, text));
+    slot.drawPlace();
+    return [slot];
+  }
+
+  const drawPlaces = () => root?.querySelectorAll('.place').forEach((slot) => slot.drawPlace?.());
+
+  /** In place of a button to a screen this user cannot use: why, and the text to send an admin. */
+  function noAccess(r, block, text = lastRequest?.text) {
+    const box = el('div', 'no-access');
+    const others = block.kind === 'language' ? canTranslate(lastLanguage?.access) : [];
+    box.append(el('div', 'warn', `${block.text}${others.length ? ` You can translate into ${others.join(', ')}: pick it under Translate into.` : ''}`));
+    box.append(
+      button('Copy request for admin', 'btn secondary', 'Copy a message with the text, the place, the language and the access you need', (ev) => {
+        const b = ev.currentTarget;
+        navigator.clipboard
+          .writeText(requestText({ text, where: `${r.source}: ${r.title}` }, targetLang, block))
+          .then(() => (b.textContent = 'Copied'))
+          .catch(() => (b.textContent = 'Could not copy'));
+      })
+    );
+    return box;
+  }
+
+  function placeButtons(r, text) {
     const out = [];
-    if (r.goto) {
+    const access = lastLanguage?.access;
+    const block = gotoBlock(r.goto, targetLang, lastLanguage?.orgDefault, access);
+    const noLink = r.linkText ? linkBlock(r.url, access) : null;
+    if (block || (noLink && !r.goto)) out.push(noAccess(r, block || noLink, text));
+    if (r.goto && !block) {
       out.push(
         button('Go to translation', 'btn', 'Open the exact translation screen and fill in the choices', (ev) => {
           const b = ev.currentTarget;
@@ -702,7 +735,7 @@
         })
       );
     }
-    if (r.linkText) {
+    if (r.linkText && !noLink) {
       const a = el('a', r.goto ? 'btn secondary' : 'btn', r.linkText);
       a.href = new URL(r.url, ORG_ORIGIN).href;
       a.target = '_blank';
@@ -829,7 +862,7 @@
       row.append(el('div', 'muted', `${kind ? `${kind} · ` : ''}${nomatch ? 'Closest text: ' : ''}${r.card.source}: ${r.card.title}`));
       const actions = el('div', 'actions');
       actions.append(
-        ...(nomatch ? [] : placeActions(r.card)),
+        ...(nomatch ? [] : placeActions(r.card, r.text)),
         button('Details', 'link', 'Show the full card for this text', (ev) => {
           const b = ev.currentTarget;
           const open = row.querySelector('.card');
@@ -837,7 +870,7 @@
             open.remove();
             b.textContent = 'Details';
           } else {
-            row.append(card(r.card));
+            row.append(card(r.card, r.text));
             b.textContent = 'Hide details';
           }
         })
@@ -1362,11 +1395,13 @@
       const offered = [...sel.options].some((o) => o.value === chosenLang);
       targetLang = offered ? chosenLang : language?.user || orgDefault;
       sel.value = targetLang;
+      drawPlaces();
     };
     show();
     sel.addEventListener('change', () => {
       picks += 1;
       chosenLang = targetLang = sel.value;
+      drawPlaces();
       ask({ type: 'sftl:translateInto', lang: chosenLang }, 3000).catch(() => {});
     });
     // Another tab, or the page before this one, may have picked. A pick made while this asks wins.
@@ -1555,6 +1590,9 @@
       .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
       .btn { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 12px;
         cursor: pointer; text-decoration: none; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+      .place { display: contents; }
+      .no-access { flex-basis: 100%; }
+      .no-access .warn { margin: 0 0 6px; }
       .btn.secondary { background: var(--panel); color: var(--text); border: 1px solid var(--edge); }
       .icon { background: none; border: 0; font-size: 20px; cursor: pointer; color: var(--muted); line-height: 1; }
       .lang { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 4px 0; }
@@ -1638,8 +1676,16 @@
   const norm = (s) => String(s ?? '').replace(/[\s ]+/g, ' ').trim().replace(/^\*\s*/, '').toLowerCase();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  /** Salesforce let this user open the screen but not translate on it, or refused the page (issue #181). */
+  function refused(p, said) {
+    toast(refusedText(p.package ? 'override' : p.page, p.lang, p.orgDefault, said), true);
+    return finish();
+  }
+
   async function runAutofill(p) {
     const path = location.pathname;
+    // "Insufficient Privileges" in any language: its help link names it (dev org, Dec 2026).
+    if (document.querySelector('a[href*="insufficient_privileges"]')) return refused(p, document.getElementById('errorTitle')?.textContent.trim());
     if (p.page === 'workbench' && /^\/i18n\/(TranslationWorkbench|LabelWorkbenchOverride)/.test(path)) return fillWorkbench(p);
     if (p.page === 'botTranslations' && path === '/chatbots/botBuilder.app' && window.top === window) return fillBotTranslations(p);
     if (p.page === 'dataTranslation' && path.startsWith('/lightning/r/') && window.top === window) return fillDataTranslation(p);
@@ -1837,6 +1883,8 @@
       return;
     }
     const id = /RenameTabStageManager\?id=([^&']+)/.exec(href)?.[1];
+    // A language this user cannot rename in: the list has no Edit link on any row (dev org, Dec 2026).
+    if (!id && !document.querySelector('a[href*="RenameEntityUi"], a[href*="RenameTabStageManager"]')) return refused(p);
     if (!id) {
       toast(`Could not find the "${p.tabLabel}" row. Custom objects only show in a non-default language.`, true);
       return finish();
@@ -1967,6 +2015,11 @@
     if (p.lang && !langSet) {
       warnings.push(`You are not a translator for ${p.lang}. Add it in Translation Language Settings, or pick another language.`);
     }
+    // "Contact your administrator for privileges to translate in this language", or "… to modify overrides".
+    const denied = document.querySelector('.message.errorM4 .messageText')?.innerText.trim();
+    if (denied && (p.package || langSet)) return refused(p, denied);
+    // No language was picked: the page opened on one this user cannot translate. The rest is still filled in.
+    if (denied && !p.lang) warnings.push('Pick a language you can translate into.');
     const objectListBefore = q('assocEntSelect');
     const componentBefore = q('setupEntSelect')?.value;
     if (!(await choose(q, 'setupEntSelect', [p.component], [p.componentLabel]))) {

@@ -157,7 +157,7 @@ test('the right-click menu sends the results to the tab\'s panel', async () => {
   assert.ok(card, `no card for the label: ${result.results.map((r) => r.title)}`);
   assert.equal(card.confidence, 'exact');
   assert.deepEqual(result.contextObjects, ['Demo_Gadget__c']);
-  assert.deepEqual(result.language, { user: 'en_US', orgDefault: 'en_US' });
+  assert.deepEqual(result.language, { user: 'en_US', orgDefault: 'en_US', access: null }, 'this org does not say what the user may do: not known (issue #181)');
   const [entry] = await logged('lookup');
   assert.equal(entry.level, 'info');
   assert.match(entry.message, /^"Gadget Title": \d+ result\(s\)$/);

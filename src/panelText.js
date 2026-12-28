@@ -15,7 +15,14 @@ globalThis.sftlPanelText = (() => {
   const KIND_TEXT = { button: 'Button', tab: 'Tab', 'picklist value': 'Picklist value', section: 'Section', header: 'Header', label: 'Label' };
   const NO_ENTRY = 'No custom label, Rename Tabs, Workbench or Data Translation entry has this text.';
 
+  // Kept by code: a report asks for the same few names once per row, and Intl is slow to set up.
+  const names = new Map();
   function langName(code) {
+    if (!names.has(code)) names.set(code, readName(code));
+    return names.get(code);
+  }
+
+  function readName(code) {
     try {
       // "standard" shows "English (United States)" instead of "American English".
       return new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' }).of(code.replace('_', '-'));
