@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { ITEM_TYPE, labelItems, nameCheck, objectItems, parseObjectTranslation, renamedItems, toCsv } from '../src/report.js';
 import { rowKey } from '../src/reportSave.js';
 import { ReportRows, reportTexts } from '../src/reportRows.js';
-import { IMPORT_MESSAGES, STATUS, countStatuses, skipSavedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults } from '../src/reportImport.js';
-import { SfError, WORKBENCH_MESSAGES } from '../src/sfApi.js';
+import { IMPORT_MESSAGES, STATUS, checkCurrent, countStatuses, orgText, previousItems, skipSavedRows, westernLanguage, decodeCsvBytes, detectSeparator, matchImport, parseCsv, planBatches, readImportRows, saveImport, unguard, upsertBody, upsertResults } from '../src/reportImport.js';
+import { SfError, WORKBENCH_MESSAGES, saveWorkbenchTranslation } from '../src/sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from '../src/labelEdit.js';
 
 // ---------- parsing ----------
@@ -269,13 +269,21 @@ test('upsertMetadata results are read per record', () => {
 const record = (fullName, inner) => `<records xsi:type="CustomObjectTranslation"><fullName>${fullName}</fullName>${inner}</records>`;
 const imported = (rows) => matchImport(rows, report());
 
-function fakeApi({ upsert, read, saveWorkbench, saveLabel } = {}) {
+// `before`: the read before a write (the org as the run saw it: nothing translated); `read`: the read-back after it.
+function fakeApi({ upsert, read, before, saveWorkbench, saveLabel } = {}) {
   const calls = [];
+  let written = false;
   return {
     calls,
     async soap(kind, body) {
       calls.push(body.slice(0, 40));
-      if (body.startsWith('<s:upsertMetadata>')) return upsert ? upsert(body) : '<result><fullName>Demo_Gadget__c-fr</fullName><success>true</success></result>';
+      if (body.startsWith('<s:upsertMetadata>')) {
+        const answer = upsert ? upsert(body) : '<result><fullName>Demo_Gadget__c-fr</fullName><success>true</success></result>';
+        written = !answer.includes('<success>false</success>');
+        return answer;
+      }
+      if (!written) return before ? before(body) : record('Demo_Gadget__c-fr', '');
+      written = false;
       return read ? read(body) : record('Demo_Gadget__c-fr', '<fields><label>Propriétaire</label><name>Demo_Owner__c</name><relationshipLabel>Possédés</relationshipLabel></fields><recordTypes><label>Grand</label><name>Demo_Big</name></recordTypes>');
     },
     saveWorkbench: saveWorkbench || (async () => ({ saved: 'x', readBack: true })),
@@ -293,7 +301,7 @@ test('one upsert and one read save the rows of one record; labels save one at a 
   const api = fakeApi();
   const progress = [];
   const out = await saveImport(rows, api, { onProgress: (d, t) => progress.push(`${d}/${t}`) });
-  assert.deepEqual(api.calls.map((c) => c.slice(0, 18)), ['<s:upsertMetadata>', '<s:readMetadata><s']);
+  assert.deepEqual(api.calls.map((c) => c.slice(0, 18)), ['<s:readMetadata><s', '<s:upsertMetadata>', '<s:readMetadata><s']);
   assert.deepEqual(out.get(2), { ok: true, saved: 'Propriétaire', existing: null });
   assert.deepEqual(out.get(3), { ok: true, saved: 'Grand', existing: null });
   assert.deepEqual(out.get(4), { ok: true, saved: 'Bonjour', existing: { fr: '0Hd000000000009AAA' } });
@@ -386,7 +394,7 @@ test('Cancel stops before the next call; the rows not reached say so', async () 
   const upsert = api.soap;
   api.soap = async (k, b) => {
     const x = await upsert(k, b);
-    if (b.startsWith('<s:readMetadata>')) stop = true; // Cancel clicked during the first call
+    if (x.includes('Propriétaire')) stop = true; // Cancel clicked during the first call's read-back
     return x;
   };
   // Field label and related list label of one field: two calls.
@@ -441,7 +449,7 @@ test('a session that ends before the read-back keeps the rows Salesforce took as
     const out = await saveImport(threeRows(), api);
     assert.deepEqual(out.get(2), { ok: true, saved: 'Propriétaire', existing: null, signedOut: true });
     assert.deepEqual([out.get(3), out.get(4)], [SIGN_IN, SIGN_IN]);
-    assert.equal(api.calls.length, 2, 'no call after the read-back');
+    assert.equal(api.calls.length, 3, 'no call after the read-back');
   }
 });
 
@@ -477,4 +485,159 @@ test('an imported row turns translated in the report', () => {
   assert.equal(now.saved, true);
   assert.equal(now.goto.existing.fr, '0Hd000000000009AAA');
   assert.equal(out.filter((i) => i !== items[out.indexOf(i)]).length, 1, 'other rows stay the same objects');
+});
+
+// ---------- changed in the org after the run, and the previous values (issue #142) ----------
+
+// The field label is translated at run time, the record type is not.
+const oneTranslated = () => {
+  const r = report();
+  r.items = r.items.map((i) => (i.type === ITEM_TYPE.FIELD_LABEL && i.name === 'Demo_Gadget__c.Demo_Owner__c' ? { ...i, translated: true, translation: 'Ancien' } : i));
+  return r;
+};
+const owner = (label, big) =>
+  record('Demo_Gadget__c-fr', `<fields><label>${label}</label><name>Demo_Owner__c</name></fields>${big ? `<recordTypes><label>${big}</label><name>Demo_Big</name></recordTypes>` : ''}`);
+const BIG = { type: ITEM_TYPE.RECORD_TYPE, name: 'Demo_Gadget__c.Demo_Big', master: 'Big Gadget', translation: 'Grand' };
+const bodies = (api) => {
+  const sent = [];
+  const soap = api.soap;
+  api.soap = (kind, body) => (sent.push(body), soap(kind, body));
+  return sent;
+};
+
+test('a text changed, added or removed in the org after the run is flagged and not written; the other rows save', async () => {
+  const rows = matchImport([rec(2, { translation: 'Nouveau' }), rec(3, BIG)], oneTranslated());
+  assert.deepEqual(rows.map((r) => r.status), [STATUS.CHANGED, STATUS.NEW]);
+  // Someone else's newer field label: only the record type is sent.
+  const api = fakeApi({ before: () => owner('Plus récent'), read: () => owner('Plus récent', 'Grand') });
+  const sent = bodies(api);
+  const out = await saveImport(rows, api);
+  assert.deepEqual(out.get(2), { ok: false, reason: IMPORT_MESSAGES.changedSince('Plus récent'), changed: true });
+  assert.deepEqual(out.get(3), { ok: true, saved: 'Grand', existing: null });
+  const upsert = sent.find((b) => b.startsWith('<s:upsertMetadata>'));
+  assert.ok(upsert.includes('Grand') && !upsert.includes('Nouveau'), upsert);
+  // A missing row someone translated since, and a translated one someone removed: nothing is written at all.
+  const none = fakeApi({ before: () => record('Demo_Gadget__c-fr', '<recordTypes><label>Gros</label><name>Demo_Big</name></recordTypes>') });
+  const sentNone = bodies(none);
+  const flagged = await saveImport(rows, none);
+  assert.equal(flagged.get(2).reason, IMPORT_MESSAGES.changedSince(''));
+  assert.equal(flagged.get(3).reason, IMPORT_MESSAGES.changedSince('Gros'));
+  assert.ok(!sentNone.some((b) => b.startsWith('<s:upsertMetadata>')));
+});
+
+test('a text the org already has is not written again, and a failed read writes nothing', async () => {
+  const rows = matchImport([rec(2, { translation: 'Nouveau' })], oneTranslated());
+  const api = fakeApi({ before: () => owner('Nouveau') });
+  const sent = bodies(api);
+  assert.deepEqual((await saveImport(rows, api)).get(2), { ok: true, saved: 'Nouveau', existing: null, unchanged: true });
+  assert.equal(sent.length, 1);
+  const failing = fakeApi({ before: () => { throw new SfError(500, 'boom'); } });
+  const sentFailing = bodies(failing);
+  assert.deepEqual((await saveImport(rows, failing)).get(2), { ok: false, reason: IMPORT_MESSAGES.notChecked('boom') });
+  assert.equal(sentFailing.length, 1);
+});
+
+test('a label and a row saved on its own are checked inside their save', async () => {
+  const label = matchImport([rec(3, { type: ITEM_TYPE.CUSTOM_LABEL, object: '', name: 'Bye', master: 'Goodbye', translation: 'Salut' })], report());
+  const org = (now) => fakeApi({ saveLabel: async ({ value, check }) => (check(now) ? { saved: now, skipped: true } : { saved: value, editor: { languages: [] } }) });
+  assert.deepEqual((await saveImport(label, org('Adieu'))).get(3), { ok: false, reason: IMPORT_MESSAGES.changedSince('Adieu'), changed: true });
+  assert.deepEqual((await saveImport(label, org('Au revoir'))).get(3), { ok: true, saved: 'Salut', existing: null, previous: 'Au revoir' });
+  // A workflow task's save reads its record first: the check gets that record.
+  const task = [{ row: 2, status: STATUS.CHANGED, translation: 'Neuf', item: { translated: true, translation: 'Vieux' }, target: { kind: 'workbench', language: 'fr', target: { kind: 'workflowTask', object: 'A__c', name: 'Call' } } }];
+  const taskApi = (subject) =>
+    fakeApi({ saveWorkbench: async (t, l, v, { check }) => (check(`<workflowTasks><name>Call</name><subject>${subject}</subject></workflowTasks>`) ? { skipped: true } : { saved: v, readBack: true }) });
+  assert.equal((await saveImport(task, taskApi('Autre'))).get(2).changed, true);
+  assert.deepEqual((await saveImport(task, taskApi('Vieux'))).get(2), { ok: true, saved: 'Neuf', existing: null, previous: 'Vieux' });
+});
+
+test('a row save that reads its record first sends nothing when the check says so', async () => {
+  const calls = [];
+  const before = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (calls.push(init.body), { ok: true, status: 200, text: async () => record('A__c-fr', '<workflowTasks><name>Call</name><subject>Autre</subject></workflowTasks>') });
+  try {
+    let seen = '';
+    const out = await saveWorkbenchTranslation({ host: 'x.my.salesforce.com', sid: 's' }, { kind: 'workflowTask', object: 'A__c', name: 'Call' }, 'fr', 'Neuf', { check: (x) => ((seen = x), true) });
+    assert.deepEqual(out, { language: 'fr', skipped: true });
+    assert.match(seen, /Autre/);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].includes('<s:readMetadata>'));
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
+test('the org text is compared as the report shows it: a tab without a plural, a rich prompt body', () => {
+  const tab = { kind: 'renamedObject', object: 'Demo_Gadget__c', form: 'plural' };
+  const singular = '<caseValues><plural>false</plural><value>Gadget</value></caseValues>';
+  assert.deepEqual(orgText(tab, 'fr', singular), { raw: '', shown: 'Gadget' });
+  const row = { translation: 'Gadgets', item: { translated: true, translation: 'Gadget' } };
+  assert.equal(checkCurrent(row, orgText(tab, 'fr', singular)), 'write');
+  assert.equal(checkCurrent(row, orgText(tab, 'fr', `${singular}<caseValues><plural>true</plural><value>Bidules</value></caseValues>`)), 'changed');
+  const body = orgText({ kind: 'prompt', name: 'Tip', version: 'Tip', step: null, tag: 'body' }, 'fr', '<prompts><name>Tip</name><promptVersions><body>&lt;p&gt;Salut&lt;/p&gt;</body><name>Tip</name></promptVersions></prompts>');
+  assert.deepEqual(body, { raw: '<p>Salut</p>', shown: '<p>Salut</p>', quote: 'Salut' });
+  const run = { translated: true, translation: 'Salut', prompt: { raw: '<p>Salut</p>' } };
+  assert.equal(checkCurrent({ translation: 'Bonjour', item: run }, body), 'write');
+  // Only the formatting changed since the run: the plain text is the same, the body is not.
+  assert.equal(checkCurrent({ translation: 'Bonjour', item: run }, { raw: '<p><b>Salut</b></p>' }), 'changed');
+  // After an import, the saved row holds the text read back, not the run's.
+  assert.equal(checkCurrent({ translation: 'Salut', item: { ...run, saved: true, translation: 'Bonjour' } }, { raw: 'Bonjour' }), 'write');
+  // Excel's line breaks against Salesforce's are no change.
+  assert.equal(checkCurrent({ translation: 'x', item: { translated: true, translation: 'a\nb' } }, { raw: 'a\r\nb' }), 'write');
+});
+
+test('the previous values export, imported again, puts the old text back', async () => {
+  const run = oneTranslated();
+  const rows = matchImport([rec(2, { translation: 'Nouveau' }), rec(3, BIG)], run);
+  const first = fakeApi({ before: () => owner('Ancien'), read: () => owner('Nouveau', 'Grand') });
+  const results = await saveImport(rows, first);
+  const was = previousItems(rows, results);
+  assert.deepEqual(was.map((i) => [i.name, i.translation]), [['Demo_Gadget__c.Demo_Owner__c', 'Ancien']], 'the new record type had no text before');
+  // The report after the save, and the exported file read back.
+  new ReportRows(run.items, reportTexts()).save(new Map(rows.map((r) => [rowKey(r.item), { value: results.get(r.row).saved, existing: null }])));
+  const file = readImportRows(toCsv(was));
+  assert.deepEqual(file.missing, []);
+  const back = matchImport(file.records, run);
+  assert.deepEqual(back.map((r) => [r.status, r.translation, r.old]), [[STATUS.CHANGED, 'Ancien', 'Nouveau']]);
+  const second = fakeApi({ before: () => owner('Nouveau', 'Grand'), read: () => owner('Ancien', 'Grand') });
+  const sent = bodies(second);
+  assert.equal((await saveImport(back, second)).get(2).saved, 'Ancien');
+  assert.match(sent.find((b) => b.startsWith('<s:upsertMetadata>')), /<s:label>Ancien<\/s:label>/);
+});
+
+test('a text written but not read back is in the previous values', async () => {
+  const rows = matchImport([rec(2, { translation: 'Nouveau' })], oneTranslated());
+  const results = await saveImport(rows, fakeApi({ before: () => owner('Ancien'), read: () => Promise.reject(new SfError(500, 'boom')) }));
+  assert.deepEqual(results.get(2), { ok: false, reason: IMPORT_MESSAGES.notReadBack, previous: 'Ancien' });
+});
+
+test('after a group is refused, each row is read again before its own save', async () => {
+  const rows = matchImport([rec(2, { translation: 'Nouveau' }), rec(3, BIG)], oneTranslated());
+  let reads = 0;
+  const saved = [];
+  // The group's read finds the run's texts; someone changes the field label while the group is refused.
+  const api = fakeApi({
+    before: () => owner(++reads === 1 ? 'Ancien' : 'Entre-temps'),
+    upsert: () => '<result><errors><message>no</message><statusCode>UNKNOWN</statusCode></errors><fullName>Demo_Gadget__c-fr</fullName><success>false</success></result>',
+    saveWorkbench: async (t, l, v) => (saved.push(v), { saved: v, readBack: true }),
+  });
+  const out = await saveImport(rows, api);
+  assert.deepEqual(out.get(2), { ok: false, reason: IMPORT_MESSAGES.changedSince('Entre-temps'), changed: true });
+  assert.deepEqual(saved, ['Grand']);
+  assert.equal(out.get(3).ok, true);
+});
+
+test('a write Salesforce took but did not give back, or may have taken, keeps the previous text', async () => {
+  const rows = matchImport([rec(2, { translation: 'Nouveau' })], oneTranslated());
+  const notBack = await saveImport(rows, fakeApi({ before: () => owner('Ancien'), read: () => record('Demo_Gadget__c-fr', '') }));
+  assert.deepEqual(notBack.get(2), { ok: false, reason: WORKBENCH_MESSAGES.notKept, previous: 'Ancien' });
+  const lost = await saveImport(rows, fakeApi({ before: () => owner('Ancien'), upsert: () => { throw new TypeError('Failed to fetch'); } }));
+  assert.deepEqual(lost.get(2), { ok: false, reason: 'Failed to fetch', previous: 'Ancien' });
+  const refused = await saveImport(rows, fakeApi({ before: () => owner('Ancien'), upsert: () => '<result><errors><message>no</message><statusCode>UNKNOWN</statusCode></errors><fullName>Demo_Gadget__c-fr</fullName><success>false</success></result>' }));
+  assert.equal(refused.get(2).previous, undefined, 'a refused write replaced nothing');
+});
+
+test('a label someone else translated with the same text keeps its record Id', async () => {
+  const label = matchImport([rec(3, { type: ITEM_TYPE.CUSTOM_LABEL, object: '', name: 'Greeting', master: 'Hello', translation: 'Bonjour' })], report());
+  const api = fakeApi({ saveLabel: async ({ check }) => (check('Bonjour', '0Hd000000000009AAA') ? { skipped: true } : { saved: 'x' }) });
+  assert.deepEqual((await saveImport(label, api)).get(3), { ok: true, saved: 'Bonjour', existing: { fr: '0Hd000000000009AAA' }, unchanged: true });
 });

@@ -4,11 +4,14 @@
 // Import a filled-in report CSV (issue #3): read the file in the browser, match each row to a report row, show a
 // preview, then save the translations with the row Save's own saves. Workbench rows go in groups: one Metadata API
 // upsertMetadata call sends up to 10 records, each with many entries (Salesforce merges them like one entry).
+// Every text is read from the org again just before its write: one changed after the run is not overwritten (#142).
 // Parsing, matching and grouping are pure and unit tested; saveImport gets its Salesforce calls passed in.
 
 import { saveTarget, checkValue, rowKey, SAVE_KIND } from './reportSave.js';
-import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue, sessionEnded } from './sfApi.js';
+import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpsertResult, SfError, plainWorkbenchError, escapeXml, xmlBlocks, xmlValue, sessionEnded } from './sfApi.js';
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
+import { parseObjectTranslation, shownName, tabName } from './report.js';
+import { htmlToText } from './locator.js';
 
 export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
 
@@ -25,6 +28,11 @@ export const IMPORT_MESSAGES = {
   cancelled: 'Cancel was clicked before this row.',
   notReadBack: 'Saved, but the read-back did not return it. Run again to see it.',
   signIn: 'sign in again',
+  changedSince: (now) =>
+    now
+      ? `Changed in the org after the run, so not overwritten. The org now has: "${now}". To replace it, run the report again, then import the file again.`
+      : 'Removed from the org after the run, so not written. To write it, run the report again, then import the file again.',
+  notChecked: (why) => `The text in the org was not read, so it was not overwritten: ${why}`,
 };
 
 // ---------- reading the file ----------
@@ -226,6 +234,52 @@ export function countStatuses(rows) {
   return out;
 }
 
+// ---------- the org as it is now ----------
+
+/**
+ * What the org holds now for a Workbench row's target. `record`: the XML of its translation record, '' when none.
+ * Returns { raw: the text the save would overwrite, shown: the text a report run would show }, '' for none;
+ * `quote`: the text to tell the user, when `raw` is rich text.
+ */
+export function orgText(target, language, record) {
+  const raw = workbenchEntry(target, language).read(record) ?? '';
+  if (RENAME_KINDS.has(target.kind)) {
+    // The report can show a name's other form: a tab with no plural yet shows the singular.
+    const t = parseObjectTranslation(record);
+    const field = () => t?.fields.find((f) => f.name === target.renameKey)?.caseValues;
+    const shown = target.kind === 'renamedField' ? shownName(field()) : (target.form === 'plural' ? tabName : shownName)(t?.caseValues);
+    return { raw, shown: shown ?? '' };
+  }
+  // A prompt's body is rich text: compared as it is, quoted as plain text.
+  if (target.kind === 'prompt' && target.tag === 'body') return { raw, shown: raw, quote: htmlToText(raw) };
+  return { raw, shown: raw };
+}
+
+const compared = (v) => lines(v).trim();
+
+/**
+ * A New or Changed row against the org's text now (orgText): 'same' when the org already has the file's text,
+ * 'write' when it still has what the run read (or nothing a save would replace), else 'changed'. Pure.
+ */
+export function checkCurrent(row, { raw, shown = raw }) {
+  if (compared(raw) === compared(row.translation)) return 'same';
+  // A rich prompt body is shown as plain text: the run's own copy is compared. A saved row holds the text read back.
+  const { item } = row;
+  const run = compared(item.translated ? (item.saved ? null : item.prompt?.raw) ?? item.translation : '');
+  return run === compared(raw) || run === compared(shown) ? 'write' : 'changed';
+}
+
+/**
+ * The report rows an import replaced, each with the text it had before: what "Export previous values" writes, in the
+ * import's own format. `results`: saveImport's. A row that had no text before is left out: an import removes nothing.
+ */
+export function previousItems(rows, results) {
+  return (rows || []).flatMap((r) => {
+    const was = results?.get(r.row)?.previous;
+    return was ? [{ ...r.item, translation: was, change: '', grammar: null }] : [];
+  });
+}
+
 // ---------- saving ----------
 
 const MAX_RECORDS = 10; // upsertMetadata and readMetadata: at most 10 records a call
@@ -324,10 +378,12 @@ const isLabelNoAccess = (e) => e?.message === LABEL_MESSAGES.noSavePermission ||
 
 /**
  * Saves the New and Changed rows of an import. `rows`: matchImport's (others are left out).
- * `api`: { soap(kind, body) → XML, saveWorkbench(target, language, value) → { saved, readBack },
- * saveLabel({ labelId, language, value }) → { saved, editor }, forget() (drop the org's cached reads) }.
+ * `api`: { soap(kind, body) → XML, saveWorkbench(target, language, value, { check }) → { saved, readBack },
+ * saveLabel({ labelId, language, value, check }) → { saved, editor }, forget() (drop the org's cached reads) }.
+ * Each text is read just before its write (checkCurrent): a row changed in the org after the run is not written.
  * `stopped()`: true once Cancel is clicked; checked before each call. `onProgress(done, total)`.
- * Returns Map row → { ok: true, saved, existing } | { ok: false, reason }.
+ * Returns Map row → { ok: true, saved, existing } | { ok: false, reason }. `unchanged`: the org already had the text,
+ * nothing was written; `changed`: changed in the org after the run; `previous`: the text a write replaced.
  * An ended session stops every save left (IMPORT_MESSAGES.signIn). Its rows, and the saved ones it could not read back
  * (`saved` is then the text sent), have signedOut: true.
  * A missing permission stops the saves of that kind (Workbench or custom label): every one left gets the message.
@@ -336,11 +392,32 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   const todo = (rows || []).filter((r) => r.status === STATUS.NEW || r.status === STATUS.CHANGED);
   const out = new Map();
   let done = 0;
-  const finish = (r, result) => {
-    out.set(r.row, result);
+  const previous = new Map(); // row → the text in the org just before its write
+  // `wrote`: the text reached Salesforce, so the one it replaced is kept.
+  const finish = (r, result, wrote = result.ok && !result.unchanged) => {
+    // `unchanged` after an earlier read that differed: the group's write (or someone) put the text there since.
+    const was = wrote || result.unchanged ? previous.get(r.row) : null;
+    out.set(r.row, was ? { ...result, previous: was } : result);
     onProgress(++done, todo.length);
   };
   const fail = (r, reason) => finish(r, { ok: false, reason });
+  const unconfirmed = (r, reason) => finish(r, { ok: false, reason }, true);
+  // True when the row is not written, as the org's text `now` (orgText) says; the row is then finished.
+  const leave = (r, now) => {
+    const verdict = checkCurrent(r, now);
+    if (verdict === 'same') finish(r, { ok: true, saved: now.raw, existing: now.existing ?? null, unchanged: true });
+    else if (verdict === 'changed') finish(r, { ok: false, reason: IMPORT_MESSAGES.changedSince(now.quote || now.shown || now.raw), changed: true });
+    else {
+      if (compared(now.raw)) previous.set(r.row, now.raw);
+      return false;
+    }
+    return true;
+  };
+  const readRecords = async (type, records) => {
+    const names = records.map((rec) => `<s:fullNames>${escapeXml(rec.fullName)}</s:fullNames>`).join('');
+    const xml = await api.soap('metadata', `<s:readMetadata><s:type>${type}</s:type>${names}</s:readMetadata>`);
+    return new Map(xmlBlocks(xml, 'records').map((x) => [xmlValue(x, 'fullName'), x]));
+  };
   const workbench = todo.filter((r) => r.target.kind === SAVE_KIND.WORKBENCH);
   // Rename Tabs names, workflow task subjects and report type descriptions read their record first: each is saved on its own.
   const grouped = workbench.filter((r) => !readsFirst(r.target.target));
@@ -356,32 +433,57 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
   const unread = (r) => ((signedOut = true), finish(r, { ok: true, saved: r.translation, existing: null, signedOut: true }));
 
   // One Workbench row on its own, with the row Save's own save (also the way after a group refused as a whole).
-  const saveSingle = async (r) => {
+  const saveSingle = async (r, check) => {
     if (workbenchStop) return fail(r, workbenchStop);
     try {
-      const res = await api.saveWorkbench(r.target.target, r.target.language, r.translation);
+      const res = await api.saveWorkbench(r.target.target, r.target.language, r.translation, { check });
+      if (res.skipped) return;
       if (res.signedOut) return unread(r);
-      if (!res.readBack) return fail(r, IMPORT_MESSAGES.notReadBack);
-      if (res.saved == null) return fail(r, RENAME_KINDS.has(r.target.target.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
+      if (!res.readBack) return unconfirmed(r, IMPORT_MESSAGES.notReadBack);
+      if (res.saved == null) return unconfirmed(r, RENAME_KINDS.has(r.target.target.kind) ? 'Saved, but Salesforce shows no name yet. Run again to see it.' : WORKBENCH_MESSAGES.notKept);
       finish(r, { ok: true, saved: res.saved, existing: null });
     } catch (e) {
       if (sessionEnded(e)) return void (signedOut = true); // this row and the rest are marked at the end
       if (isWorkbenchNoAccess(e)) workbenchStop = WORKBENCH_MESSAGES.noPermission;
-      fail(r, e.message || String(e));
+      finish(r, { ok: false, reason: e.message || String(e) }, !!e.written);
     }
   };
 
   const calls = planBatches(grouped.map((r) => ({ id: r.row, target: r.target.target, language: r.target.language, value: r.translation })));
   for (const call of calls) {
-    const entries = call.records.flatMap((rec) => rec.entries);
+    let entries = call.records.flatMap((rec) => rec.entries);
     if (halted()) break;
     if (workbenchStop) {
       for (const e of entries) fail(byRow.get(e.id), workbenchStop);
       continue;
     }
+    let now;
+    try {
+      now = await readRecords(call.type, call.records);
+    } catch (e) {
+      if (sessionEnded(e)) {
+        signedOut = true;
+        break;
+      }
+      if (isWorkbenchNoAccess(e)) workbenchStop = WORKBENCH_MESSAGES.noPermission;
+      for (const x of entries) fail(byRow.get(x.id), workbenchStop || IMPORT_MESSAGES.notChecked(plainWorkbenchError(e)));
+      continue;
+    }
+    if (halted()) break; // Cancel during the read: nothing of this group is written yet
+    const records = call.records
+      .map((rec) => {
+        const keep = rec.entries.filter((e) => {
+          const r = byRow.get(e.id);
+          return !leave(r, orgText(r.target.target, r.target.language, now.get(rec.fullName) || ''));
+        });
+        return { ...rec, entries: keep };
+      })
+      .filter((rec) => rec.entries.length);
+    if (!records.length) continue;
+    entries = records.flatMap((rec) => rec.entries);
     let results;
     try {
-      results = upsertResults(await api.soap('metadata', upsertBody(call)));
+      results = upsertResults(await api.soap('metadata', upsertBody({ type: call.type, records })));
     } catch (e) {
       if (sessionEnded(e)) {
         signedOut = true;
@@ -392,42 +494,55 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
         for (const x of entries) fail(byRow.get(x.id), workbenchStop);
         continue;
       }
-      results = new Map(call.records.map((rec) => [rec.fullName, e]));
+      results = new Map(records.map((rec) => [rec.fullName, e]));
     }
     api.forget?.();
-    const saved = call.records.filter((rec) => results.get(rec.fullName) === null);
+    const saved = records.filter((rec) => results.get(rec.fullName) === null);
     // Read the saved records back, as the row Save does: the text Salesforce kept.
     let back = null;
     if (saved.length) {
       try {
-        const xml = await api.soap('metadata', `<s:readMetadata><s:type>${call.type}</s:type>${saved.map((rec) => `<s:fullNames>${escapeXml(rec.fullName)}</s:fullNames>`).join('')}</s:readMetadata>`);
-        back = new Map(xmlBlocks(xml, 'records').map((x) => [xmlValue(x, 'fullName'), x]));
+        back = await readRecords(call.type, saved);
       } catch (e) {
         if (sessionEnded(e)) signedOut = true; // the rows below are saved: keep them
       }
     }
-    for (const rec of call.records) {
+    for (const rec of records) {
       const err = results.has(rec.fullName) ? results.get(rec.fullName) : new Error('Salesforce did not answer the save.');
       if (err === null) {
         for (const e of rec.entries) {
           const r = byRow.get(e.id);
           if (!back) {
             if (signedOut) unread(r);
-            else fail(r, IMPORT_MESSAGES.notReadBack);
+            else unconfirmed(r, IMPORT_MESSAGES.notReadBack);
             continue;
           }
           const record = back.get(rec.fullName);
           const value = record == null ? undefined : e.read(record);
-          if (value == null) fail(r, WORKBENCH_MESSAGES.notKept);
+          if (value == null) unconfirmed(r, WORKBENCH_MESSAGES.notKept);
           else finish(r, { ok: true, saved: value, existing: null });
         }
       } else if (rec.entries.length === 1) {
-        fail(byRow.get(rec.entries[0].id), plainWorkbenchError(err));
+        // Not Salesforce's answer (a lost connection): the write may have happened.
+        finish(byRow.get(rec.entries[0].id), { ok: false, reason: plainWorkbenchError(err) }, !(err instanceof SfError));
       } else {
-        // The record was refused as a whole: each row alone, so each gets its own answer.
+        // The record was refused as a whole: each row alone, so each gets its own answer. Each is read again first:
+        // these saves take time, and someone may change a text meanwhile.
         for (const e of rec.entries) {
           if (halted()) break;
-          await saveSingle(byRow.get(e.id));
+          const r = byRow.get(e.id);
+          let again;
+          try {
+            again = await readRecords(call.type, [rec]);
+          } catch (e2) {
+            if (sessionEnded(e2)) {
+              signedOut = true;
+              break;
+            }
+            fail(r, IMPORT_MESSAGES.notChecked(plainWorkbenchError(e2)));
+            continue;
+          }
+          if (!leave(r, orgText(r.target.target, r.target.language, again.get(rec.fullName) || ''))) await saveSingle(r);
         }
       }
     }
@@ -435,7 +550,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
 
   for (const r of oneByOne) {
     if (halted()) break;
-    await saveSingle(r);
+    await saveSingle(r, (record) => leave(r, orgText(r.target.target, r.target.language, record)));
   }
 
   for (const r of labels) {
@@ -446,9 +561,10 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       continue;
     }
     try {
-      const res = await api.saveLabel({ labelId: r.target.labelId, language: r.target.language, value: r.translation });
+      const res = await api.saveLabel({ labelId: r.target.labelId, language: r.target.language, value: r.translation, check: (current, id) => leave(r, { raw: current ?? '', existing: id ? { [r.target.language]: id } : null }) });
+      if (res.skipped) continue;
       if (res.saved == null) {
-        fail(r, IMPORT_MESSAGES.notReadBack);
+        unconfirmed(r, IMPORT_MESSAGES.notReadBack);
         continue;
       }
       const id = res.editor?.languages?.find((l) => l.code === r.target.language)?.id;
@@ -461,7 +577,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
       }
       if (e?.message === LABEL_MESSAGES.noReadPermission) labelReadStop = e.message;
       else if (isLabelNoAccess(e)) labelStop.set(r.target.language, e.message);
-      fail(r, e.message || String(e));
+      finish(r, { ok: false, reason: e.message || String(e) }, !!e.written);
     }
   }
 

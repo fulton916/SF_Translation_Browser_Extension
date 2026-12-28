@@ -225,13 +225,15 @@ test('a subject save reads the record, sends the Comment translation with the su
 
 test('Import CSV: a workflow task subject is saved on its own (it reads its record first), never in a grouped upsert', async () => {
   assert.ok(READ_FIRST_KINDS.has('workflowTask'));
-  const row = (n, kind, name) => ({ row: n, status: STATUS.NEW, translation: 'Rappeler', target: { kind: SAVE_KIND.WORKBENCH, language: 'fr', target: { kind, object: 'Demo_Gadget__c', name } } });
+  const row = (n, kind, name) => ({ row: n, status: STATUS.NEW, translation: 'Rappeler', item: { translated: false }, target: { kind: SAVE_KIND.WORKBENCH, language: 'fr', target: { kind, object: 'Demo_Gadget__c', name } } });
   const soap = [];
   const single = [];
   const api = {
     async soap(kind, body) {
       soap.push(body.slice(0, 18));
-      return body.startsWith('<s:upsertMetadata>') ? '<result><fullName>Demo_Gadget__c-fr</fullName><success>true</success></result>' : readReply(COT_FR.replace('<label><!-- Gadget Card --></label>', '<label>Rappeler</label>'));
+      if (body.startsWith('<s:upsertMetadata>')) return '<result><fullName>Demo_Gadget__c-fr</fullName><success>true</success></result>';
+      // Before the write the field set is not translated; the read-back after it is.
+      return readReply(soap.length === 1 ? COT_FR : COT_FR.replace('<label><!-- Gadget Card --></label>', '<label>Rappeler</label>'));
     },
     saveWorkbench: async (t) => (single.push(t.kind), { saved: 'Rappeler', readBack: true }),
     saveLabel: async () => ({}),
@@ -239,6 +241,6 @@ test('Import CSV: a workflow task subject is saved on its own (it reads its reco
   };
   const out = await saveImport([row(2, 'workflowTask', 'Call_Back'), row(3, 'fieldSet', 'Demo_Card')], api);
   assert.deepEqual(single, ['workflowTask']);
-  assert.deepEqual(soap, ['<s:upsertMetadata>', '<s:readMetadata><s'], 'the field set alone is grouped');
+  assert.deepEqual(soap, ['<s:readMetadata><s', '<s:upsertMetadata>', '<s:readMetadata><s'], 'the field set alone is grouped');
   assert.deepEqual([out.get(2)?.ok, out.get(3)?.ok], [true, true]);
 });
