@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
+import { getSession, connectionLost, askMetadataAgain, loadOrgData, loadUserLanguage, loadDescribe, loadDataTranslation, loadLabelTranslations, CHECK_LABEL_LIMITS, loadFlexiPageComponent, loadNearestFlexiPageComponent, loadFlowScreens, loadValueSet, loadRecordTypeId, loadCompactLayoutLabels, loadLayoutLabelsIn, loadActiveLanguageCodes, loadMasterDescribe, loadObjectTranslation, loadLookupFilters, loadUtilityApps, loadUtilityBar, loadPipelineMetrics, loadPipelineRollup, loadForecastColumns, loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadPrompts, loadPipelineMetricTranslations, loadTranslationsTabIds, loadPathStepTranslations, withPathStepTranslations, forgetOrgCaches } from './sfApi.js';
 import { loadReport, loadDashboard, loadReportTypes, loadReportTypeMaster, loadFolder } from './analyticsApi.js';
 import { loadBot, loadBotPart, loadBotList, loadMessagingComponents, isUserName } from './chatApi.js';
-import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, dropCount, pageText, matchType, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
+import { HOME_PAGE_OBJECT, locate, withLayoutLabels, rowListName, contextObjects, objectFromTitle, buildGotoUrl, normalize, dropCount, pageText, matchType, matchingLabelIds, detectAreas, findUtilityItem, needsOrgWideSearch, isSpecTypeSetupPage, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, forecastTile, botIdsOf } from './locator.js';
 import { loadRecordAlerts, loadRecordAlertFields, withRecordAlertFields } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, withDataConnectorTranslations } from './dataConnectors.js';
 import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, loadOrgSharingReasonTranslations, loadOrgWorkflowTaskTranslationsAll, loadFlowTranslations, loadHomeLinkTranslations, withFlowTranslations, forgetSectionTranslations } from './orgIndex.js';
@@ -659,12 +659,19 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
   // The text as compared with what is read so far; `needleWith` also looks at data read later (locator.js pageText).
   const needleWith = (source) => normalize(pageText(text, [org, describes, source]));
   const needle = needleWith();
-  const labelIds = (org.customLabels || []).filter((l) => matchType(needle, l.Value)).map((l) => l.Id);
+  const labelIds = matchingLabelIds(needle, org.customLabels);
   let labelTranslations = null;
+  let labelsRead; // set when not every translation was read: the labels whose translations are all there
   const warnings = [...(org.warnings || []), ...dataTranslations.map((d) => d.warning).filter(Boolean)];
   if (org.customLabels) {
-    labelTranslations = await loadLabelTranslations(session, pageText(text, [org, describes]), labelIds).catch((e) => {
+    const onWarning = (w, read) => {
+      warnings.push(w);
+      labelsRead = read;
+    };
+    const options = { onWarning, ...(batch ? CHECK_LABEL_LIMITS : {}) };
+    labelTranslations = await loadLabelTranslations(session, pageText(text, [org, describes]), labelIds, options).catch((e) => {
       warnings.push(`Custom label translations not searched: ${plainReadError(e)}`);
+      labelsRead = new Set();
       return null;
     });
   }
@@ -999,7 +1006,7 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     });
     pathSteps = withPathStepTranslations(pathSteps, tr);
   }
-  const input = { text, hints, org: { ...org, pathSteps, labelTranslations, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, recordAlerts, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, botListUnread, chatSenderIsUser, usersUnread, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
+  const input = { text, hints, org: { ...org, pathSteps, labelTranslations, labelsRead, valueSets, masterDescribes, sectionTranslations, validationTranslations, lookupFilters, lookupFilterTranslations, utilityBars, pipelineMetrics, pipelineMetricTranslations, pipelineRollup, forecastColumns, timelines, specTypes, recordAlerts, verificationFields, explanationTemplates, prompts, bot, botUnread, botKind, chatBots, botListUnread, chatSenderIsUser, usersUnread, messagingComponents, messagingUnread, analytics }, describes: liveDescribes, dataTranslations, record, pageUrls: urls, pageComponent, listObject };
   let located = locate(input);
   // Nothing confirmed on this page's objects (or a layout section header): search every object's page layout
   // sections, buttons and screen flows too (read once per org, kept 24 hours; "Refresh org data" reads them again).
