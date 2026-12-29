@@ -808,7 +808,7 @@ const modifiesAll = (session) =>
  * user cannot see (Health Cloud scratch org, Dec 2026, issue #213: a user with Modify Metadata and Customize Application
  * got 234 of the admin's 286 types, without record alerts, specification types and explanation templates). So the read
  * fails and the caller's note says why. That refusal is kept as long as a list. `key`: for a feature read in two ways.
- * Identity verification needs its license even with Modify All Data: such a user still gets an empty list.
+ * Identity verification needs its license even with Modify All Data: such a user still gets an empty list (issue #246).
  */
 export function featureList(cache, session, refresh, type, load, key = session.host) {
   const none = async (e) => {
