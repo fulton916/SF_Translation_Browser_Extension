@@ -1288,7 +1288,7 @@
     s.textContent = `
       :host { all: initial; }
       /* Salesforce Capability Pack's light colors and our orange --accent (theme.css), the orange of the "Update this" arrow: the panel stays light, as Salesforce pages are. */
-      .panel { --bg: #f6f3ec; --panel: #fffdf8; --raised: #efeadf; --text: #1f1b16; --muted: #5f574b; --line: rgba(31,27,22,.14); --edge: rgba(31,27,22,.35);
+      .panel { --bg: #f6f3ec; --panel: #fffdf8; --raised: #efeadf; --text: #1f1b16; --muted: #5f574b; --line: rgba(31,27,22,.14); --edge: rgba(31,27,22,.35); --field-edge: #857c6e;
         --accent: #ff9a3c; --accent-text: #3a1d00; --link: #2f4a74; --risk: #9b2c2c; --good: #3f6b3a; --good-bg: #e9efe1; --warn: #a4461a; --warn-bg: #fbece0; }
       /* 400px wide, less in a window narrower than 432px (or zoomed in), so the left edge stays on screen (issue #187). */
       .panel { width: 400px; max-width: calc(100vw - 32px); max-height: calc(100vh - 96px); overflow: auto; background: var(--bg); color: var(--text); color-scheme: light;
@@ -1327,14 +1327,14 @@
       .btn.secondary { background: var(--panel); color: var(--text); border: 1px solid var(--edge); }
       .icon { background: none; border: 0; font-size: 20px; cursor: pointer; color: var(--muted); line-height: 1; }
       .lang { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; margin: 4px 0; }
-      .lang-select { background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; font-size: 12px; padding: 2px; max-width: min(240px, 100%); min-width: 0; }
+      .lang-select { background: var(--panel); color: var(--text); border: 1px solid var(--field-edge); border-radius: 4px; font: inherit; font-size: 12px; padding: 2px; max-width: min(240px, 100%); min-width: 0; }
       .foot { margin-top: 8px; text-align: right; }
       .link { background: none; border: 0; color: var(--link); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
       .rest { margin-top: 4px; } .rest .link { padding: 4px 0; text-align: left; }
       .editor { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }
       .edit-head { display: flex; justify-content: space-between; gap: 6px; }
       .edit-lang { font-weight: 600; }
-      .edit-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px; background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; resize: vertical; margin-top: 2px; }
+      .edit-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px; background: var(--panel); color: var(--text); border: 1px solid var(--field-edge); border-radius: 4px; resize: vertical; margin-top: 2px; }
       .edit-count { margin-left: auto; align-self: center; }
       .edit-count.over { color: var(--risk); font-weight: 600; }
       .my-lang { margin: 2px 0 4px; }
