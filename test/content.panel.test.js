@@ -129,6 +129,24 @@ test('Go to translation sends the card and the language picked; a refusal shows 
   page.close();
 });
 
+test('a language this user cannot translate: the reason takes the button\'s place and is read out; App Manager says its own (#198)', async () => {
+  const access = { viewSetup: true, customize: false, manage: false, modifyAll: false, languages: { fr: true, de: false } };
+  const app = { ...CARD, title: 'Utility item label', goto: undefined, linkText: 'Open App Manager', url: '/lightning/setup/NavigationMenus/home' };
+  const page = await openPage();
+  page.showPanel({ ...RESULTS, language: { ...RESULTS.language, access }, results: [CARD, app] });
+  await page.advance(200);
+  assert.ok(button(page, 'Go to translation'));
+  assert.equal(texts(page, '.no-access .warn').length, 1);
+  assert.match(texts(page, '.no-access .warn')[0], /^Your user can't open App Manager\./);
+  const pick = q(page, '.lang-select');
+  pick.value = 'de';
+  pick.dispatchEvent(new page.window.Event('change'));
+  await page.advance(200);
+  assert.equal(button(page, 'Go to translation'), undefined);
+  assert.match(q(page, '[role="status"]').textContent, /^Your user can't translate into German\. .*You can translate into French: pick it under Translate into\.$/, 'not the App Manager reason again');
+  page.close();
+});
+
 test('the extension does not answer, or was reloaded: the panel says to refresh the page', async () => {
   const silent = await openPage({ replies: { 'sftl:refresh': NO_REPLY } });
   silent.showPanel(ERROR);

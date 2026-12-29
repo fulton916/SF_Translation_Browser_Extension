@@ -96,12 +96,21 @@ Inspection metric names, which that edition lacks, on a Health Cloud org.
   - Translation Workbench: enabled in the org, plus **Manage Translation** (or you are set up as a
     translator for the target language).
   - Custom label translations: **Manage Translation**, or you are set up as a translator for the target language.
-  - Rename Tabs and Labels: **Customize Application**, or you are set up as a translator for the target language (with
-    View Setup and Configuration). Opened as a French translator on a Developer Edition org (December 2026): French opens
-    for editing; German and the org default language answer "Insufficient Privileges".
-  - Data Translation (record data): **Manage Translation** and **Create Documents** to export and import
-    the translation files. Finding a record's text needs **Read** access on its object (e.g.
-    Product2). Turning data translation on for a field needs **Customize Application** and
+    A label's original text needs **Customize Application**.
+  - Rename Tabs and Labels: **Manage Translation** (every language, the org default too), or you are set up as a
+    translator for the target language.
+  - Workbench Override (package items): **Customize Application**. Manage Translation is not enough.
+  - All of these are Setup pages: without **View Setup and Configuration** Salesforce refuses each one. Manage
+    Translation and Customize Application always include it.
+  - Bot builder: **View Setup and Configuration** to open it, **Manage Translation** to edit its translations (Manage Bots
+    does not; scratch org, December 2026). A translator for one language was not tried there, so that user keeps the button.
+  - App Manager (a card's page link): **Customize Application** and **Modify All Data**.
+  - Each was opened on a Developer Edition org (December 2026) as a French translator, a user without View Setup, a user
+    with Manage Translation and a user with Customize Application.
+  - Data Translation (record data): the record's Translations tab needs **Read** access on the object (e.g. Product2) and
+    **Manage Translation**, or you are set up as a translator for the target language. Without View Setup and
+    Configuration you click the tab yourself. Exporting and importing the translation files needs **Manage Translation** and
+    **Create Documents**. Turning data translation on for a field needs **Customize Application** and
     **Modify All Data**.
 
 ## Reading the panel

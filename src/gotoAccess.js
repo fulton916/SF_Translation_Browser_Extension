@@ -10,46 +10,64 @@
 // editing. German and English: the label's Edit page and Rename Tabs answer "Insufficient Privileges", the Rename Tabs
 // list has no Edit links, and the Workbench opens but says "Contact your administrator for privileges to translate in
 // this language". Translation.CanManage says the same per language.
+//
+// The other user types (issue #198, same org). No View Setup: Salesforce refuses every Setup page. Manage Translation alone:
+// the label translations, Rename Tabs (the org default language too) and the Workbench open in every language, but a
+// label's original text and the Override page are refused. Customize Application, which Salesforce gives only together
+// with Manage Translation and View Setup, opens those two. App Manager needs Modify All Data as well. A record's
+// Translations tab opens without View Setup; Salesforce saves only the languages the user translates. The bot builder
+// (scratch org) needs View Setup to open, and Manage Translation to edit a translation: without it the cells are
+// read-only, with Manage Bots too. A translator for one language was not tried there, so that user keeps the button.
 globalThis.sftlGotoAccess = (() => {
   const { langName } = globalThis.sftlPanelText;
   const ASK = 'Ask your Salesforce admin';
   const SETUP_NEED = 'the View Setup and Configuration permission';
   const CUSTOMIZE_NEED = 'the Customize Application permission';
+  const MANAGE_NEED = 'the Manage Translation permission';
+  const APP_MANAGER_NEED = 'the Customize Application and Modify All Data permissions';
 
   const translatorNeed = (lang) => (lang ? `translator access for ${langName(lang)}` : 'translator access for your language');
 
   /** What to ask for, by the kind of screen. */
   function needFor(page, lang, orgDefault) {
-    if (page === 'rename') return lang && lang === orgDefault ? CUSTOMIZE_NEED : `${translatorNeed(lang)}, or ${CUSTOMIZE_NEED}`;
-    return `${translatorNeed(lang)}, or the Manage Translation permission`;
+    if (page === 'override') return CUSTOMIZE_NEED;
+    if (page === 'botTranslations') return MANAGE_NEED;
+    return page === 'rename' && lang && lang === orgDefault ? MANAGE_NEED : `${translatorNeed(lang)}, or ${MANAGE_NEED}`;
   }
 
   const blocked = (kind, text, need) => ({ kind, text: `${text} ${ASK} for ${need}.`, need });
 
   /**
    * Why this user cannot use the screen of `goto` in `lang`, or null when they can or when it is not known: only a
-   * clear no takes the button away. `access` (sfApi.js loadUserAccess): { viewSetup, customize, manage, languages:
+   * clear no takes the button away. `access` (sfApi.js loadUserAccess): { viewSetup, customize, manage, modifyAll, languages:
    * { code → can translate it } or null }, or null when it could not be read.
-   * Returns { kind: 'setup' | 'language' | 'master', text, need }.
+   * Returns { kind: 'setup' | 'language' | 'master' | 'override', text, need }.
    */
   function gotoBlock(goto, lang, orgDefault, access) {
-    // A record page, and the bot builder: other permissions decide those, and they were not checked.
-    if (!goto || !access || goto.page === 'dataTranslation' || goto.page === 'botTranslations') return null;
-    if (access.viewSetup === false) return blocked('setup', "Your user can't open Salesforce Setup, where this is translated.", SETUP_NEED);
-    // An Override page's languages are its package's, so the language picked here does not decide it.
-    if (goto.page === 'override' || access.customize !== false || access.manage !== false) return null;
+    if (!goto || !access) return null;
+    // A record's Translations tab is on the record page, not in Setup.
+    if (access.viewSetup === false && goto.page !== 'dataTranslation') return blocked('setup', "Your user can't open Salesforce Setup, where this is translated.", SETUP_NEED);
+    if (access.customize !== false) return null;
+    // Not even Manage Translation opens these two. Override: in any language.
+    if (goto.page === 'override') return blocked('override', "Your user can't change a package's translations.", CUSTOMIZE_NEED);
     if (goto.page === 'label' && lang && lang === goto.masterLanguage && !goto.namespace) {
       return blocked('master', "Your user can't change a custom label's original text.", CUSTOMIZE_NEED);
     }
     const to = lang || (goto.page === 'rename' ? orgDefault : null);
-    if (!access.languages) return null;
+    if (access.manage !== false || !access.languages) return null;
     if (to ? access.languages[to] !== false : Object.values(access.languages).some(Boolean)) return null;
     const what = goto.page === 'rename' ? "can't rename tabs and labels in" : "can't translate into";
     return blocked('language', `Your user ${what} ${to ? langName(to) : 'any language'}.`, needFor(goto.page, to, orgDefault));
   }
 
-  /** The same for a card's page link: every Setup page needs View Setup. */
-  const linkBlock = (url, access) => (access?.viewSetup === false && /^\/lightning\/setup\//.test(url || '') ? blocked('setup', "Your user can't open Salesforce Setup.", SETUP_NEED) : null);
+  /** The same for a card's page link: every Setup page needs View Setup, and App Manager more. */
+  function linkBlock(url, access) {
+    if (!access || !/^\/lightning\/setup\//.test(url || '')) return null;
+    if (/^\/lightning\/setup\/NavigationMenus\//.test(url) && (access.customize === false || access.modifyAll === false)) {
+      return blocked('setup', "Your user can't open App Manager.", APP_MANAGER_NEED);
+    }
+    return access.viewSetup === false ? blocked('setup', "Your user can't open Salesforce Setup.", SETUP_NEED) : null;
+  }
 
   /** The languages this user can translate, by name: shown with a language block. */
   const canTranslate = (access) =>
@@ -70,11 +88,11 @@ globalThis.sftlGotoAccess = (() => {
 
   /**
    * The toast on a screen Salesforce refused after all. `page`: the auto-fill's page, or 'override'; `said`: Salesforce's
-   * own words. Overrides, bots and record data: which permission decides them was not checked, so none is named.
+   * own words.
    */
   function refusedText(page, lang, orgDefault, said) {
     const kind = /^rename/.test(page) ? 'rename' : page;
-    return `Salesforce does not let your user translate this here${said ? `. It says: "${said.replace(/\.$/, '')}"` : ''}. ${ASK} for ${/^(override|botTranslations|dataTranslation)$/.test(page) ? 'access to this screen' : needFor(kind, lang, orgDefault)}.`;
+    return `Salesforce does not let your user translate this here${said ? `. It says: "${said.replace(/\.$/, '')}"` : ''}. ${ASK} for ${needFor(kind, lang, orgDefault)}.`;
   }
 
   return { gotoBlock, linkBlock, canTranslate, requestText, refusedText };

@@ -446,7 +446,7 @@ export function loadUserLanguage(session, { refresh = false } = {}) {
 const accessCache = hostCache();
 
 /**
- * What this user may do on the translation screens (issue #181, gotoAccess.js): { viewSetup, customize, manage, languages }.
+ * What this user may do on the translation screens (issue #181, gotoAccess.js): { viewSetup, customize, manage, modifyAll, languages }.
  * UserPermissionAccess answers for the user who asks, whatever their permissions (dev org, a Minimum Access user).
  * `languages`: { code → can translate it } (Translation.CanManage: Manage Translation, or a translator for it); null when
  * not read, as in an org without Translation Workbench. null when the permissions could not be read. Never throws.
@@ -455,7 +455,7 @@ export function loadUserAccess(session, { refresh = false } = {}) {
   // By session: another user can sign in to the same org ("Log in as").
   return cached(accessCache, `${session.host}|${session.sid}`, refresh, async (or) => {
     const [perms, rows] = await Promise.all([
-      queryAll(session, 'SELECT PermissionsViewSetup, PermissionsCustomizeApplication, PermissionsManageTranslation FROM UserPermissionAccess').catch(or(null)),
+      queryAll(session, 'SELECT PermissionsViewSetup, PermissionsCustomizeApplication, PermissionsManageTranslation, PermissionsModifyAllData FROM UserPermissionAccess').catch(or(null)),
       queryAll(session, 'SELECT Language, CanManage FROM Translation').catch(or(null)),
     ]);
     const p = perms?.[0];
@@ -464,6 +464,7 @@ export function loadUserAccess(session, { refresh = false } = {}) {
       viewSetup: p.PermissionsViewSetup,
       customize: p.PermissionsCustomizeApplication,
       manage: p.PermissionsManageTranslation,
+      modifyAll: p.PermissionsModifyAllData,
       languages: rows ? Object.fromEntries(rows.map((r) => [r.Language, r.CanManage])) : null,
     };
   });
