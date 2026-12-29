@@ -4,6 +4,7 @@
 // Saving a Translation Workbench translation (issue #29): upsertMetadata with one entry, then a read-back.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/noNamespace.js';
 import { forgetSectionTranslations, loadOrgSectionTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 import { forgetMetadataRefusals, workbenchEntry, checkUpsertResult, plainWorkbenchError, loadWorkbenchTranslations, saveWorkbenchTranslation, WORKBENCH_MESSAGES, SfError } from '../src/sfApi.js';
 

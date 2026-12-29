@@ -2,7 +2,8 @@
 // or distribute this software without written permission.
 
 import { PAGE_COMPONENT_KINDS, personContactField } from './locator.js';
-import { namespaceOf, ownRows, ownWhere, plainName, qualify } from './ownNamespace.js';
+import { namespaceOf, ownRows, ownWhere, plainName, qualify, translationSaveName } from './ownNamespace.js';
+import { readMetadataXml, translationItems } from './translationRead.js';
 import { flowVersionFromMetadata, parseFlowTranslations } from './reportFlows.js';
 import { workbenchLimit } from './workbenchLimits.js';
 import { siteOrgHost } from './hosts.js';
@@ -274,6 +275,9 @@ export function loadOwnNamespace(session, { refresh = false } = {}) {
     queryAll(session, 'SELECT NamespacePrefix FROM Organization').then((r) => (/^[A-Za-z][A-Za-z0-9_]*$/.test(r[0]?.NamespacePrefix || '') ? r[0].NamespacePrefix : null))
   );
 }
+
+/** The org's own namespace as last read, however long ago (an org keeps its namespace), read now only when it never was. */
+export const knownNamespace = (session) => namespaceCache.get(session.host)?.promise ?? loadOwnNamespace(session);
 
 /**
  * Query rows (or their promise) with the org's own ones as in an org without a namespace (ownNamespace.js ownRows).
@@ -843,7 +847,7 @@ const metricTranslationCache = hostCache();
 export function loadPipelineMetricTranslations(session, language, { refresh = false } = {}) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
   return cached(metricTranslationCache, `${session.host}|${language}`, refresh, () =>
-    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type><s:fullNames>${language}</s:fullNames></s:readMetadata>`).then(async (xml) => {
+    readMetadataXml(session, 'Translations', [language], { items: { PipelineInspMetricConfig: ['*'] } }).then(async (xml) => {
       // The metrics' rows name them without the org's own namespace (loadPipelineMetrics).
       const list = parsePipelineMetricTranslations(xml);
       const own = list.some((t) => t.name.includes('__')) ? await loadOwnNamespace(session) : null;
@@ -1571,7 +1575,7 @@ export function loadObjectTranslation(session, objectName, language) {
   const none = { sections: [], validationRules: [], lookupFilters: [], fieldSets: [] };
   if (!/^[A-Za-z0-9_]+$/.test(objectName || '') || !/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(none);
   return cached(sectionCache, `${session.host}|${language}|${objectName}`, false, (or) =>
-    soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${objectName}-${language}</s:fullNames></s:readMetadata>`)
+    readMetadataXml(session, 'CustomObjectTranslation', [`${objectName}-${language}`])
       .then((xml) => ({ sections: parseSectionTranslations(xml), validationRules: parseValidationTranslations(xml), lookupFilters: parseLookupFilterTranslations(xml), fieldSets: parseFieldSetTranslations(xml) }))
       .catch(or(none))
   );
@@ -2153,8 +2157,7 @@ export async function loadWorkbenchTranslations(session, target, languages, gram
   const out = {};
   for (let i = 0; i < entries.length; i += 10) {
     const part = entries.slice(i, i + 10);
-    const names = part.map((e) => `<s:fullNames>${escapeXml(e.fullName)}</s:fullNames>`).join('');
-    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${part[0].type}</s:type>${names}</s:readMetadata>`).catch((e) => {
+    const xml = await readMetadataXml(session, part[0].type, part.map((e) => e.fullName), { items: translationItems([target]) }).catch((e) => {
       throw asWorkbenchError(e);
     });
     const records = new Map(xmlBlocks(xml, 'records').map((r) => [xmlValue(r, 'fullName'), r]));
@@ -2188,7 +2191,7 @@ export async function saveWorkbenchTranslation(session, target, language, value,
     // task subject: its Comment translation goes with it, or Salesforce clears it (issue #20). A report type's
     // description: its name's translation goes with it, or Salesforce does not keep it (issue #7).
     const probe = workbenchEntry(target, language);
-    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>${probe.type}</s:type><s:fullNames>${escapeXml(probe.fullName)}</s:fullNames></s:readMetadata>`).catch((err) => {
+    const xml = await readMetadataXml(session, probe.type, [probe.fullName], { items: translationItems([target]) }).catch((err) => {
       throw asWorkbenchError(err);
     });
     const record = xmlBlocks(xml, 'records')[0] || '';
@@ -2214,7 +2217,8 @@ export async function saveWorkbenchTranslation(session, target, language, value,
   }
   const e = workbenchEntry(target, language, text);
   try {
-    checkUpsertResult(await soapCall(session, 'metadata', '', `<s:upsertMetadata><s:metadata xsi:type="s:${e.type}"><s:fullName>${escapeXml(e.fullName)}</s:fullName>${e.xml}</s:metadata></s:upsertMetadata>`));
+    const fullName = translationSaveName(e.type, e.fullName, await knownNamespace(session));
+    checkUpsertResult(await soapCall(session, 'metadata', '', `<s:upsertMetadata><s:metadata xsi:type="s:${e.type}"><s:fullName>${escapeXml(fullName)}</s:fullName>${e.xml}</s:metadata></s:upsertMetadata>`));
   } catch (err) {
     throw asWorkbenchError(err);
   }

@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import './helpers/noNamespace.js';
 import { locate } from '../src/locator.js';
 import { buildBot, buildBotPart, buildComponents, messagePath } from '../src/chatApi.js';
 import { workbenchTarget, loadWorkbenchEditor } from '../src/workbenchEdit.js';

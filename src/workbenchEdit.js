@@ -6,7 +6,8 @@
 // Saving needs "Modify Metadata Through Metadata API Functions" (or Modify All Data); field items also need
 // read access to the field (dev org test user, Dec 2026).
 
-import { SfError, askMetadataAgain, loadOwnNamespace, queryAll, soapCall, standardValueSetName, escapeXml, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
+import { SfError, askMetadataAgain, loadOwnNamespace, queryAll, standardValueSetName, xmlBlocks, xmlValue, dropBlocks, loadWorkbenchTranslations, saveWorkbenchTranslation, plainWorkbenchError, forgetOrgCaches, PROMPT_TAGS } from './sfApi.js';
+import { readMetadataXml, translationItems } from './translationRead.js';
 import { SOURCE, buildGotoUrl, personContactField } from './locator.js';
 import { forgetSectionTranslations, forgetFlowTranslations } from './orgIndex.js';
 import { workbenchLimit } from './workbenchLimits.js';
@@ -305,7 +306,7 @@ export async function loadWorkbenchEditor(session, target) {
   }
   if (target.kind === 'layoutSection' && !target.layout) {
     if (!API.test(target.object || '')) throw new Error('Unexpected object for a Workbench translation.');
-    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${escapeXml(`${target.object}-${languages[0].code}`)}</s:fullNames></s:readMetadata>`).catch((e) => {
+    const xml = await readMetadataXml(session, 'CustomObjectTranslation', [`${target.object}-${languages[0].code}`]).catch((e) => {
       throw asPlain(e);
     });
     targets = layoutsWithSection(xml, target.section).map((layout) => ({ ...target, layout }));
@@ -313,7 +314,7 @@ export async function loadWorkbenchEditor(session, target) {
   }
   if (target.kind === 'renamedField' && !target.renameKey) {
     if (!API.test(target.object || '') || !API.test(target.field || '')) throw new Error('Unexpected field for a Rename Tabs and Labels name.');
-    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>${escapeXml(`${target.object}-${org?.LanguageLocaleKey}`)}</s:fullNames></s:readMetadata>`).catch((e) => {
+    const xml = await readMetadataXml(session, 'CustomObjectTranslation', [`${target.object}-${org?.LanguageLocaleKey}`]).catch((e) => {
       throw asPlain(e);
     });
     const renameKey = renameKeyOf(xml, target.field);
@@ -323,8 +324,7 @@ export async function loadWorkbenchEditor(session, target) {
   if (target.kind === 'prompt') {
     // The card names the version by PromptVersion's label and step; the Translations file is what a save must match
     // (issue #15). Its entry for the prompt, in any language that has one, gives the version's name and step.
-    const names = languages.slice(0, 10).map((l) => `<s:fullNames>${escapeXml(l.code)}</s:fullNames>`).join('');
-    const xml = await soapCall(session, 'metadata', '', `<s:readMetadata><s:type>Translations</s:type>${names}</s:readMetadata>`).catch((e) => {
+    const xml = await readMetadataXml(session, 'Translations', languages.slice(0, 10).map((l) => l.code), { items: translationItems([target]) }).catch((e) => {
       throw asPlain(e);
     });
     const own = promptFileVersion(xmlBlocks(xml, 'records'), target);

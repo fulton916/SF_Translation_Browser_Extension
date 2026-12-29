@@ -6,6 +6,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import './helpers/noNamespace.js';
 import { WORKBENCH_MESSAGES } from '../src/sfApi.js';
 import { MESSAGES } from '../src/myLanguage.js';
 import { addEntry, getEntries } from '../src/logStore.js';

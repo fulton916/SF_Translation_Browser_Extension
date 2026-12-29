@@ -8,13 +8,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ITEM_TYPE, isOwnItem } from '../src/report.js';
 import { buildGotoUrl, locate, namespaceOf, SOURCE } from '../src/locator.js';
-import { inNamespace, isPackaged, ownRows, ownWhere, plainName, qualify, qualifyFullName, withPlainNames } from '../src/ownNamespace.js';
+import { inNamespace, isPackaged, ownRows, ownWhere, plainName, qualify, qualifyFullName, translationReadName, translationSaveName, withOwnNames, withPlainNames } from '../src/ownNamespace.js';
+import { readMetadataXml, translationItems } from '../src/translationRead.js';
+import { saveImport, STATUS } from '../src/reportImport.js';
 import { loadMissingTranslations, objectsToCheck, ownReportTypes, reportObjects, withOwnNamespace } from '../src/reportApi.js';
-import { saveTarget } from '../src/reportSave.js';
+import { SAVE_KIND, saveTarget } from '../src/reportSave.js';
 import { loadWorkbenchEditor, workbenchRemoveLink, workbenchTarget } from '../src/workbenchEdit.js';
-import { loadFlowScreens, loadOrgData, loadOwnNamespace, loadValueSet } from '../src/sfApi.js';
+import { loadFlowScreens, loadObjectTranslation, loadOrgData, loadOwnNamespace, loadValueSet, loadWorkbenchTranslations, saveWorkbenchTranslation, soapCall } from '../src/sfApi.js';
 import { itemScope } from '../src/accessScope.js';
-import { listMetadataNames, loadButtons, loadFieldSets, loadScreenFlows } from '../src/orgIndex.js';
+import { listMetadataNames, loadButtons, loadFieldSets, loadFlowTranslations, loadOrgFieldSetTranslations, loadScreenFlows } from '../src/orgIndex.js';
 import { loadLabelEditor } from '../src/labelEdit.js';
 import { loadOrgIndex } from '../src/orgIndex.js';
 
@@ -76,9 +78,10 @@ const ROWS = [
   ]],
 ];
 const names = (...list) => list.map((n) => `<name>${n}</name>`);
-const objectFile = (lang) =>
+/** An object file; `sla`: the SLA field's label translation. */
+const objectFile = (lang, sla = '<!-- SLA -->') =>
   `<records xsi:type="CustomObjectTranslation"><fullName>Account-${lang}</fullName>
-   <fields><help><!-- Service level --></help><label><!-- SLA --></label><name>acme__SLA__c</name><picklistValues><masterLabel>Gold</masterLabel><translation><!-- Gold --></translation></picklistValues></fields>
+   <fields><help><!-- Service level --></help><label>${sla}</label><name>acme__SLA__c</name><picklistValues><masterLabel>Gold</masterLabel><translation><!-- Gold --></translation></picklistValues></fields>
    <fields><label><!-- Rank --></label><name>pkg__Rank__c</name></fields>
    <layouts><layout>acme__My__Odd Layout</layout><sections><label><!-- Paint --></label><section>Paint</section></sections></layouts>
    <validationRules><errorMessage><!-- Pick an SLA. --></errorMessage><name>acme__Need_SLA</name></validationRules>
@@ -88,17 +91,28 @@ const objectFile = (lang) =>
    <webLinks><label><!-- Ship --></label><name>pkg__Ship</name></webLinks>
    <fieldSets><label><!-- The basics --></label><name>acme__Basics</name></fieldSets></records>`;
 const flowEntry = (name) => `<flowDefinitions><flows><screens><fields><fieldText><!-- Shade --></fieldText><name>Shade</name></fields><name>Pick</name></screens></flows><fullName>${name}</fullName></flowDefinitions>`;
-/** A Translations file: retrieved (own names without the prefix) or read with readMetadata (`p`: 'acme__'). */
-const translationsFile = (p) =>
+/** A Translations file: retrieved (own names without the prefix, `tab`: the tab's translation) or read with readMetadata (`p`: 'acme__'). */
+const translationsFile = (p, tab = '<!-- Help Desk -->') =>
   `<customApplications><label><!-- Paint Shop --></label>${names(`${p}Paint`)}</customApplications>
-   <customTabs><label><!-- Help Desk --></label>${names(`${p}Help`)}</customTabs>${flowEntry(`${p}Intake`)}
+   <customTabs><label>${tab}</label>${names(`${p}Help`)}</customTabs>${flowEntry(`${p}Intake`)}
    <prompts>${names(`${p}Tour`)}<promptVersions><name>Tour</name></promptVersions></prompts>
    <quickActions><label><!-- Log paint --></label>${names(`${p}Log_Paint`)}</quickActions>
    <reportTypes><label><!-- Paints --></label>${names(`${p}Paints`)}</reportTypes>`;
 const FLOW = '<label>Intake</label><processType>Flow</processType><screens><name>Pick</name><label>Pick</label><fields><name>Shade</name><fieldText>Shade</fieldText><fieldType>InputField</fieldType></fields></screens>';
+const TASK = (comment, subject) => `<workflowTasks><description>${comment}</description><name>acme__Review</name><subject>${subject}</subject></workflowTasks>`;
+const widgetFile = (lang, inner) => `<records xsi:type="CustomObjectTranslation"><fullName>acme__Widget__c-${lang}</fullName>${inner}</records>`;
+const leadSource = (name, web) => `<records xsi:type="StandardValueSetTranslation"><fullName>${name}</fullName><valueTranslation><masterLabel>Web</masterLabel><translation>${web}</translation></valueTranslation></records>`;
+// What readMetadata gives in an org with a namespace (Developer Edition org, Dec 2026, issue #194): a translation file
+// by its usual name lists the org's items with every translation empty; the names with acme__ have the translations.
 const METADATA = {
   'Account-en_US': objectFile('en_US'),
   'Account-fr': objectFile('fr'),
+  'Account-acme__en_US': objectFile('acme__en_US'),
+  'Account-acme__fr': objectFile('acme__fr', 'Contrat de service'),
+  'acme__Widget__c-fr': widgetFile('fr', TASK('<!-- Look -->', '<!-- Review -->')),
+  'acme__Widget__c-acme__fr': widgetFile('acme__fr', TASK('Regarder', 'Revoir')),
+  'LeadSource-fr': leadSource('LeadSource-fr', '<!-- Web -->'),
+  'acme__LeadSource-fr': leadSource('acme__LeadSource-fr', 'Toile'),
   'acme__Region-fr': '<records xsi:type="GlobalValueSetTranslation"><fullName>acme__Region-fr</fullName><valueTranslation><masterLabel>North</masterLabel><translation><!-- North --></translation></valueTranslation></records>',
   'acme__Intake-2': `<records xsi:type="Flow"><fullName>acme__Intake-2</fullName>${FLOW}</records>`,
   en_US: `<records xsi:type="Translations"><fullName>en_US</fullName>${translationsFile('acme__')}</records>`,
@@ -126,10 +140,11 @@ function fakeOrg({ namespace = 'acme', retrieve = true, unread = false } = {}) {
       if (/<s:retrieve>/.test(body)) return retrieve ? soap('<result><id>09S000000000001AAA</id></result>') : { ok: false, status: 500, text: async () => '<faultstring>no</faultstring>' };
       if (/<s:checkRetrieveStatus>/.test(body)) {
         const root = (tag, inner) => `<?xml version="1.0" encoding="UTF-8"?>\n<${tag} xmlns="http://soap.sforce.com/2006/04/metadata">${inner}</${tag}>`;
-        const translations = root('Translations', translationsFile(''));
+        const translations = root('Translations', translationsFile('', 'Aide'));
         const files = { 'translations/en_US.translation': translations, 'translations/fr.translation': translations, 'flows/Intake.flow': root('Flow', FLOW), 'reportTypes/Paints.reportType': root('ReportType', '<label>Paints</label><description>All paints</description>') };
         return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${storedZip(files).toString('base64')}</zipFile></result>`);
       }
+      if (/<s:upsertMetadata>/.test(body)) return soap([...body.matchAll(/<s:metadata [^>]*><s:fullName>([^<]+)</g)].map((m) => (/^acme__.*__c-|-acme__/.test(m[1]) ? `<result><errors><message>no CustomField named c.x found</message><statusCode>INVALID_CROSS_REFERENCE_KEY</statusCode></errors><fullName>${m[1]}</fullName><success>false</success></result>` : `<result><fullName>${m[1]}</fullName><success>true</success></result>`)).join(''));
       const type = /<s:type>(\w+)<\/s:type>/.exec(body)[1];
       if (/<s:listMetadata>/.test(body)) return soap(listed(type));
       return soap(`<result>${[...body.matchAll(/<s:fullNames>([^<]+)</g)].map((m) => METADATA[m[1]] || '').join('')}</result>`);
@@ -284,12 +299,97 @@ test('#116 Edit translations: the editor reads an own field by its prefixed name
   const { session, bodies } = fakeOrg();
   const editor = await loadWorkbenchEditor(session, { kind: 'fieldLabel', object: 'Account', field: 'acme__SLA__c' });
   assert.deepEqual(editor.languages.map((l) => l.code), ['fr']);
-  assert.deepEqual(editor.items[0].values, { fr: null });
-  assert.ok(bodies.some((b) => b.includes('Account-fr')));
+  assert.deepEqual(editor.items[0].values, { fr: 'Contrat de service' });
+  assert.ok(bodies.some((b) => b.includes('Account-acme__fr')));
   const flow = fakeOrg();
   await assert.rejects(loadWorkbenchEditor(flow.session, { kind: 'flowText', flow: 'acme__Intake', part: 'version', tag: 'label' }), /not in this org any more/);
   assert.ok(flow.urls.some((u) => u.includes("FROM FlowDefinition WHERE DeveloperName = 'Intake' AND (NamespacePrefix = null OR NamespacePrefix = 'acme') LIMIT 1")));
   await assert.rejects(loadWorkbenchEditor(flow.session, { kind: 'flowText', flow: 'pkg__Theirs', part: 'version', tag: 'label' }), /Unexpected flow/);
+});
+
+// ---------- translations in an org with a namespace (issue #194) ----------
+
+const sent = (bodies) => bodies.map((b) => /<env:Body>([\s\S]*)<\/env:Body>/.exec(b)[1]);
+
+test('#194: the names a translation file is read and saved by; an org without a namespace sends the plain request', async () => {
+  const read = (type, name) => translationReadName(type, name, 'acme');
+  assert.deepEqual(
+    [read('CustomObjectTranslation', 'Account-fr'), read('CustomObjectTranslation', 'acme__Widget__c-zh_CN'), read('StandardValueSetTranslation', 'LeadSource-fr'), read('GlobalValueSetTranslation', 'acme__Region-fr'), read('Translations', 'fr')],
+    ['Account-acme__fr', 'acme__Widget__c-acme__zh_CN', 'acme__LeadSource-fr', 'acme__Region-fr', 'fr']
+  );
+  assert.equal(translationSaveName('CustomObjectTranslation', 'acme__Widget__c-fr', 'acme'), 'Widget__c-fr');
+  assert.equal(translationSaveName('GlobalValueSetTranslation', 'acme__Region-fr', 'acme'), 'acme__Region-fr');
+  assert.deepEqual([translationReadName('CustomObjectTranslation', 'acme__Widget__c-fr', null), translationSaveName('CustomObjectTranslation', 'acme__Widget__c-fr', null)], ['acme__Widget__c-fr', 'acme__Widget__c-fr']);
+
+  const { session, urls, bodies } = fakeOrg({ namespace: null });
+  await loadOwnNamespace(session); // the org data has read it
+  for (const [type, list] of [['CustomObjectTranslation', ['Account-fr', 'Account-de']], ['Translations', ['fr']], ['StandardValueSetTranslation', ['LeadSource-fr']]]) {
+    await readMetadataXml(session, type, list, { items: { Flow: ['*'] } });
+    assert.equal(sent(bodies).pop(), `<s:readMetadata><s:type>${type}</s:type>${list.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`);
+  }
+  await saveWorkbenchTranslation(session, { kind: 'workflowTask', object: 'Widget__c', name: 'Review' }, 'fr', 'Voir').catch(() => {});
+  assert.deepEqual(sent(bodies).slice(3), [
+    '<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>Widget__c-fr</s:fullNames></s:readMetadata>',
+    '<s:upsertMetadata><s:metadata xsi:type="s:CustomObjectTranslation"><s:fullName>Widget__c-fr</s:fullName><s:workflowTasks><s:name>Review</s:name><s:subject>Voir</s:subject></s:workflowTasks></s:metadata></s:upsertMetadata>',
+    '<s:readMetadata><s:type>CustomObjectTranslation</s:type><s:fullNames>Widget__c-fr</s:fullNames></s:readMetadata>',
+  ]);
+  assert.equal(urls.length, 1, urls.join('\n'));
+});
+
+test('#194: a retrieved Translations file gets the prefix on own items, not on their parts or on package and standard items', () => {
+  const file = `<customTabs><label><!-- <name>Help</name> --></label><name>Help</name></customTabs>
+    <customApplications><label>Ventes</label><name>standard__Sales</name></customApplications>
+    <reportTypes><label/><name>pkg__Theirs</name></reportTypes>
+    <flowDefinitions><flows><screens><name>Pick</name></screens></flows><fullName>Intake</fullName></flowDefinitions>`;
+  assert.equal(withOwnNames(file, 'acme'), file.replace('</label><name>Help', '</label><name>acme__Help').replace('<fullName>Intake', '<fullName>acme__Intake'));
+  assert.deepEqual(
+    translationItems([{ kind: 'customTab', name: 'acme__Help' }, { kind: 'flowText', flow: 'acme__Intake' }, { kind: 'customTab', name: 'acme__Help' }, { kind: 'botText', botKind: 'block', name: 'B' }, { kind: 'fieldLabel' }]),
+    { CustomTab: ['acme__Help'], Flow: ['acme__Intake'], BotBlock: ['B'] }
+  );
+});
+
+test('#194: a save on an own object goes by its name without the prefix, and a workflow task keeps its Comment', async () => {
+  const { session, bodies } = fakeOrg();
+  const res = await saveWorkbenchTranslation(session, { kind: 'workflowTask', object: 'acme__Widget__c', name: 'acme__Review' }, 'fr', 'Revoir');
+  assert.deepEqual(res, { language: 'fr', saved: 'Revoir', readBack: true });
+  const upsert = sent(bodies).find((b) => b.startsWith('<s:upsertMetadata>'));
+  assert.ok(upsert.includes('<s:fullName>Widget__c-fr</s:fullName><s:workflowTasks><s:description>Regarder</s:description><s:name>acme__Review</s:name><s:subject>Revoir</s:subject>'), upsert);
+});
+
+test('#194: a tab and a standard value are read with their translations; a tab from a retrieve that names it', async () => {
+  const { session, bodies } = fakeOrg();
+  assert.deepEqual(await loadWorkbenchTranslations(session, { kind: 'standardValueSetValue', valueSet: 'LeadSource', value: 'Web' }, ['fr']), { fr: 'Toile' });
+  assert.deepEqual(await loadWorkbenchTranslations(session, { kind: 'customTab', name: 'acme__Help' }, ['fr']), { fr: 'Aide' });
+  assert.match(bodies.find((b) => /<s:retrieve>/.test(b)), /<s:types><s:members>Help<\/s:members><s:name>CustomTab<\/s:name><\/s:types><s:types><s:members>fr<\/s:members><s:name>Translations<\/s:name>/);
+});
+
+test('#194 lookups: section, field set and flow translations come from the files that have them', async () => {
+  const { session, bodies } = fakeOrg();
+  await loadOrgFieldSetTranslations(session, { at: 1, fieldSets: [{ object: 'Account' }] }, 'fr');
+  await loadObjectTranslation(session, 'Account', 'fr');
+  assert.deepEqual(bodies.map((b) => /<s:fullNames>([^<]+)</.exec(b)[1]), ['Account-acme__fr', 'Account-acme__fr']);
+  const { map, warning } = await loadFlowTranslations(session, 'fr');
+  assert.deepEqual([[...map.keys()], warning], [['acme__Intake'], null]);
+});
+
+test('#194 import: rows of an own object are saved by its plain name and matched to Salesforce\'s answer', async () => {
+  const { session, bodies } = fakeOrg();
+  const row = (n, target, translation) => ({ row: n, status: STATUS.NEW, translation, item: { translated: false }, target: { kind: SAVE_KIND.WORKBENCH, language: 'fr', target } });
+  const api = {
+    namespace: 'acme',
+    read: (type, list, targets) => readMetadataXml(session, type, list, { items: translationItems(targets) }),
+    soap: (kind, body) => soapCall(session, kind, '', body),
+  };
+  METADATA['acme__Widget__c-acme__fr'] = widgetFile('acme__fr', '<fields><label><!-- Color --></label><name>acme__Color__c</name></fields>');
+  const upsert = api.soap;
+  api.soap = async (kind, body) => {
+    METADATA['acme__Widget__c-acme__fr'] = widgetFile('acme__fr', '<fields><label>Couleur</label><name>acme__Color__c</name></fields>');
+    return upsert(kind, body);
+  };
+  const out = await saveImport([row(2, { kind: 'fieldLabel', object: 'acme__Widget__c', field: 'acme__Color__c' }, 'Couleur')], api);
+  METADATA['acme__Widget__c-acme__fr'] = widgetFile('acme__fr', TASK('Regarder', 'Revoir'));
+  assert.deepEqual(out.get(2), { ok: true, saved: 'Couleur', existing: null });
+  assert.ok(sent(bodies).some((b) => b.startsWith('<s:upsertMetadata>') && b.includes('<s:fullName>Widget__c-fr</s:fullName>')));
 });
 
 test('#116: the label editor, a flow on the page and a global value set know an own item', async () => {
@@ -393,28 +493,42 @@ const EXPECTED = [
   [ITEM_TYPE.FLOW, 'acme__Intake.Pick.Shade: Field Label'],
 ];
 
-for (const retrieve of [true, false]) {
-  test(`#116 report: own items of every kind are listed and can be saved, package items are not (${retrieve ? 'retrieved files' : 'files read with readMetadata'})`, async () => {
-    const { session, bodies } = fakeOrg({ retrieve });
-    const report = await loadMissingTranslations(session, { pollMs: 1 });
-    assert.deepEqual(report.warnings, []);
-    assert.equal(report.namespace, 'acme');
-    const rows = new Set(report.items.map((i) => `${i.type}|${i.name}`));
-    for (const [type, name] of EXPECTED) assert.ok(rows.has(`${type}|${name}`), `${type} ${name} in ${[...rows].join('\n')}`);
-    assert.deepEqual(report.items.filter((i) => /pkg|Their|Hi/.test(i.name)).map((i) => i.name), []);
-    for (const [type, name] of EXPECTED) {
-      const item = report.items.find((i) => i.type === type && i.name === name);
-      assert.ok(saveTarget(item, report.namespace), `${name} can be saved`);
-    }
-    const sla = report.items.find((i) => i.name === 'Account.acme__SLA__c' && i.type === ITEM_TYPE.FIELD_LABEL);
-    assert.deepEqual(saveTarget(sla, 'acme').target, { kind: 'fieldLabel', object: 'Account', field: 'acme__SLA__c' });
-    assert.equal(saveTarget(sla), null, 'a package item in an org without the namespace');
-    // A retrieve is asked for own items without the prefix.
-    const asked = bodies.find((b) => /<s:retrieve>/.test(b));
-    assert.match(asked, /<s:members>Paints<\/s:members>/);
-    assert.doesNotMatch(asked, /acme__/);
-  });
-}
+test('#116 report: own items of every kind are listed and can be saved, package items are not', async () => {
+  const { session, bodies } = fakeOrg();
+  const report = await loadMissingTranslations(session, { pollMs: 1 });
+  assert.deepEqual(report.warnings, []);
+  assert.equal(report.namespace, 'acme');
+  const rows = new Set(report.items.map((i) => `${i.type}|${i.name}`));
+  for (const [type, name] of EXPECTED) assert.ok(rows.has(`${type}|${name}`), `${type} ${name} in ${[...rows].join('\n')}`);
+  assert.deepEqual(report.items.filter((i) => /pkg|Their|Hi/.test(i.name)).map((i) => i.name), []);
+  for (const [type, name] of EXPECTED) {
+    const item = report.items.find((i) => i.type === type && i.name === name);
+    assert.ok(item.translated || saveTarget(item, report.namespace), `${name} can be saved`);
+  }
+  const sla = report.items.find((i) => i.name === 'Account.acme__SLA__c' && i.type === ITEM_TYPE.HELP_TEXT);
+  assert.deepEqual(saveTarget(sla, 'acme').target, { kind: 'fieldHelp', object: 'Account', field: 'acme__SLA__c' });
+  assert.equal(saveTarget(sla), null, 'a package item in an org without the namespace');
+  // A retrieve is asked for own items without the prefix.
+  const asked = bodies.find((b) => /<s:retrieve>/.test(b));
+  assert.match(asked, /<s:members>Paints<\/s:members>/);
+  assert.doesNotMatch(asked, /acme__/);
+});
+
+test('#194 report: a translated own item is not missing; one whose translations are not read is not called missing', async () => {
+  const report = await loadMissingTranslations(fakeOrg().session, { pollMs: 1 });
+  const rows = (type, name) => report.items.filter((i) => i.type === type && i.name === name).map((i) => i.translation);
+  assert.deepEqual(rows(ITEM_TYPE.FIELD_LABEL, 'Account.acme__SLA__c'), ['Contrat de service']);
+  assert.deepEqual(rows(ITEM_TYPE.TAB, 'acme__Help'), ['Aide']);
+  assert.deepEqual(rows(ITEM_TYPE.HELP_TEXT, 'Account.acme__SLA__c'), [null]);
+
+  // The Translations files cannot be retrieved, and readMetadata has no translations here: a warning, no rows.
+  const refused = fakeOrg({ retrieve: false });
+  const without = await loadMissingTranslations(refused.session, { pollMs: 1 });
+  assert.deepEqual(without.warnings.map((w) => /^Web tabs, app names, .* and flow text not checked: /.test(w)), [true], without.warnings.join('\n'));
+  assert.ok(!without.items.some((i) => [ITEM_TYPE.TAB, ITEM_TYPE.APP, ITEM_TYPE.FLOW, ITEM_TYPE.PROMPT].includes(i.type)));
+  assert.ok(without.items.some((i) => i.type === ITEM_TYPE.FIELD_LABEL && i.translation === 'Contrat de service'));
+  assert.ok(!refused.bodies.some((b) => /<s:readMetadata><s:type>Translations</.test(b)));
+});
 
 test('#116 report: in an org without a namespace the queries and the rows stay as they were', async () => {
   const { session, urls } = fakeOrg({ namespace: null });

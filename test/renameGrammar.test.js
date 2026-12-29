@@ -5,6 +5,7 @@
 // the panel editor. XML shaped like the dev org's readMetadata answers (Dec 2026).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/noNamespace.js';
 import { ITEM_TYPE, grammarAsked, grammarLine, parseObjectTranslation, renamedItems, objectItems, toCsv } from '../src/report.js';
 import { loadWorkbenchTranslations } from '../src/sfApi.js';
 

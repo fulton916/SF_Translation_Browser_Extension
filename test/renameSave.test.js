@@ -5,6 +5,7 @@
 // upsertMetadata with the language's gender and article, from the panel and the report.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/noNamespace.js';
 import { workbenchEntry, renameGrammar, saveWorkbenchTranslation, plainWorkbenchError, WORKBENCH_MESSAGES, RENAME_FIRST, SfError } from '../src/sfApi.js';
 import { workbenchLimit } from '../src/workbenchLimits.js';
 import { workbenchTarget, renameKeyOf, loadWorkbenchEditor, saveWorkbenchEdit } from '../src/workbenchEdit.js';

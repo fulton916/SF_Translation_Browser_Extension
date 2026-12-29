@@ -22,6 +22,7 @@ import { keepRun, keptRunKeys, readRuns } from './reportRuns.js';
 import { bindSeparator } from './csvSeparator.js';
 import { saveLabelTranslation } from './labelEdit.js';
 import { WORKBENCH_MESSAGES, RENAME_KINDS, askMetadataAgain, saveWorkbenchTranslation, soapCall, forgetOrgCaches } from './sfApi.js';
+import { readMetadataXml, translationItems } from './translationRead.js';
 import { STATUS, countStatuses, decodeCsvBytes, matchImport, previousItems, readImportRows, saveImport, skipSavedRows, skipTypedRows } from './reportImport.js';
 import { SAVE_KIND, checkValue, countSaved, hasTypedText, rowKey, saveQueue, saveTarget, savedNote, tooLongMessage, typedLength } from './reportSave.js';
 
@@ -1072,6 +1073,8 @@ function saveImported() {
   $('import-stop').disabled = false;
   $('import-status').textContent = saves.size ? 'Waiting for the saves before it…' : 'Saving…';
   const api = {
+    namespace: forReport.namespace ?? null,
+    read: (type, names, targets) => readMetadataXml(session, type, names, { items: translationItems(targets) }),
     soap: (kind, body) => soapCall(session, kind, '', body),
     saveWorkbench: (t, l, v, options) => saveWorkbenchTranslation(session, t, l, v, options),
     saveLabel: (x) => saveLabelTranslation(session, x),

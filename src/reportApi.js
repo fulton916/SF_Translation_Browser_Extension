@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, askMetadataAgain, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, readPathStepTranslations, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, askMetadataAgain, knownNamespace, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, readPathStepTranslations, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrievePartFiles, retrieveParts } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -55,6 +55,7 @@ import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from
 import { loadReportChat } from './chatApi.js';
 import { plainReadError } from './readErrors.js';
 import { ownColumn, ownRows, ownWhere, plainName, qualify } from './ownNamespace.js';
+import { readMetadataXml } from './translationRead.js';
 
 /**
  * The org default language and the active Translation Workbench languages besides it.
@@ -99,12 +100,16 @@ export async function readMetadata(session, type, fullNames, onProgress, { batch
   const failed = [];
   let next = 0;
   let done = 0;
+  // Not read: the report says so (loadMissingTranslations), and reads as in an org without one.
+  const own = await knownNamespace(session).catch((e) => {
+    if (sessionEnded(e) || session.signal?.aborted) throw e;
+    return null;
+  });
   const worker = async () => {
     while (next < chunks.length) {
       const chunk = chunks[next++];
-      const body = `<s:readMetadata><s:type>${type}</s:type>${chunk.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`;
       try {
-        Object.assign(out, metadataRecords(await soapCall(session, 'metadata', '', body)));
+        Object.assign(out, metadataRecords(await readMetadataXml(session, type, chunk, { own })));
       } catch (e) {
         if (sessionEnded(e) || session.signal?.aborted) throw e;
         failed.push({ names: chunk, error: e });
@@ -527,7 +532,8 @@ export function withOwnNamespace(translation, own, names, plainFile) {
  * retrieve gives all languages at once, and each flow's own text; many flows are shared out over a few retrieves
  * (retrieveParts, issue #201). When one fails twice, or a language is left out, that
  * language's file is read with readMetadata, one per call: slow, as the file holds every custom label
- * and report type too.
+ * and report type too. Not in an org with its own namespace: readMetadata shows every translation there as missing
+ * (translationRead.js), so a warning names the language instead.
  */
 async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
   const webTabs = (customTabs || (org.tabs || []).filter((t) => t.IsCustom && !t.SobjectName).map((t) => t.Name)).filter((t) => t && isOwnItem(t, own));
@@ -558,13 +564,15 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
   // A retrieve names an own item without the org's namespace, in its files too; readMetadata names it with it.
   const plain = (names) => names.map((n) => plainName(n, own));
   const types = { CustomTab: plain(webTabs.filter((t) => API_NAME.test(t))), CustomApplication: plain(ownApps), CustomPageWebLink: plain(homeLinks), PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: plain([...globalActions.keys()]), ReportType: plain(ownReportTypes), Prompt: plain(ownPrompts.map((p) => p.DeveloperName)), Flow: plain(flowNames), Translations: trNames };
+  let refused = null;
   const files = await retrievePartFiles(session, retrieveParts(types, codes), {
     pollMs,
     onProgress: (d, n) => n > 1 && part('files', `${label} translations ${d} of ${n}`),
     onFailed: (e) => notes.push(`A part of the retrieve of ${label} translations failed, its texts read on their own: ${e?.message || e}`),
   }).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
-    notes.push(`Retrieve of ${label} translations failed, each language read on its own: ${e?.message || e}`);
+    refused = e;
+    notes.push(`Retrieve of ${label} translations failed${own ? '' : ', each language read on its own'}: ${e?.message || e}`);
     return new Map();
   });
   const xml = Object.fromEntries(trNames.filter((c) => files.has(`translations/${c}.translation`)).map((c) => [c, files.get(`translations/${c}.translation`)]));
@@ -579,7 +587,14 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
     };
     // The files the retrieve gave are kept, even when every language left fails.
     const othersRead = Object.keys(xml).length > 0;
-    const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, parallel: PARALLEL_FILES, onUnread, othersRead }).catch(soft(trWhat));
+    const readLeft = async () => {
+      if (!own) return readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, parallel: PARALLEL_FILES, onUnread, othersRead });
+      const error = refused || new SfError(500, 'Salesforce left the language out of the files it sent.');
+      if (!othersRead) throw error;
+      onUnread(left.map((c) => ({ names: [c], error })));
+      return {};
+    };
+    const read = await readLeft().catch(soft(trWhat));
     if (!read) return (part('files', ''), NO_FILE_ROWS);
     Object.assign(xml, read);
   }

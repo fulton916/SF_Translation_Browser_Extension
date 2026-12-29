@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { askMetadataAgain, asOwn, connectionLost, loadOwnNamespace, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, escapeXml, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
+import { askMetadataAgain, asOwn, connectionLost, loadOwnNamespace, queryAll, soapCall, xmlBlocks, xmlValue, dropBlocks, parseSectionTranslations, parseFieldSetTranslations, parseSharingReasonTranslations, parseWorkflowTaskTranslations } from './sfApi.js';
 import { parseFlowVersion, parseFlowTranslations } from './reportFlows.js';
 import { parseTranslations } from './report.js';
 import { isMetadataRefusal, plainReadError } from './readErrors.js';
+import { readMetadataXml } from './translationRead.js';
 import { ownColumn, ownRows, ownWhere, qualify, qualifyFullName } from './ownNamespace.js';
 
 // Org-wide search data (#24): page layout section names, screen flow text and button labels of the whole
@@ -142,9 +143,9 @@ export async function listMetadataNames(session, type) {
 /**
  * readMetadata for many names: 10 per call, 6 calls at a time. A call that fails leaves its names out and
  * calls `warn` (the read then counts as partial: not stored, read again soon); an expired session (401)
- * stops the read. Returns [{ fullName, xml }].
+ * stops the read. Returns [{ fullName, xml }]. `options`: readMetadataXml's.
  */
-export async function readMetadataAll(session, type, names, warn = () => {}) {
+export async function readMetadataAll(session, type, names, warn = () => {}, options = {}) {
   const batches = [];
   for (let i = 0; i < names.length; i += READ_BATCH) batches.push(names.slice(i, i + READ_BATCH));
   const records = [];
@@ -154,9 +155,8 @@ export async function readMetadataAll(session, type, names, warn = () => {}) {
   const worker = async () => {
     while (next < batches.length) {
       const batch = batches[next++];
-      const body = `<s:readMetadata><s:type>${type}</s:type>${batch.map((n) => `<s:fullNames>${escapeXml(n)}</s:fullNames>`).join('')}</s:readMetadata>`;
       try {
-        records.push(...readMetadataRecords(await soapCall(session, 'metadata', '', body)));
+        records.push(...readMetadataRecords(await readMetadataXml(session, type, batch, options)));
       } catch (e) {
         if (e?.status === 401) throw e;
         failed++;
@@ -497,6 +497,7 @@ function orgObjectTranslations(session, index, language, { kind, what, objects: 
 }
 
 const flowTranslationMemory = new Map();
+const FILE_WAIT_MS = 60 * 1000; // a lookup waits no longer for a retrieve: its other results count too
 
 /**
  * The Translations file of one language (readMetadata, one call; it also holds every custom label and report type,
@@ -509,7 +510,8 @@ function translationsFile(session, language, refresh) {
   let entry = flowTranslationMemory.get(key);
   if (refresh || !entry || Date.now() - entry.at >= PARTIAL_TTL_MS) {
     entry = { at: Date.now(), warned: new Set() };
-    entry.promise = readMetadataAll(session, 'Translations', [language]).then(
+    // `items`, `maxWaitMs`: for an org with its own namespace, where the file comes from a retrieve.
+    entry.promise = readMetadataAll(session, 'Translations', [language], undefined, { items: { Flow: ['*'], CustomPageWebLink: ['*'] }, maxWaitMs: FILE_WAIT_MS }).then(
       (records) => ({ xml: records[0]?.xml || null, error: null }),
       (e) => {
         if (connectionLost(e)) flowTranslationMemory.delete(key);
