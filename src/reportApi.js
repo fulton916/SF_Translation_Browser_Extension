@@ -5,7 +5,7 @@
 // and retrieve, never a create, update or delete.
 
 import { API_VERSION, askMetadataAgain, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, readPathStepTranslations, SfError, xmlBlocks, xmlValue } from './sfApi.js';
-import { retrieveFiles } from './metadataRetrieve.js';
+import { retrievePartFiles, retrieveParts } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
 import { layoutName, loadButtons, loadFieldSets } from './orgIndex.js';
@@ -82,6 +82,8 @@ const READ_BATCH = 10; // readMetadata reads at most 10 names per call
 const PARALLEL = 6; // as the panel's read (orgIndex.js), issue #144
 // A whole Translations file can take 40 s to read, and Salesforce limits the long calls running at once.
 const PARALLEL_FILES = 3;
+/** flowAndTabStage's rows when there are none. */
+const NO_FILE_ROWS = { tabs: [], apps: [], homeLinks: [], metrics: [], globalActions: [], reportTypes: [], prompts: [], flows: [] };
 
 /**
  * readMetadata of `type` for many names: { fullName → record XML }, `batch` names per call (at most 10),
@@ -240,11 +242,13 @@ export function editedLayoutObjects(layouts) {
  * Every checked item of the active languages, and the summary (report.js summarize).
  * `only`: the language codes to check (issue #119); null checks every active language.
  * `onProgress(text)`: a short status line while it reads. Read-only. `pollMs`: how often a retrieve is asked for.
+ * `onPartial(result)`: called once when every row but the retrieved ones (flow text, web tabs, apps, bots…) is read, with those
+ * rows as below, if the retrieves still go on (issue #201).
  * A session with `signal` can be cancelled: the promise then rejects.
  * Returns { orgId, orgDefault, namespace, active, languages, items, missing, warnings, notes }; `namespace`: the org's
  * own, or null; `active`: every active language, chosen or not; `notes`: what the log should say and the user need not know.
  */
-export async function loadMissingTranslations(session, { only = null, onProgress, pollMs } = {}) {
+export async function loadMissingTranslations(session, { only = null, onProgress, onPartial, pollMs } = {}) {
   const say = (t) => onProgress?.(t);
   const notes = [];
   askMetadataAgain(session);
@@ -373,15 +377,18 @@ export async function loadMissingTranslations(session, { only = null, onProgress
     if (now.length) say(`Reading ${now.join(', ')}`);
   };
   const stages = { session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs };
-  const [objectRows, fileRows, setRows, chatRows, standardRows, alertRows, connectorRows, pathRows] = await Promise.all([
+  // What a retrieve gives takes longest (issue #201): Salesforce makes a zip file first. The other rows do not wait for it.
+  const quick = Promise.all([
     objectStage(stages, { fieldObjects, rtObjects, quickActions, buttons, layouts, objectFiles, fieldSets, workflowTaskObjects }),
-    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null, prompts),
     valueSetStage(stages, valueSets),
-    chatStage(stages),
     standardValueSetStage(stages, standardSetFiles),
+    pathGuidanceStage(stages),
+  ]);
+  const retrieved = Promise.all([
+    flowAndTabStage(stages, flowDefs, customTabs, apps, buttons, pipelineMetrics, quickActions, reportTypes?.names || null, prompts),
+    chatStage(stages),
     recordAlertStage(stages, recordAlerts),
     dataConnectorStage(stages, dataConnectors),
-    pathGuidanceStage(stages),
   ]);
   const labelRows = org.customLabels && localizations ? codes.flatMap((c) => labelItems(org.customLabels, localizations, c)) : [];
   // concat, not push(...rows): many languages give hundreds of thousands of rows, more than a call takes as arguments.
@@ -390,10 +397,21 @@ export async function loadMissingTranslations(session, { only = null, onProgress
   const specTypeRows = specTypes ? codes.flatMap((c) => specTypeItems(specTypes, c)) : [];
   const explanationRows = explanationTemplates ? codes.flatMap((c) => explanationItems(explanationTemplates, c)) : [];
   if (reportTypes?.salesforce.length) notes.push(`Report types Salesforce made and no one changed, left out: ${reportTypes.salesforce.length} (${reportTypes.salesforce.join(', ')}).`);
-  const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, fileRows.prompts, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, pathRows, chatRows);
-  // Go to translation then looks for an own name without the namespace too (locator.js withOwnNames).
-  const shown = own ? items.map((i) => (i.goto?.page === 'workbench' ? { ...i, goto: { ...i.goto, ownNamespace: own } } : i)) : items;
-  return { orgId, orgDefault, namespace: own, active, ...summarize(languages, shown), warnings, notes };
+  const result = ([objectRows, setRows, standardRows, pathRows], [fileRows, chatRows, alertRows, connectorRows]) => {
+    const items = labelRows.concat(objectRows, fileRows.tabs, fileRows.apps, fileRows.homeLinks, fileRows.metrics, fileRows.globalActions, fileRows.reportTypes, fileRows.prompts, setRows, standardRows, fileRows.flows, timelineRows, verificationRows, specTypeRows, alertRows, connectorRows, explanationRows, pathRows, chatRows);
+    // Go to translation then looks for an own name without the namespace too (locator.js withOwnNames).
+    const shown = own ? items.map((i) => (i.goto?.page === 'workbench' ? { ...i, goto: { ...i.goto, ownNamespace: own } } : i)) : items;
+    return { orgId, orgDefault, namespace: own, active, ...summarize(languages, shown), warnings, notes };
+  };
+  if (onPartial) {
+    let all = false;
+    const over = () => void (all = true);
+    retrieved.then(over, over);
+    // Its failure is this run's failure, below.
+    quick.then((rows) => all || onPartial(result(rows, [NO_FILE_ROWS, [], [], []])), () => {});
+  }
+  const [quickRows, retrievedRows] = await Promise.all([quick, retrieved]);
+  return result(quickRows, retrievedRows);
 }
 
 /** The rows of the object files (CustomObjectTranslation): fields, record types, layouts, buttons, renamed names… */
@@ -505,8 +523,10 @@ export function withOwnNamespace(translation, own, names, plainFile) {
  * global quick actions (issue #5), custom report types (issue #7), In-App Guidance prompts (issue #9) and flow text:
  * { tabs, apps, homeLinks, metrics, globalActions, reportTypes, prompts, flows }.
  * All are in the Translations file of each language, read only when the org has a web tab, an app, a home page link or
- * an active flow of its own; the org default's file only for web tabs, apps and home page links (their master text). One retrieve gives all languages at once, and each flow's own text. When it fails, or leaves a language
- * out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
+ * an active flow of its own; the org default's file only for web tabs, apps and home page links (their master text). A
+ * retrieve gives all languages at once, and each flow's own text; many flows are shared out over a few retrieves
+ * (retrieveParts, issue #201). When one fails twice, or a language is left out, that
+ * language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
 async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
@@ -527,22 +547,22 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
   const ownReportTypes = (reportTypeNames || []).filter((n) => API_NAME.test(n || '') && isOwnItem(n, own));
   // In-App Guidance prompts (issue #9): as report types, in the Translations files only when the retrieve names them.
   const ownPrompts = (prompts || []).filter((p) => API_NAME.test(p?.DeveloperName || '') && !p.NamespacePrefix && isOwnItem(p.DeveloperName, own));
-  const none = { tabs: [], apps: [], homeLinks: [], metrics: [], globalActions: [], reportTypes: [], prompts: [], flows: [] };
   const withMaster = webTabs.length || ownApps.length || homeLinks.length;
   const trNames = withMaster ? [orgDefault, ...codes] : activeFlows.length || metrics.length || globalActions.size || ownReportTypes.length || ownPrompts.length ? codes : [];
   const what = [webTabs.length && 'web tabs', ownApps.length && 'app names', homeLinks.length && 'home page custom links', metrics.length && 'Pipeline Inspection metric names', globalActions.size && 'global quick actions', ownReportTypes.length && 'report type texts', ownPrompts.length && 'In-App Guidance texts', activeFlows.length && 'flow text'].filter(Boolean);
   const trWhat = what.join(', ').replace(/, ([^,]*)$/, ' and $1').replace(/^./, (c) => c.toUpperCase());
-  if (!trNames.length) return none;
+  if (!trNames.length) return NO_FILE_ROWS;
   const label = [webTabs.length && 'tab', ownApps.length && 'app', homeLinks.length && 'home page link', metrics.length && 'metric', globalActions.size && 'global action', ownReportTypes.length && 'report type', ownPrompts.length && 'prompt', activeFlows.length && 'flow'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
   part('files', `${label} translations`);
   const flowNames = activeFlows.map((d) => d.ApiName).filter((f) => API_NAME.test(f || '') && isOwnItem(f, own));
   // A retrieve names an own item without the org's namespace, in its files too; readMetadata names it with it.
   const plain = (names) => names.map((n) => plainName(n, own));
-  const files = await retrieveFiles(
-    session,
-    { CustomTab: plain(webTabs.filter((t) => API_NAME.test(t))), CustomApplication: plain(ownApps), CustomPageWebLink: plain(homeLinks), PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: plain([...globalActions.keys()]), ReportType: plain(ownReportTypes), Prompt: plain(ownPrompts.map((p) => p.DeveloperName)), Flow: plain(flowNames), Translations: trNames },
-    { pollMs }
-  ).catch((e) => {
+  const types = { CustomTab: plain(webTabs.filter((t) => API_NAME.test(t))), CustomApplication: plain(ownApps), CustomPageWebLink: plain(homeLinks), PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: plain([...globalActions.keys()]), ReportType: plain(ownReportTypes), Prompt: plain(ownPrompts.map((p) => p.DeveloperName)), Flow: plain(flowNames), Translations: trNames };
+  const files = await retrievePartFiles(session, retrieveParts(types, codes), {
+    pollMs,
+    onProgress: (d, n) => n > 1 && part('files', `${label} translations ${d} of ${n}`),
+    onFailed: (e) => notes.push(`A part of the retrieve of ${label} translations failed, its texts read on their own: ${e?.message || e}`),
+  }).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
     notes.push(`Retrieve of ${label} translations failed, each language read on its own: ${e?.message || e}`);
     return new Map();
@@ -560,7 +580,7 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
     // The files the retrieve gave are kept, even when every language left fails.
     const othersRead = Object.keys(xml).length > 0;
     const read = await readMetadata(session, 'Translations', left, (d, n) => part('files', `${label} translations ${d} of ${n}`), { batch: 1, parallel: PARALLEL_FILES, onUnread, othersRead }).catch(soft(trWhat));
-    if (!read) return (part('files', ''), none);
+    if (!read) return (part('files', ''), NO_FILE_ROWS);
     Object.assign(xml, read);
   }
   const fromZip = new Set(trNames.filter((c) => files.has(`translations/${c}.translation`)));

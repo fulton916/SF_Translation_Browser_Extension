@@ -202,17 +202,23 @@ async function run() {
   $('scope-info').hidden = true;
   closeImport();
   const started = Date.now();
+  let over = false; // the run ended: no first rows any more
   try {
     session = await getSession(origin + '/');
     const read = await reading(async (s, say) => {
       // access: what this user may do on the translation screens (issue #181).
-      const [r, access] = await Promise.all([loadMissingTranslations(s, { only, onProgress: say }), loadUserAccess(s, { refresh: true }).catch(() => null)]);
+      const reads = loadUserAccess(s, { refresh: true }).catch(() => null);
+      const onPartial = (first) => reads.then((access) => over || s.signal.aborted || showFirstRows(first, access));
+      const [r, access] = await Promise.all([loadMissingTranslations(s, { only, onProgress: say, onPartial }), reads]);
+      over = true;
       r.access = access;
       delete r.missing; // a save changes the rows only: this list would go stale
       say('Preparing the table…');
       await new Promise((done) => setTimeout(done)); // shows that line first
       return { report: r, tables: prepareTables(r) };
     });
+    const firstShown = !!report;
+    $('first-rows')?.remove();
     ({ report, tables } = read);
     const took = Date.now() - started;
     $('status').textContent = `Read in ${duration(took)}, ${new Date().toLocaleTimeString()}.`;
@@ -222,11 +228,13 @@ async function run() {
       ...(report.notes.length ? { notes: report.notes } : {}),
     });
     showChoices(report.active, only); // a language activated or deactivated since the page opened
-    render();
+    render(firstShown ? shownCount : PAGE_SIZE);
     await readKept(report, started);
     await compareAndKeep(report, false);
     if ($('f-scope').checked) await loadScope();
   } catch (e) {
+    over = true;
+    dropFirstRows();
     $('status').textContent = '';
     if (cancelled && !report) {
       $('status').textContent = `Cancelled after ${duration(Date.now() - started)}. Nothing was changed in the org.`;
@@ -239,6 +247,32 @@ async function run() {
     $('run').textContent = 'Run again';
     setBusy(false);
   }
+}
+
+/**
+ * The rows read so far, while the retrieves go on (issue #201). To look at only: no text box or Save, as the table is
+ * drawn again when the rest is read, and no export, import or "Only what users can see" of half a report.
+ */
+function showFirstRows(first, access) {
+  if (!first.items.length) return;
+  report = { ...first, warnings: [], access, partial: true }; // its warnings show with the whole report
+  tables = prepareTables(report);
+  const scope = $('f-scope').checked ? ` "${$('f-scope-text').textContent}" is not applied yet: every row shows until then.` : '';
+  const line = el('div', 'notice info', `These are the first rows. The rest is still being read. You can filter, sort and use Go to translation now. Saving, Export CSV and Import CSV work when the report is finished.${scope}`);
+  line.id = 'first-rows';
+  $('notices').append(line);
+  render();
+}
+
+/** Takes the first rows away: the run was cancelled or failed, and half a report could pass for a whole one. */
+function dropFirstRows() {
+  if (!report?.partial) return;
+  report = null;
+  tables = null;
+  $('notices').replaceChildren();
+  $('langs').replaceChildren();
+  $('filters').hidden = true;
+  $('table-wrap').hidden = true;
 }
 
 /** The table's rows of a report just read. Every text is ranked here once, so no filter or sort waits for it. */
@@ -264,10 +298,11 @@ function showRun() {
   $('run').title = saves.size ? 'Waits for the saves to finish' : choices && !n ? 'Choose a language first' : '';
 }
 
-function render() {
+function render(count = PAGE_SIZE) {
   for (const w of report.warnings) notice('warn', w);
   // Once for the whole table: its rows only say "No access" (issue #181).
-  for (const t of new Set(report.items.map((i) => rowBlock(i)?.text).filter(Boolean))) notice('warn', t);
+  // Not with the first rows: the whole report says it.
+  if (!report.partial) for (const t of new Set(report.items.map((i) => rowBlock(i)?.text).filter(Boolean))) notice('warn', t);
   if (!report.languages.length) {
     if (!report.active.length) notice('warn', NO_LANGUAGES);
     return;
@@ -283,15 +318,16 @@ function render() {
   );
   if ([...langSel.options].some((o) => o.value === keep)) langSel.value = keep;
   fillTypes();
+  $('csv').disabled = $('csv-import').disabled = !!report.partial;
   $('filters').hidden = false;
   $('table-wrap').hidden = false;
-  shownCount = PAGE_SIZE;
+  shownCount = count;
   renderRows();
 }
 
 /** One card per language: how many items are missing, by type. Its change line is filled by showChanges. */
 function renderCards() {
-  const partial = notCheckedParts(report.warnings).length > 0;
+  const partial = report.partial || notCheckedParts(report.warnings).length > 0;
   $('langs').replaceChildren(
     ...report.languages.map((l) => {
       const card = el('div', 'lang');
@@ -316,6 +352,7 @@ function fillTypes() {
   const keep = sel.value;
   const have = new Set();
   for (const list of [report.items, ...[...compared.values()].map((c) => c.gone)]) for (const i of list) have.add(i.type);
+  if (report.partial && keep) have.add(keep); // its rows may still be coming: the choice stays
   const types = [...ITEM_TYPES.filter((t) => have.has(t)), ...[...have].filter((t) => !ITEM_TYPES.includes(t)).sort()];
   sel.replaceChildren(new Option('All types', ''), ...types.map((t) => new Option(t, t)));
   if (types.includes(keep)) sel.value = keep;
@@ -476,7 +513,7 @@ function showScope() {
   const box = $('f-scope');
   const chosen = report?.languages.find((l) => l.code === lang);
   $('f-scope-text').textContent = chosen ? `Only what ${chosen.name} users can see` : "Only what each language's users can see";
-  box.disabled = masterChosen() || (box.checked && !access);
+  box.disabled = !!report?.partial || masterChosen() || (box.checked && !access);
   box.parentElement.title = masterChosen()
     ? 'The org default language holds the master texts: choose another language.'
     : 'Hides rows that no active user with this language can see, from their profiles, permission sets, permission set groups and page layouts';
@@ -537,6 +574,9 @@ function renderRows() {
   show.disabled = masterChosen();
   show.title = show.disabled ? 'The org default language holds the master texts: nothing is missing there.' : '';
   showCount(view);
+  // The keyboard stays on its row when the table is drawn again, for example when the rest of the rows arrive (issue #201).
+  const held = $('rows').contains(document.activeElement) && document.activeElement;
+  const heldKey = held && held.closest('tr').dataset.key;
   $('rows').replaceChildren(
     ...page.map((i) => {
       const tr = el('tr');
@@ -554,9 +594,13 @@ function renderRows() {
       return tr;
     })
   );
+  if (held) {
+    const tr = [...$('rows').children].find((r) => r.dataset.key === heldKey);
+    (tr && ((held.matches('textarea') && openBox(tr)) || tr.lastElementChild.querySelector('button')))?.focus({ preventScroll: true });
+  }
   const more = $('more-wrap');
   more.replaceChildren();
-  if (!view.count) more.append(el('div', 'empty', $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
+  if (!view.count) more.append(el('div', 'empty', report.partial ? 'No row read so far matches the filter.' : $('f-show').value === 'changed' && !masterChosen() && !withChange ? 'No earlier run to compare with: see each language above.' : 'Nothing matches the filter.'));
   else if (view.count > page.length) {
     const b = el('button', 'more', `Show ${Math.min(PAGE_SIZE, view.count - page.length)} more (${view.count - page.length} not shown)`);
     b.addEventListener('click', (e) => {
@@ -620,7 +664,7 @@ function translationCell(i, names) {
     return td;
   }
   if (i.translated !== false) return el('td');
-  const target = saveTarget(i, report?.namespace);
+  const target = report.partial ? null : saveTarget(i, report.namespace);
   if (!target) {
     const td = el('td', 'missing', 'Missing');
     td.append(...grammarBadge(i));

@@ -152,7 +152,8 @@ as the toolbar popup's report button), and **Report a problem**.
 
 Opening the report starts nothing: it lists the active languages. Tick the ones to check (**Select all** and **Clear** set them all) and click
 **Run report**. Only those languages are read, and each one adds to the time. The line next to the buttons shows what is being read, how far it is and the time
-passed. **Cancel** stops the report. One read that gets no answer for 5 minutes is given up: the report names the part it could not check and goes on.
+passed. Flow text, web tabs, apps and bots come last: the other rows show before them when they are ready first, to filter, sort and open with **Go to translation**.
+Saving, **Export CSV** and **Import CSV** work when the whole report is read. **Cancel** stops the report and takes those first rows away. One read that gets no answer for 5 minutes is given up: the report names the part it could not check and goes on.
 To check other languages later, change the ticks and click **Run again**.
 
 The report checks custom labels, custom field labels and help texts, picklist values (custom fields, global value sets, and
@@ -714,7 +715,7 @@ Salesforce makes to its own pages: those, and everything about layout, are teste
 | `src/theme.css` | The colors and fonts of the popup, the report, the Check this page tab and the log, light and dark: the same as Salesforce Capability Pack |
 | `src/fonts/` | IBM Plex Sans and Mono, the font files and their license (SIL Open Font License) |
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
-| `src/metadataRetrieve.js` | Report: one Metadata API retrieve for the flow text and web tabs of every language, and reading its zip file (unit tested) |
+| `src/metadataRetrieve.js` | Report: Metadata API retrieves for the flow text, web tabs and more of every language (many flows are shared out over up to 5 at a time), and reading their zip files (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries, readMetadata, listMetadata and retrieve) |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
 | `src/reportRuns.js` | Report: keeps the runs to compare with, compressed (unit tested) |
