@@ -781,29 +781,44 @@ export function loadUtilityBar(session, appEntry, { refresh = false } = {}) {
 const hiddenObject = (e) => /not supported|INVALID_TYPE/i.test(e?.message || '');
 
 // For translations of records that were read: a user who reads the records reads these too, so they are absent because
-// Translation Workbench is off (Developer Edition org, Dec 2026): there are none.
-const noTranslations = (e) => {
+// Translation Workbench is off: there are none. Checked for every *Localization object read with this: a scratch org with
+// Translation Workbench off hides them from an admin who reads the records (Dec 2026). With it on, each tested user read
+// both or neither. Translation is no sign of it: users still read that with Translation Workbench off.
+export const noTranslations = (e) => {
   if (hiddenObject(e)) return [];
   throw e;
 };
 
+const modifyAllCache = hostCache();
+/** Does this user have Modify All Data? A refusal is false; a call that got no answer rejects, and is not kept. */
+const modifiesAll = (session) =>
+  cached(modifyAllCache, `${session.host}|${session.sid}`, false, () =>
+    queryAll(session, 'SELECT PermissionsModifyAllData FROM UserPermissionAccess').then(
+      (rows) => rows[0]?.PermissionsModifyAllData === true,
+      (e) => {
+        if (isAnswer(e)) return false;
+        throw e;
+      }
+    )
+  );
+
 /**
  * A feature's list, read once per org and kept 5 minutes. `load(none)` puts `.catch(none)` on the query of the
- * feature's own records: when they are hidden, it gives an empty list only if describeMetadata leaves `type` out, so
- * the org does not have the feature. When the org has it, or this user may not ask (no Modify Metadata), the read fails
- * and the caller's note says why. That refusal is kept as long as a list.
+ * feature's own records: when they are hidden, it gives an empty list only if describeMetadata leaves `type` out for a
+ * user with Modify All Data, so the org does not have the feature. For anyone else that list also leaves out what the
+ * user cannot see (Health Cloud scratch org, Dec 2026, issue #213: a user with Modify Metadata and Customize Application
+ * got 234 of the admin's 286 types, without record alerts, specification types and explanation templates). So the read
+ * fails and the caller's note says why. That refusal is kept as long as a list. `key`: for a feature read in two ways.
+ * Identity verification needs its license even with Modify All Data: such a user still gets an empty list (issue #246).
  */
-function featureList(cache, session, refresh, type, load) {
+export function featureList(cache, session, refresh, type, load, key = session.host) {
   const none = async (e) => {
-    if (!hiddenObject(e)) throw e;
-    const types = await metadataTypes(session).catch((failed) => {
-      if (isMetadataRefusal(failed)) return null;
-      throw failed;
-    });
-    if (types?.size && !types.has(type)) return [];
+    if (!hiddenObject(e) || !(await modifiesAll(session))) throw e;
+    const types = await metadataTypes(session);
+    if (types.size && !types.has(type)) return [];
     throw e;
   };
-  return cached(cache, session.host, refresh, () =>
+  return cached(cache, key, refresh, () =>
     load(none).catch((e) => {
       if (hiddenObject(e)) return { refused: e };
       throw e;
@@ -921,8 +936,7 @@ export function loadTimelines(session, { refresh = false } = {}) {
   return featureList(timelineCache, session, refresh, 'TimelineObjectDefinition', async (none) => {
     const definitions = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, BaseObject, IsActive, NamespacePrefix FROM TimelineObjectDefinition').catch(none));
     if (!definitions.length) return [];
-    // Setups read but their translations refused: an error (the caller warns), not every name untranslated.
-    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM TimelineObjectDefinitionLocalization');
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM TimelineObjectDefinitionLocalization').catch(noTranslations);
     return groupTimelines(definitions, local);
   });
 }
@@ -948,8 +962,7 @@ export function loadSpecTypes(session, { refresh = false } = {}) {
   return featureList(specTypeCache, session, refresh, 'ProductSpecificationType', async (none) => {
     const types = await asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, NamespacePrefix FROM ProductSpecificationType').catch(none));
     if (!types.length) return [];
-    // Types read but their translations refused: an error (the caller warns), not every name untranslated.
-    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ProductSpecificationTypeLocalization');
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ProductSpecificationTypeLocalization').catch(noTranslations);
     return groupSpecTypes(types, local);
   });
 }
@@ -989,8 +1002,7 @@ export function loadVerificationFields(session, { refresh = false } = {}) {
       'SELECT Id, DeveloperName, MasterLabel, CustomFieldLabel, FieldName, FieldType, IsActive, NamespacePrefix, IdentityVerificationProcDtl.MasterLabel, IdentityVerificationProcDtl.ObjectName, IdentityVerificationProcDtl.IdentityVerificationProcDef.MasterLabel FROM IdentityVerificationProcFld'
     ).catch(none));
     if (!fields.length) return [];
-    // Fields read but their translations refused: an error (the caller warns), not every label untranslated.
-    const local = fields.some((f) => f.CustomFieldLabel) ? await queryAll(session, 'SELECT ParentId, Language, Value FROM IdentityVerificationProcFldLocalization') : [];
+    const local = fields.some((f) => f.CustomFieldLabel) ? await queryAll(session, 'SELECT ParentId, Language, Value FROM IdentityVerificationProcFldLocalization').catch(noTranslations) : [];
     return groupVerificationFields(fields, local);
   });
 }
@@ -1020,8 +1032,7 @@ export function loadExplanationTemplates(session, { refresh = false } = {}) {
       'SELECT Id, DeveloperName, MasterLabel, Message, ResultType, ExpressionSetStepType, EmtUsageType, IsDefault, NamespacePrefix FROM ExplainabilityMsgTemplate'
     ).catch(none));
     if (!templates.length) return [];
-    // Templates read but their translations refused: an error (the caller warns), not every message untranslated.
-    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ExplainabilityMsgTemplateLocalization');
+    const local = await queryAll(session, 'SELECT ParentId, Language, Value FROM ExplainabilityMsgTemplateLocalization').catch(noTranslations);
     return groupExplanationTemplates(templates, local);
   });
 }
@@ -1413,13 +1424,14 @@ export function parseMetadataTypes(xml) {
 const metadataTypeCache = hostCache();
 
 /**
- * The Metadata API types this org has (describeMetadata), kept 5 minutes. An org without a feature leaves its types
+ * The Metadata API types this org has and this user can see (describeMetadata), kept 5 minutes. An org without a feature leaves its types
  * out (scratch org without bots: no Bot, BotTemplate, BotBlock, ConversationMessageDefinition, Dec 2026). Ask this
  * before listMetadata of such a type: in that org listMetadata answers HTTP 500 INVALID_TYPE, and after a few 500s
  * Chrome throttles the extension's Metadata API calls, so other reads running then fail with "Failed to fetch" (#67).
  */
 export function metadataTypes(session) {
-  return cached(metadataTypeCache, session.host, false, () =>
+  // By session: the list leaves out what this user cannot see (issue #213).
+  return cached(metadataTypeCache, `${session.host}|${session.sid}`, false, () =>
     soapCall(session, 'metadata', '', `<s:describeMetadata><s:asOfVersion>${API_VERSION.slice(1)}</s:asOfVersion></s:describeMetadata>`).then(parseMetadataTypes)
   );
 }

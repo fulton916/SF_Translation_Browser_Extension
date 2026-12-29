@@ -5,5 +5,9 @@ export const refusal = (message) => ({ ok: false, status: 400, text: async () =>
 
 export const typeList = (types) => ({ ok: true, status: 200, text: async () => types.map((t) => `<metadataObjects><xmlName>${t}</xmlName></metadataObjects>`).join('') });
 
-/** An org that refuses every query with `message`; describeMetadata lists `types`. */
-export const hiddenOrg = (message, types = ['CustomObject']) => async (url) => (String(url).includes('/Soap/m/') ? typeList(types) : refusal(message));
+/** The answer to "does this user have Modify All Data?". */
+export const permissions = (modifyAll) => ({ ok: true, json: async () => ({ done: true, records: [{ PermissionsModifyAllData: modifyAll }] }) });
+
+/** An org that refuses every query with `message`; describeMetadata lists `types`. `modifyAll`: the user has Modify All Data. */
+export const hiddenOrg = (message, types = ['CustomObject'], { modifyAll = true } = {}) => async (url) =>
+  String(url).includes('/Soap/m/') ? typeList(types) : String(url).includes('UserPermissionAccess') ? permissions(modifyAll) : refusal(message);

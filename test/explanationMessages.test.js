@@ -179,11 +179,11 @@ test('#25: groupExplanationTemplates and loadExplanationTemplates; an org withou
   assert.equal(urls.length, 1);
   globalThis.fetch = hiddenOrg('INVALID_TYPE: Cannot use: ExplainabilityMsgTemplate in this organization');
   assert.deepEqual(await loadExplanationTemplates({ host: 'emt-none.my.salesforce.com', sid: 's' }), []);
-  // Templates read, translations refused: an error, not every message untranslated.
+  // Templates read, their translations failed: an error, not every message untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')
-    ? { ok: false, status: 400, text: async () => '[{"message":"sObject type \'ExplainabilityMsgTemplateLocalization\' is not supported.","errorCode":"INVALID_TYPE"}]' }
+    ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' }
     : { ok: true, json: async () => ({ done: true, records: [{ Id: 'T1', Message: 'M' }] }) };
-  await assert.rejects(loadExplanationTemplates({ host: 'emt-nolocal.my.salesforce.com', sid: 's' }));
+  await assert.rejects(loadExplanationTemplates({ host: 'emt-nolocal.my.salesforce.com', sid: 's' }), /boom/);
 });
 
 test('#25: the report lists each template message per language; package templates are left out', () => {

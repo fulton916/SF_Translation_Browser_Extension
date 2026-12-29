@@ -326,13 +326,13 @@ export async function loadMissingTranslations(session, { only = null, onProgress
       .then(named('DeveloperName'))
       .then((r) => r.map((a) => a.DeveloperName))
       .catch(soft('App names')),
-    // Industries Timeline setup names (issue #31). An org without an Industries cloud has none: an empty list, no warning.
+    // Industries Timeline setup names (issue #31). An org without an Industries cloud has none: an empty list (featureList).
     loadTimelines(session, { refresh: true }).catch(soft('Timeline names')),
-    // Identity verification field labels (issue #26). An org without the feature has none: an empty list, no warning.
+    // Identity verification field labels (issue #26). An org without the feature has none: an empty list (featureList).
     loadVerificationFields(session, { refresh: true }).catch(soft('Identity verification fields')),
-    // Product specification type names (issue #27). An org without Product Catalog Management has none: an empty list, no warning.
+    // Product specification type names (issue #27). An org without Product Catalog Management has none: an empty list (featureList).
     loadSpecTypes(session, { refresh: true }).catch(soft('Product specification types')),
-    // Decision Explainer message templates (issue #25). An org without Business Rules Engine has none: an empty list, no warning.
+    // Decision Explainer message templates (issue #25). An org without Business Rules Engine has none: an empty list (featureList).
     loadExplanationTemplates(session, { refresh: true }).catch(soft('Explanation message templates')),
     // Field sets (issue #18): their objects. A custom object's file is read anyway; a standard object's only with one.
     loadFieldSets(session).catch(soft(`Field set labels ${NO_FIELDS}`)),
@@ -342,22 +342,22 @@ export async function loadMissingTranslations(session, { only = null, onProgress
       if (e?.status === 401 || session.signal?.aborted) throw e;
       return null;
     }),
-    // Record alert categories and templates (issue #28). An org without Record Alerts has none: empty lists, no warning.
+    // Record alert categories and templates (issue #28). An org without Record Alerts has none: empty lists (featureList).
     loadRecordAlerts(session, { refresh: true }).catch(soft('Record alert categories and templates')),
     // Workflow tasks (issue #20): their objects. A custom object's file is read anyway; a standard object's only with one.
     queryAll(session, `SELECT EntityDefinition.QualifiedApiName FROM WorkflowTask WHERE ${ownWhere(own)}`, { tooling: true })
       .then((r) => r.map((t) => t.EntityDefinition?.QualifiedApiName))
       .catch(soft(`Workflow task subjects ${NO_FIELDS}`)),
-    // Data Cloud data connectors (issue #24). An org without them has none: an empty list, no warning.
+    // Data Cloud data connectors (issue #24). An org without them has none: an empty list (featureList).
     // The LocalizedValue rows are not read: each connector's file gives every translation (and a refused read of them
     // would lose every row).
     loadDataConnectors(session, { refresh: true, localized: false }).catch(soft('Data connector texts')),
-    // Renamed Pipeline Inspection metrics (issue #8). An org without Pipeline Inspection has none: an empty list, no warning.
+    // Renamed Pipeline Inspection metrics (issue #8). An org without Pipeline Inspection has none: an empty list (featureList).
     loadPipelineMetrics(session, { refresh: true }).catch(soft('Pipeline Inspection metric names')),
     // Custom report types of the org's own (issue #7): their texts are in the Translations files.
     loadOwnReportTypes(session, own).catch(soft('Report type texts')),
     // In-App Guidance prompts and walkthroughs (issue #9): master texts here, translations in the Translations files.
-    // An org without In-App Guidance has none: an empty list, no warning.
+    // An org without In-App Guidance has none: an empty list (featureList).
     loadPrompts(session, { refresh: true }).catch(soft('In-App Guidance texts')),
   ]);
   const unreadSources = (org.warnings || [])

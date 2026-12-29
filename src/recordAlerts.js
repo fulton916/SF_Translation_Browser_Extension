@@ -11,7 +11,7 @@
 // (recordAlertCategories: label, description; recordAlertTemplates: label, description, subject), so the aspect of a
 // translation comes from a retrieve of that file.
 
-import { asOwn, queryAll } from './sfApi.js';
+import { asOwn, featureList, noTranslations, queryAll } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -113,25 +113,21 @@ export function forgetRecordAlerts(host) {
 
 /**
  * The org's record alert categories and templates, with their Localization rows. An org without Record Alerts has no
- * such objects (Developer Edition: "not supported"): { categories: [], templates: [] }. Kept 5 minutes.
+ * such objects (Developer Edition: "not supported"): { categories: [], templates: [] } (featureList). A user who cannot
+ * read them gets an error, so the caller's note says so. Both are kept 5 minutes: the org-wide search asks often.
  */
 export function loadRecordAlerts(session, { refresh = false } = {}) {
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
-  return cached(setupCache, session.host, refresh, async () => {
+  return featureList(setupCache, session, refresh, 'RecordAlertCategory', async (none) => {
     // Own items keep the name without the org's own namespace: a retrieve is asked by it, and its files have it.
     const [categories, templates] = await Promise.all([
       asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Description, NamespacePrefix FROM RecordAlertCategory').catch(none)),
       asOwn(session, queryAll(session, 'SELECT Id, DeveloperName, MasterLabel, Subject, Description, RecordAlertCategoryId, NamespacePrefix FROM RecordAlertTemplate').catch(none)),
     ]);
     if (!categories.length && !templates.length) return groupRecordAlerts([], []);
-    // Items read but their translations refused: an error (the caller warns), not every text untranslated.
+    // Hidden translations: Translation Workbench is off. Another failure is an error (the caller warns), not every text untranslated.
     const [categoryLocal, templateLocal] = await Promise.all([
-      categories.length ? queryAll(session, 'SELECT ParentId, Language, Value FROM RecordAlertCategoryLocalization') : [],
-      templates.length ? queryAll(session, 'SELECT ParentId, Language, Value FROM RecordAlertTemplateLocalization') : [],
+      categories.length ? queryAll(session, 'SELECT ParentId, Language, Value FROM RecordAlertCategoryLocalization').catch(noTranslations) : [],
+      templates.length ? queryAll(session, 'SELECT ParentId, Language, Value FROM RecordAlertTemplateLocalization').catch(noTranslations) : [],
     ]);
     return groupRecordAlerts(categories, templates, categoryLocal, templateLocal);
   });

@@ -16,7 +16,7 @@
 // - Only connectors that override a Salesforce connector can be made (Override feature), so an attribute, option or
 //   error re-labels the parent connector's.
 
-import { asOwn, queryAll } from './sfApi.js';
+import { asOwn, featureList, queryAll } from './sfApi.js';
 import { retrieveFiles } from './metadataRetrieve.js';
 import { DATA_CONNECTOR_TEXTS, DATA_CONNECTOR_COMPONENT } from './locator.js';
 
@@ -149,18 +149,13 @@ export function forgetDataConnectors(host) {
 /**
  * The org's data connectors with their attributes, options and errors, and their LocalizedValue rows (`localized`
  * false: none, for the report, which reads every translation from the connector files). An org on an API version or
- * edition without them answers INVALID_TYPE or "not supported": { items: [] }. Kept 5 minutes.
+ * edition without them answers INVALID_TYPE or "not supported": { items: [] } (featureList). A user who cannot read them
+ * gets an error, so the caller's note says so. Both are kept 5 minutes.
  */
 export function loadDataConnectors(session, { refresh = false, localized = true } = {}) {
-  // A type the org does not have is no connectors. A missing field is an error (the caller warns), not every part gone.
-  const none = (e) => {
-    if (e?.status === 401) throw e;
-    if (/not supported|INVALID_TYPE/i.test(e?.message || '')) return [];
-    throw e;
-  };
   // Own items keep the name without the org's own namespace: a retrieve is asked by it, and its files have it.
-  const q = (soql) => asOwn(session, queryAll(session, soql, { tooling: true }).catch(none));
-  return cached(setupCache, localized ? session.host : `${session.host}|nolocal`, refresh, async () => {
+  const load = async (none) => {
+    const q = (soql) => asOwn(session, queryAll(session, soql, { tooling: true }).catch(none));
     const connectors = await q('SELECT Id, DeveloperName, MasterLabel, Description, SupportMessage, NamespacePrefix FROM DataConnector');
     if (!connectors.length) return groupDataConnectors({});
     const [attributes, options, errors] = await Promise.all([
@@ -176,7 +171,8 @@ export function loadDataConnectors(session, { refresh = false, localized = true 
       rows.push(...(await queryAll(session, `SELECT ParentId, Language, Value FROM LocalizedValue WHERE ParentId IN (${chunk})`, { tooling: true })));
     }
     return groupDataConnectors({ connectors, attributes, options, errors, localized: rows });
-  });
+  };
+  return featureList(setupCache, session, refresh, 'DataConnector', load, localized ? session.host : `${session.host}|nolocal`);
 }
 
 /**

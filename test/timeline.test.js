@@ -117,11 +117,11 @@ test('#31: groupTimelines and loadTimelines; an org without an Industries cloud 
   assert.equal(urls.length, 2);
   globalThis.fetch = hiddenOrg('sObject type \'TimelineObjectDefinition\' is not supported.');
   assert.deepEqual(await loadTimelines({ host: 'tl-none.my.salesforce.com', sid: 's' }), []);
-  // Setups read, translations refused: an error, not every name untranslated.
+  // Setups read, their translations failed: an error, not every name untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')
-    ? { ok: false, status: 400, text: async () => '[{"message":"sObject type \'TimelineObjectDefinitionLocalization\' is not supported.","errorCode":"INVALID_TYPE"}]' }
+    ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' }
     : { ok: true, json: async () => ({ done: true, records: [{ Id: 'T1', DeveloperName: 'A', MasterLabel: 'A' }] }) };
-  await assert.rejects(loadTimelines({ host: 'tl-nolocal.my.salesforce.com', sid: 's' }));
+  await assert.rejects(loadTimelines({ host: 'tl-nolocal.my.salesforce.com', sid: 's' }), /boom/);
 });
 
 test('#31: the report lists each timeline name per language, translated or missing; package setups are left out', () => {
