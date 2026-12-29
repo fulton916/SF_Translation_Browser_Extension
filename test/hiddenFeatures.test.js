@@ -4,7 +4,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  forgetMetadataRefusals, loadExplanationTemplates, loadForecastColumns, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadTimelines, loadVerificationFields,
+  forgetMetadataRefusals, loadExplanationTemplates, loadForecastColumns, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadTimelines, loadVerificationFields, metadataTypes,
 } from '../src/sfApi.js';
 import { loadRecordAlerts } from '../src/recordAlerts.js';
 import { loadDataConnectors } from '../src/dataConnectors.js';
@@ -137,4 +137,12 @@ test('data connectors: the report\'s read and the lookup\'s are kept apart, a re
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ done: true, records: [] }) });
   assert.deepEqual(await loadDataConnectors(session, { localized: false }), { items: [] });
   await assert.rejects(loadDataConnectors(session));
+});
+
+test('the list of types is each user\'s own: another user of the same org does not get it', async () => {
+  const host = newSession().host;
+  globalThis.fetch = hiddenOrg('', ['CustomObject']);
+  assert.ok(!(await metadataTypes({ host, sid: 'limited' })).has('RecordAlertCategory'));
+  globalThis.fetch = hiddenOrg(notSupported('RecordAlertCategory'), ['RecordAlertCategory']);
+  await assert.rejects(loadRecordAlerts({ host, sid: 'admin' }), (e) => plainReadError(e) === READ_MESSAGES.notInOrg);
 });

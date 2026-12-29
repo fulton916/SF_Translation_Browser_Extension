@@ -1423,13 +1423,14 @@ export function parseMetadataTypes(xml) {
 const metadataTypeCache = hostCache();
 
 /**
- * The Metadata API types this org has (describeMetadata), kept 5 minutes. An org without a feature leaves its types
+ * The Metadata API types this org has and this user can see (describeMetadata), kept 5 minutes. An org without a feature leaves its types
  * out (scratch org without bots: no Bot, BotTemplate, BotBlock, ConversationMessageDefinition, Dec 2026). Ask this
  * before listMetadata of such a type: in that org listMetadata answers HTTP 500 INVALID_TYPE, and after a few 500s
  * Chrome throttles the extension's Metadata API calls, so other reads running then fail with "Failed to fetch" (#67).
  */
 export function metadataTypes(session) {
-  return cached(metadataTypeCache, session.host, false, () =>
+  // By session: the list leaves out what this user cannot see (issue #213).
+  return cached(metadataTypeCache, `${session.host}|${session.sid}`, false, () =>
     soapCall(session, 'metadata', '', `<s:describeMetadata><s:asOfVersion>${API_VERSION.slice(1)}</s:asOfVersion></s:describeMetadata>`).then(parseMetadataTypes)
   );
 }
