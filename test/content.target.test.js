@@ -160,6 +160,7 @@ const KEYS = `${FIELD}<button id="save">Save</button><a id="link" href="#x">All 
   <div data-target-selection-name="sfdc:RecordField.Widget__c.Size__c"><label class="slds-form-element__label" for="size">Size</label>
     <div class="slds-form-element__control"><input id="size" value="Large"></div></div>
   <div class="slds-form-element__control"><button id="stage" role="combobox" aria-label="Stage">Closed</button></div>
+  <div class="slds-form-element"><label for="state" class="slds-form-element__label slds-assistive-text">Status</label><div><button id="state" role="combobox">New</button></div></div>
   <span id="by">Owner</span><div id="rich" role="textbox" tabindex="0" aria-labelledby="by">Some notes</div>
   <table><tr><td>Other <input id="classic" type="submit" value="Go"></td></tr></table>`;
 const keys = async () => {
@@ -179,7 +180,7 @@ const keys = async () => {
 
 test('Alt+Shift+T with the pointer never moved: the focused button, link or field', async () => {
   const page = await keys();
-  const texts = { save: 'Save', link: 'All Widgets', skip: 'Skip to Main Content', size: 'Size', stage: 'Stage', rich: 'Owner', classic: 'Go', help: 'The color of the finished widget.' };
+  const texts = { save: 'Save', link: 'All Widgets', skip: 'Skip to Main Content', size: 'Size', stage: 'Stage', state: 'Status', rich: 'Owner', classic: 'Go', help: 'The color of the finished widget.' };
   for (const [id, text] of Object.entries(texts)) {
     page.tab(id);
     assert.equal(page.look().text, text, id);
@@ -239,6 +240,41 @@ test('Alt+Shift+T: the highlight Tab puts on a field is left out, one the user m
   page.point('size', 'pointerdown');
   page.look();
   assert.equal(sent(), 'Large', 'highlighted by the user');
+  assert.equal(page.receive({ type: 'sftl:getTarget' }).hints.fieldPart, 'value', 'the value, not the label');
+  page.tab('size');
+  keyup();
+  page.tab('save');
+  page.document.activeElement.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, composed: true }));
+  assert.deepEqual([page.look().text, sent()], ['Save', ''], 'an arrow key in another element');
+  page.tab('stage');
+  highlight = 'Red';
+  page.look();
+  assert.equal(page.receive({ type: 'sftl:getTarget' }).text !== 'Stage', true, 'highlighted text does not get the name of the focused field');
+  page.close();
+});
+
+test('Alt+Shift+T after the panel closes: the pointer moved while it was open still decides', async () => {
+  const page = await keys();
+  page.move('label', 10);
+  page.tab('save');
+  page.move('label', 11);
+  assert.equal(page.look().text, 'Paint Color');
+  page.showPanel({ state: 'loading', text: 'Paint Color', focus: true });
+  page.move('value', 12);
+  page.panel().activeElement.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true, cancelable: true }));
+  assert.equal(page.document.activeElement.id, 'save', 'the focus is back');
+  assert.equal(page.look().text, 'Red');
+  page.tab('link');
+  assert.equal(page.look().text, 'All Widgets');
+  page.close();
+});
+
+test('Alt+Shift+T: one move after the page loaded is the user\'s, even the first', async () => {
+  const page = await keys();
+  $(page, 'size').focus();
+  await page.advance(3000);
+  page.move('label', 10);
+  assert.equal(page.look().text, 'Paint Color');
   page.close();
 });
 

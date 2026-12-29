@@ -78,7 +78,7 @@ globalThis.sftlPointer = (() => {
   /**
    * What the shortcut describes for the element with the keyboard focus (#207): { path, name }. A field's own text is
    * what someone typed or chose, so its label is looked up, like pointing at the label. name: the text to use
-   * when the path does not give it (a field with no label on the page: aria-label, title or placeholder), else ''.
+   * (a field: its label, else its aria-label, title or placeholder), '' when the path gives it.
    */
   function focusTarget(el) {
     // "Skip to Main Content": screen-reader-only text that shows while it has the focus.
@@ -88,7 +88,8 @@ globalThis.sftlPointer = (() => {
     const root = el.getRootNode();
     const byId = attr('aria-labelledby').split(/\s+/).filter(Boolean).map((id) => root.getElementById?.(id));
     const label = [...(el.labels || []), ...byId].find((l) => l && visibleText(l));
-    if (label) return { path: composedAncestors(label), name: '' };
+    // Its text as the name too: a label for screen readers only is skipped when the path is read.
+    if (label) return { path: composedAncestors(label), name: visibleText(label).split('\n')[0] };
     return { path: composedAncestors(el), name: attr('aria-label') || attr('title') || attr('placeholder') };
   }
 

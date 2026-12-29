@@ -34,16 +34,22 @@ globalThis.sftlTargetCapture = (() => {
     let focusAtPointer = null;
     let screenXY = null;
     let byFocus = false; // the last lookup was of the focused element
+    let cameFrom = null; // the element the last lookup left the focus on
+    let backFromPanel = false; // the pointer was used while the panel had the focus
+    const startedAt = Date.now();
     const pointerUsed = () => {
-      focusAtPointer = focusedDeep();
+      const now = focusedDeep();
+      // The focus is in the panel: the element that gets it back when the panel closes is no new choice.
+      backFromPanel = inPanel(now);
+      focusAtPointer = window.top !== window && cameFrom && !document.hasFocus() ? cameFrom : now;
       byFocus = false;
     };
     const onPointer = (e) => {
       pointerPath = e.composedPath();
       pointerXY = [e.clientX, e.clientY];
-      // Chrome also sends a move when the page loads or scrolls under a pointer at rest: the first one, and one at the
-      // same place on the screen, are not the user's.
-      const moved = screenXY && (screenXY[0] !== e.screenX || screenXY[1] !== e.screenY);
+      // Chrome also sends a move when the page loads or scrolls under a pointer at rest: a first one while the page
+      // loads, and one at the same place on the screen, are not the user's.
+      const moved = screenXY ? screenXY[0] !== e.screenX || screenXY[1] !== e.screenY : Date.now() - startedAt > 2000;
       screenXY = [e.screenX, e.screenY];
       if (moved) pointerUsed();
     };
@@ -73,7 +79,6 @@ globalThis.sftlTargetCapture = (() => {
     document.addEventListener('pointermove', onPointer, { capture: true, passive: true });
     // A frame forgets its focused element when the focus moves to the panel in the top page (seen live: a Setup
     // page's frame). Focusing the frame again, as closing the panel does, puts it back (issue #136). A click forgets it.
-    let cameFrom = null;
     if (window.top !== window) {
       window.addEventListener(
         'focus',
@@ -94,9 +99,13 @@ globalThis.sftlTargetCapture = (() => {
         // The keyboard moved the focus away: coming back to the same element is a new choice.
         const now = focusedDeep();
         if (!inPanel(now)) {
-          if (now !== focusAtPointer) focusAtPointer = null;
+          if (backFromPanel) focusAtPointer = now;
+          else if (now !== focusAtPointer) focusAtPointer = null;
+          backFromPanel = false;
           noteTab(e);
-          if (/^(Arrow|Home$|End$|Page)/.test(e.key) || ((e.ctrlKey || e.metaKey) && e.code === 'KeyA')) tabHighlight = '';
+          // In another element these keys leave the field's highlight as it is.
+          const inField = tabHighlight && globalThis.sftlPointer.fieldHighlight(now) === tabHighlight;
+          if ((inField && /^(Arrow|Home$|End$|Page)/.test(e.key)) || ((e.ctrlKey || e.metaKey) && e.code === 'KeyA')) tabHighlight = '';
         }
         if (!(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyT') || !window.__sftlAlive()) return;
         if (isOff() || (ON_SITE && !e.isTrusted)) return;
@@ -114,8 +123,10 @@ globalThis.sftlTargetCapture = (() => {
             // A bot message's box: its text is the message, not its label (describeTarget reads it from the box).
             const own = globalThis.sftlPointer.composedAncestors(focused);
             const message = focused.tagName === 'TEXTAREA' && chatHints(own).chat === 'bot' && chatHints(own).chatPart === 'message';
-            path = globalThis.sftlPointer.shortcutPath({ doc: document, selection, pointerPath: message ? own : target.path });
-            if (!message) name = target.name;
+            // Highlighted text is looked up as itself, not as the field's label.
+            const plain = message || Boolean(String(selection || '').trim());
+            path = globalThis.sftlPointer.shortcutPath({ doc: document, selection, pointerPath: plain ? own : target.path });
+            if (!plain) name = target.name;
           } else path = globalThis.sftlPointer.shortcutPath({ doc: document, selection, pointerPath, pointerXY });
         } catch (err) {
           logEvent('warn', 'shortcut', 'Could not read the element under the pointer', { error: String(err) });
@@ -287,7 +298,7 @@ globalThis.sftlTargetCapture = (() => {
       hints.helpLabel = icon.label || null;
       hints.fieldPart = null;
     }
-    // The focused element's own name (focusTarget in src/pointerTarget.js): a field with no label on the page, not its value.
+    // The focused element's own name (focusTarget in src/pointerTarget.js): a field's label, not its value.
     if (path === lastTarget?.path && lastTarget.name) {
       text = lastTarget.name;
       if (hints.fieldPart === 'value') hints.fieldPart = 'label';
