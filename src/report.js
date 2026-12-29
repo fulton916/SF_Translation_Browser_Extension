@@ -1202,7 +1202,7 @@ const STANDARD_VALUE_SET_FIELDS = {
   RoleInTerritory2: ['UserTerritory2Association', 'RoleInTerritory2'],
   SalesTeamRole: ['OpportunityTeamMember', 'TeamMemberRole'],
   Salutation: ['Contact', 'Salutation'],
-  ServTerrMemRoleType: ['ServiceTerritoryMember', 'TerritoryType'],
+  ServTerrMemRoleType: ['ServiceTerritoryMember', 'Role'], // not Territory Type, whose values are fixed (issue #216)
   WorkTypeGroupAddInfo: ['WorkTypeGroup', 'AdditionalInformation'],
 };
 
@@ -1220,7 +1220,6 @@ const SHARED_VALUE_SET_FIELDS = {
   QuantityUnitOfMeasure: ['Product2', 'ProductConsumed', 'ProductItem', 'ProductRequestLineItem', 'ProductRequired', 'ProductTransfer', 'ReturnOrderLineItem'].map((o) => `${o}.QuantityUnitOfMeasure`),
   SalesTeamRole: ['OpportunityTeamMember', 'UserAccountTeamMember', 'UserTeamMember', 'AccountTeamMember'].map((o) => `${o}.TeamMemberRole`),
   Salutation: ['Contact.Salutation', 'Lead.Salutation', 'Individual.Salutation'],
-  ServTerrMemRoleType: ['ServiceTerritoryMember.TerritoryType', 'ServiceTerritoryMember.Role'],
   WorkOrderPriority: ['WorkOrder.Priority', 'WorkOrderLineItem.Priority'],
 };
 
