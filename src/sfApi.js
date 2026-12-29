@@ -782,7 +782,8 @@ const hiddenObject = (e) => /not supported|INVALID_TYPE/i.test(e?.message || '')
 
 // For translations of records that were read: a user who reads the records reads these too, so they are absent because
 // Translation Workbench is off: there are none. Checked for every *Localization object read with this: a scratch org with
-// Translation Workbench off hides them from an admin who reads the records (Dec 2026).
+// Translation Workbench off hides them from an admin who reads the records (Dec 2026). With it on, each tested user read
+// both or neither. Translation is no sign of it: users still read that with Translation Workbench off.
 export const noTranslations = (e) => {
   if (hiddenObject(e)) return [];
   throw e;
