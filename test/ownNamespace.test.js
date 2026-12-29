@@ -387,6 +387,13 @@ test('#194: a language the retrieve left out, or a namespace that was not read, 
   assert.equal(bodies.length, 0);
 });
 
+test('#194: a retrieve that takes too long is said in plain words', async () => {
+  const { session } = fakeOrg();
+  const answer = globalThis.fetch;
+  globalThis.fetch = (u, init) => (/<s:checkRetrieveStatus>/.test(String(init?.body)) ? Promise.resolve({ ok: true, text: async () => '<r><result><done>false</done><status>Pending</status></result></r>' }) : answer(u, init));
+  await assert.rejects(readMetadataXml(session, 'Translations', ['fr'], { items: { CustomTab: ['acme__Help'] }, maxWaitMs: 1 }), (e) => e.status === 408 && /Try again in a few minutes/.test(e.message));
+});
+
 test('#194 lookup: does not wait past 15 seconds for the flows, and says so', async (t) => {
   const { session } = fakeOrg();
   await loadOwnNamespace(session);

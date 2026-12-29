@@ -19,6 +19,7 @@ const POLL_MS = 1000;
 // a save, and the read-back) stay under the 5 minutes Chrome gives the background for one message.
 const MAX_WAIT_MS = 2 * 60 * 1000;
 const FILES_TTL_MS = 10 * 1000;
+const SLOW = 'Salesforce is slow to send the translations now. Try again in a few minutes.';
 
 /** The panel's editor is opened or reloaded: its next read asks Salesforce. */
 export function forgetTranslationFiles(host) {
@@ -38,8 +39,10 @@ function translationsRetrieve(session, items, languages, maxWaitMs) {
   const types = { ...items, Translations: all };
   return cached((filesCache ||= hostCache()), `${session.host}|${JSON.stringify(types)}`, false, async () => {
     let failed = null;
-    const files = await retrievePartFiles(session, retrieveParts(types, all), { pollMs: POLL_MS, maxWaitMs, onFailed: (e) => (failed ||= e) });
-    if (failed) throw failed;
+    const files = await retrievePartFiles(session, retrieveParts(types, all), { pollMs: POLL_MS, maxWaitMs, onFailed: (e) => (failed ||= e) }).catch((e) => {
+      throw e?.status === 408 ? new SfError(408, SLOW) : e;
+    });
+    if (failed) throw failed.status === 408 ? new SfError(408, SLOW) : failed;
     return files;
   }, { ttl: FILES_TTL_MS, fromEnd: true });
 }
