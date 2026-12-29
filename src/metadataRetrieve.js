@@ -122,20 +122,31 @@ export function retrieveParts(types, flowLanguages) {
  * retrieveFiles of several packages at the same time, their files as one Map. A Translations file is in more than one
  * of them, each time with its own package's items: their XML is joined, and one that a package asked for and did not
  * get is left out, as the other packages' items alone would look complete. A package that fails is asked for once
- * more, unless it ran out of time. Throws when one fails again. `onProgress(done, total)`.
+ * more, unless it ran out of time. One that fails again is told to `onFailed(error)` and the other packages' files are
+ * kept; throws when every one failed, the session ended or the read was cancelled. `onProgress(done, total)`.
  */
-export async function retrievePartFiles(session, parts, { onProgress, ...options } = {}) {
+export async function retrievePartFiles(session, parts, { onProgress, onFailed, ...options } = {}) {
+  const ended = (e) => e?.status === 401 || session.signal?.aborted;
+  const failed = [];
   let done = 0;
   const sent = await Promise.all(
     parts.map(async (types) => {
-      const files = await retrieveFiles(session, types, options).catch((e) => {
-        if (parts.length < 2 || e?.status === 401 || e?.status === 408 || session.signal?.aborted) throw e;
-        return retrieveFiles(session, types, options);
-      });
+      const files = await retrieveFiles(session, types, options)
+        .catch((e) => {
+          if (parts.length < 2 || ended(e) || e?.status === 408) throw e;
+          return retrieveFiles(session, types, options);
+        })
+        .catch((e) => {
+          if (ended(e)) throw e;
+          failed.push(e);
+          return new Map();
+        });
       onProgress?.(++done, parts.length);
       return files;
     })
   );
+  if (failed.length === parts.length) throw failed[0];
+  for (const e of failed) onFailed?.(e);
   const out = new Map();
   for (const files of sent) for (const [path, xml] of files) out.set(path, path.startsWith('translations/') && out.has(path) ? out.get(path) + xml : xml);
   parts.forEach(({ Translations = [] }, i) => Translations.map((l) => `translations/${l}.translation`).forEach((path) => sent[i].has(path) || out.delete(path)));

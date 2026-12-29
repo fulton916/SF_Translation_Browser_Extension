@@ -100,9 +100,10 @@ test('Cancel during a run: says nothing was changed, shows no rows, and the repo
 // ---------- the first rows, while the retrieves go on (issue #201) ----------
 
 /** A run held at a read of the retrieved part (the chat stage's describeMetadata), with its first rows on the page. */
-async function firstRows(answer) {
-  const org = reportOrg(TRANSLATED());
+async function firstRows(answer, { access, before } = {}) {
+  const org = reportOrg({ ...TRANSLATED(), access });
   const page = await openReport(org);
+  before?.(page);
   const { fetch } = globalThis;
   let go;
   const held = new Promise((r) => (go = r));
@@ -136,6 +137,28 @@ test('rows read before the retrieves end show at once, to look at only; the whol
   assert.ok(page.document.querySelector('#rows textarea'));
   assert.match(page.text('langs'), /3 missing2 of 5/);
   assert.deepEqual(['csv', 'csv-import', 'f-scope', 'run'].map((id) => page.$(id).disabled), [false, false, false, false]);
+  page.close();
+});
+
+test('no access: said once, by the whole report', async () => {
+  const { page, go } = await firstRows(null, { access: { user: { PermissionsCustomizeApplication: false, PermissionsManageTranslation: false }, languages: { fr: { CanManage: false } } } });
+  assert.deepEqual(page.notices('warn'), []);
+  assert.ok(page.texts('#rows td').includes('No accessCopy request'));
+  go();
+  await page.idle();
+  assert.equal(page.notices('warn').length, 1);
+  page.close();
+});
+
+test('run again with "Only what users can see" on: the first rows say it is not applied yet', async () => {
+  const { page, go } = await firstRows(null, {
+    before: (p) => p.set(p.$('f-scope'), true), // still ticked, as after an earlier run
+  });
+  assert.match(page.text('first-rows'), /"Only what .* users can see" is not applied yet: every row shows until then\.$/);
+  go();
+  await page.until(() => !page.$('scope-info').hidden);
+  await page.idle();
+  assert.equal(page.$('f-scope').checked, true);
   page.close();
 });
 

@@ -257,7 +257,8 @@ function showFirstRows(first, access) {
   if (!first.items.length) return;
   report = { ...first, warnings: [], access, partial: true }; // its warnings show with the whole report
   tables = prepareTables(report);
-  const line = el('div', 'notice info', 'These are the first rows. The rest is still being read. You can filter, sort and use Go to translation now. Saving, Export CSV and Import CSV work when the report is finished.');
+  const scope = $('f-scope').checked ? ` "${$('f-scope-text').textContent}" is not applied yet: every row shows until then.` : '';
+  const line = el('div', 'notice info', `These are the first rows. The rest is still being read. You can filter, sort and use Go to translation now. Saving, Export CSV and Import CSV work when the report is finished.${scope}`);
   line.id = 'first-rows';
   $('notices').append(line);
   render();
@@ -300,7 +301,8 @@ function showRun() {
 function render(count = PAGE_SIZE) {
   for (const w of report.warnings) notice('warn', w);
   // Once for the whole table: its rows only say "No access" (issue #181).
-  for (const t of new Set(report.items.map((i) => rowBlock(i)?.text).filter(Boolean))) notice('warn', t);
+  // Not with the first rows: the whole report says it.
+  if (!report.partial) for (const t of new Set(report.items.map((i) => rowBlock(i)?.text).filter(Boolean))) notice('warn', t);
   if (!report.languages.length) {
     if (!report.active.length) notice('warn', NO_LANGUAGES);
     return;

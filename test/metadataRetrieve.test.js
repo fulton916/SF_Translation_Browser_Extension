@@ -149,9 +149,14 @@ test('retrievePartFiles (#201): a language file one part did not get is left out
   assert.equal((await goParts()).size, 3);
   assert.equal(once.length, 3);
 
+  // Fails again: the other part's flow is kept, and the language file is left out.
   const never = partOrg((names) => (names[0] === 'B' ? null : partFiles(names)));
+  const failed = [];
+  assert.deepEqual([...(await goParts({ onFailed: (e) => failed.push(e.message) })).keys()], ['flows/A.flow']);
+  assert.deepEqual([never.length, failed], [3, ['Retrieve Failed: busy']]);
+
+  partOrg(() => null);
   await assert.rejects(goParts(), /Retrieve Failed: busy/);
-  assert.equal(never.length, 3);
 });
 
 // ---------- the report ----------

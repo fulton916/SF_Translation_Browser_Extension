@@ -525,7 +525,8 @@ export function withOwnNamespace(translation, own, names, plainFile) {
  * All are in the Translations file of each language, read only when the org has a web tab, an app, a home page link or
  * an active flow of its own; the org default's file only for web tabs, apps and home page links (their master text). A
  * retrieve gives all languages at once, and each flow's own text; many flows are shared out over a few retrieves
- * (retrieveParts, issue #201). When one fails twice, or a language is left out, that language's file is read with readMetadata, one per call: slow, as the file holds every custom label
+ * (retrieveParts, issue #201). When one fails twice, or a language is left out, that
+ * language's file is read with readMetadata, one per call: slow, as the file holds every custom label
  * and report type too.
  */
 async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, partly, warnings, notes, part, pollMs }, flowDefs, customTabs = null, apps = null, buttons = null, pipelineMetrics = null, quickActions = null, reportTypeNames = null, prompts = null) {
@@ -560,6 +561,7 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
   const files = await retrievePartFiles(session, retrieveParts(types, codes), {
     pollMs,
     onProgress: (d, n) => n > 1 && part('files', `${label} translations ${d} of ${n}`),
+    onFailed: (e) => notes.push(`A part of the retrieve of ${label} translations failed, its texts read on their own: ${e?.message || e}`),
   }).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
     notes.push(`Retrieve of ${label} translations failed, each language read on its own: ${e?.message || e}`);
