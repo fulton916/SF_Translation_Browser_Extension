@@ -14,6 +14,14 @@ test('manifest.json version equals package.json version', () => {
   assert.equal(manifest.version, pkg.version);
 });
 
+// Issue #220: npm keeps the version twice in the lock file, and a version bump by hand misses both.
+test('package-lock.json versions equal package.json version', () => {
+  const lock = read('package-lock.json');
+  const pkg = read('package.json');
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
+});
+
 // Issue #131: the service worker reads the sid cookie of the normal window, so an incognito tab would act as its user.
 test('the extension is off in incognito windows', () => {
   assert.equal(read('manifest.json').incognito, 'not_allowed');
