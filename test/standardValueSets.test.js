@@ -29,6 +29,7 @@ test('a standard value set names its picklist field', () => {
   assert.deepEqual(standardValueSetField('Salutation', OBJECTS), { object: 'Contact', field: 'Salutation' });
   assert.deepEqual(standardValueSetField('Product2Family', OBJECTS), { object: 'Product2', field: 'Family' });
   assert.deepEqual(standardValueSetField('TaskPriority', OBJECTS), { object: 'Task', field: 'Priority' });
+  assert.deepEqual(standardValueSetField('ServTerrMemRoleType', ['ServiceTerritory', 'ServiceTerritoryMember']), { object: 'ServiceTerritoryMember', field: 'Role' }, 'not Territory Type (issue #216)');
   assert.equal(standardValueSetField('AOIMediaType', OBJECTS), null, 'a feature the org does not have');
   assert.equal(standardValueSetField('SalesTeamRole', OBJECTS), null, 'its object (OpportunityTeamMember) is not in the org');
   assert.equal(standardValueSetField('FiscalYearPeriodName', OBJECTS), null);
@@ -43,6 +44,7 @@ test('the fields that use a standard value set (issue #141)', () => {
   assert.deepEqual(standardValueSetUses('WorkOrderPriority', []), ['WorkOrder.Priority', 'WorkOrderLineItem.Priority']);
   assert.deepEqual(standardValueSetUses('Industry', OBJECTS), ['Account.Industry', 'Lead.Industry']);
   assert.deepEqual(standardValueSetUses('CaseStatus', OBJECTS), ['Case.Status'], 'one field: the one the set names');
+  assert.deepEqual(standardValueSetUses('ServTerrMemRoleType', ['ServiceTerritoryMember']), ['ServiceTerritoryMember.Role']);
   assert.deepEqual(standardValueSetUses('AOIMediaType', OBJECTS), []);
 });
 
