@@ -7,7 +7,7 @@
 - Issue labels: `enhancement` and `group: <area>` (`lookup`, `editing`, `domains`, …). Bugs keep `bug` and get a group label too.
 - Name the branch `<issue#>-<short-name>`. Start every branch from `origin/main`.
 - A PR for one part of a feature split over several PRs starts with `Refs #N`, not `Closes #N`. Each extra issue a PR fixes needs its own `closes #M`.
-- Bump the version in `manifest.json` and `package.json` together.
+- Bump the version in `manifest.json`, `package.json` and `package-lock.json` (two places) together.
 
 ## Tests
 - The test files for what you changed: `node dev/need-jsdom.mjs` once, then `node --test <files>`. CI (`.github/workflows/test.yml`) runs the full suite, `npm test`, on every PR.
