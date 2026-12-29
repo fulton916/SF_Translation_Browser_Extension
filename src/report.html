@@ -26,6 +26,7 @@
     .status { color: var(--muted); }
     .notice { border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
     .notice.error { color: var(--risk); background: var(--risk-bg); }
+    .notice.info { color: var(--text); background: var(--panel); border: 1px solid var(--line); }
     .notice.warn { color: var(--warn); background: var(--warn-bg); }
     .langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-bottom: 16px; }
     .lang { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
@@ -220,7 +221,7 @@
       </details>
       <details>
         <summary>How long does it take?</summary>
-        <p>A run takes seconds, and a few minutes in a large org with many languages. Each language adds to the time, so check only the ones you need. The line next to the buttons shows what is being read and for how long. Cancel stops the report, and you can choose other languages and run it again.</p>
+        <p>A run takes seconds, and a few minutes in a large org with many languages. Each language adds to the time, so check only the ones you need. The line next to the buttons shows what is being read and for how long. The first rows can show before the rest is read; saving, export and import wait for the whole report. Cancel stops the report, and you can choose other languages and run it again.</p>
       </details>
       <details>
         <summary>What does it leave out?</summary>

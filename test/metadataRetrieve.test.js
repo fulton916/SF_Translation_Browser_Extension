@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { retrieveFiles, unzipText } from '../src/metadataRetrieve.js';
+import { retrieveFiles, retrieveParts, retrievePartFiles, unzipText } from '../src/metadataRetrieve.js';
 import { loadMissingTranslations } from '../src/reportApi.js';
 import { loadReportChat } from '../src/chatApi.js';
 import { readFileSync } from 'node:fs';
@@ -102,6 +102,56 @@ test('retrieve: a status check that fails is tried again, three in a row end it'
   [checks, failures] = [0, 3];
   await assert.rejects(go(), /Failed to fetch/);
   assert.equal(checks, 3);
+});
+
+test('retrieveParts (#201): many flows are shared out, each part with the languages; few flows stay in one retrieve', () => {
+  const flows = (k) => Array.from({ length: k }, (_, i) => `Demo_${i}`);
+  const types = { CustomTab: ['Demo_Help'], Flow: flows(23), Translations: ['en_US', 'fr'] };
+  const parts = retrieveParts(types, ['fr']);
+  assert.deepEqual(parts[0], { CustomTab: ['Demo_Help'], Translations: ['en_US', 'fr'] });
+  assert.deepEqual(parts.slice(1).map((p) => [p.Flow.length, p.Translations]), [[8, ['fr']], [8, ['fr']], [7, ['fr']]]);
+  assert.deepEqual(parts.slice(1).flatMap((p) => p.Flow).sort(), flows(23).sort());
+  assert.deepEqual(retrieveParts({ CustomTab: [], Flow: flows(500), Translations: ['fr'] }, ['fr']).map((p) => p.Flow.length), [100, 100, 100, 100, 100], 'no part without items');
+  const few = { ...types, Flow: flows(10) };
+  assert.deepEqual(retrieveParts(few, ['fr']), [few]);
+});
+
+/** A fake org that answers each retrieve by what it asked for: answer(names) → files, or null when it fails. */
+function partOrg(answer) {
+  const asked = [];
+  globalThis.fetch = async (u, init) => {
+    if (/<s:retrieve>/.test(init.body)) {
+      asked.push([...init.body.matchAll(/<s:members>([^<]+)</g)].map((m) => m[1]));
+      return soap(`<result><id>${`09S${String(asked.length).padStart(12, '0')}AAA`}</id></result>`);
+    }
+    const files = answer(asked[Number(/>09S(\d{12})AAA</.exec(init.body)[1]) - 1], asked);
+    return soap(files ? `<result><done>true</done><status>Succeeded</status><zipFile>${zip(files).toString('base64')}</zipFile></result>` : '<result><done>true</done><errorMessage>busy</errorMessage><status>Failed</status></result>');
+  };
+  return asked;
+}
+const PARTS = [{ Flow: ['A'], Translations: ['fr'] }, { Flow: ['B'], Translations: ['fr'] }];
+const partFiles = ([flow]) => ({ [`flows/${flow}.flow`]: `<Flow>${flow}</Flow>`, 'translations/fr.translation': `<Translations><x>${flow}</x></Translations>` });
+const goParts = (options) => retrievePartFiles({ host: 'r.my.salesforce.com', sid: 's' }, PARTS, { pollMs: 1, ...options });
+
+test('retrievePartFiles (#201): the parts give one set of files, with each language file joined', async () => {
+  partOrg(partFiles);
+  const said = [];
+  const out = await goParts({ onProgress: (d, t) => said.push(`${d} of ${t}`) });
+  assert.deepEqual(Object.fromEntries(out), { 'flows/A.flow': 'A', 'flows/B.flow': 'B', 'translations/fr.translation': '<x>A</x><x>B</x>' });
+  assert.deepEqual(said, ['1 of 2', '2 of 2']);
+});
+
+test('retrievePartFiles (#201): a language file one part did not get is left out; a failed part is asked for once more', async () => {
+  partOrg((names) => (names[0] === 'A' ? { 'flows/A.flow': '<Flow>A</Flow>' } : partFiles(names)));
+  assert.deepEqual([...(await goParts()).keys()], ['flows/A.flow', 'flows/B.flow']);
+
+  const once = partOrg((names, asked) => (names[0] === 'B' && asked.length < 3 ? null : partFiles(names)));
+  assert.equal((await goParts()).size, 3);
+  assert.equal(once.length, 3);
+
+  const never = partOrg((names) => (names[0] === 'B' ? null : partFiles(names)));
+  await assert.rejects(goParts(), /Retrieve Failed: busy/);
+  assert.equal(never.length, 3);
 });
 
 // ---------- the report ----------

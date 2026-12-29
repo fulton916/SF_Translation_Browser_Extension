@@ -99,3 +99,45 @@ export async function retrieveFiles(session, types, { pollMs = POLL_MS, maxWaitM
     if (Date.now() - started > maxWaitMs) throw new SfError(408, `The retrieve did not finish in ${Math.round(maxWaitMs / 60000)} minutes.`);
   }
 }
+
+const FLOWS_PER_PART = 10; // fewer flows are quick enough in one retrieve
+const MAX_FLOW_PARTS = 5;
+
+/**
+ * `types` (as retrieveFiles takes them) as the packages to retrieve at the same time (issue #201): the flows shared out
+ * over at most MAX_FLOW_PARTS, each with the Translations files of `flowLanguages`, and the rest with every Translations
+ * file. The flow files take most of a retrieve's time, and a Translations file holds only the flows its package names.
+ * Fewer than 2 parts of flows: `types` alone. Pure.
+ */
+export function retrieveParts(types, flowLanguages) {
+  const { Flow: flows = [], ...rest } = types;
+  const n = Math.min(MAX_FLOW_PARTS, Math.ceil(flows.length / FLOWS_PER_PART));
+  if (n < 2) return [types];
+  const flowParts = Array.from({ length: n }, (_, k) => ({ Flow: flows.filter((_f, i) => i % n === k), Translations: flowLanguages }));
+  const more = Object.entries(rest).some(([type, names]) => (type === 'Translations' ? names.some((l) => !flowLanguages.includes(l)) : names.length));
+  return [...(more ? [rest] : []), ...flowParts];
+}
+
+/**
+ * retrieveFiles of several packages at the same time, their files as one Map. A Translations file is in more than one
+ * of them, each time with its own package's items: their XML is joined, and one that a package asked for and did not
+ * get is left out, as the other packages' items alone would look complete. A package that fails is asked for once
+ * more, unless it ran out of time. Throws when one fails again. `onProgress(done, total)`.
+ */
+export async function retrievePartFiles(session, parts, { onProgress, ...options } = {}) {
+  let done = 0;
+  const sent = await Promise.all(
+    parts.map(async (types) => {
+      const files = await retrieveFiles(session, types, options).catch((e) => {
+        if (parts.length < 2 || e?.status === 401 || e?.status === 408 || session.signal?.aborted) throw e;
+        return retrieveFiles(session, types, options);
+      });
+      onProgress?.(++done, parts.length);
+      return files;
+    })
+  );
+  const out = new Map();
+  for (const files of sent) for (const [path, xml] of files) out.set(path, path.startsWith('translations/') && out.has(path) ? out.get(path) + xml : xml);
+  parts.forEach(({ Translations = [] }, i) => Translations.map((l) => `translations/${l}.translation`).forEach((path) => sent[i].has(path) || out.delete(path)));
+  return out;
+}
