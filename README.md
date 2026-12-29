@@ -49,7 +49,7 @@ save with the normal window's sign-in, which can be another user. To work as a s
 Log in to Salesforce. Your user needs:
 
 - **API Enabled**: for every lookup.
-- **View Setup and Configuration**: for custom labels, validation rules, paths and path guidance,
+- **View Setup and Configuration**: for custom labels, validation rules, paths and translated path guidance,
   Lightning App Builder text, and picklist value sets. Without it, those answers are missing from the panel.
 - **Manage Translation**: to save or remove a custom label translation in the panel (**Edit translations**) or the
   report, in any language. A user without it who is set up as a translator for a language (Setup → Translation
