@@ -4311,8 +4311,11 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
 
     // How exact an address's coordinates are (Contact.MailingGeocodeAccuracy: Address, City, Zip...). Record pages do not
     // show these values, so address headings only share words with them (issue #226). They count when you point at
-    // the field itself, or for the whole text of a table cell (a list or report column).
-    const inCell = (hints.tags || []).includes('td');
+    // the field itself, or for the whole text of a table cell (a row's first cell can be a th in the tbody; a column
+    // header is in the thead) or of a value in a related list tile: those name no field.
+    const onTags = hints.tags || [];
+    const inTile = hints.listHeader === false && hints.fieldPart !== 'label' && !onTags.includes('dt');
+    const inCell = !onTags.includes('thead') && (onTags.includes('td') || onTags.includes('tbody') || inTile);
     const accuracyValueShown = (d, f, mt) =>
       !/GeocodeAccuracy$/.test(f.name) || confirmedFields.includes(`${d.name}.${f.name}`) || (inCell && mt === 'exact');
 

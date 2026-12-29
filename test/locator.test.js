@@ -968,4 +968,10 @@ test('the address accuracy field itself still finds its values (issue #226)', ()
   const cell = { tags: ['span', 'td', 'tr', 'table'] };
   assert.ok(contactKeys('Zip', english, cell).includes(`${ACCURACY}Zip`));
   assert.ok(!contactKeys('Mailing Address', english, cell).includes(`${ACCURACY}Address`));
+  // Also a row's first cell (th in the tbody) and a related list tile's value; not a column header or a tile's label.
+  const finds = (hints) => contactKeys('City', english, hints).includes(`${ACCURACY}City`);
+  assert.ok(finds({ tags: ['span', 'th', 'tr', 'tbody', 'table'] }));
+  assert.ok(finds({ tags: ['span', 'dd', 'dl'], listHeader: false }));
+  assert.ok(!finds({ tags: ['span', 'th', 'tr', 'thead', 'table'] }));
+  assert.ok(!finds({ tags: ['span', 'dt', 'dl'], listHeader: false }));
 });
