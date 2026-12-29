@@ -35,7 +35,7 @@ export function reportOrg({ languages = ['fr', 'de'], labels = {}, fields = {}, 
   const rowsOf = (q) => {
     if (/FROM Organization/.test(q)) return [{ Id: '00D000000000001AAA', LanguageLocaleKey: 'en_US' }];
     if (/FROM Translation$/.test(q)) return org.languages.map((Language) => ({ Language, IsActive: true, CanManage: true, ...access.languages?.[Language] }));
-    if (/FROM UserPermissionAccess/.test(q)) return [{ PermissionsViewSetup: true, PermissionsCustomizeApplication: true, PermissionsManageTranslation: true, ...access.user }];
+    if (/FROM UserPermissionAccess/.test(q)) return [{ PermissionsViewSetup: true, PermissionsCustomizeApplication: true, PermissionsManageTranslation: true, PermissionsModifyAllData: true, ...access.user }];
     // One French user, who can see the Gadget object and its Coat Color, not its Size.
     if (/FROM User WHERE/.test(q)) return [{ Id: '005000000000001AAA', LanguageLocaleKey: 'fr', ProfileId: '00e000000000001AAA' }];
     if (/FROM PermissionSetAssignment/.test(q)) return [{ AssigneeId: '005000000000001AAA', PermissionSetId: '0PS000000000001AAA' }];

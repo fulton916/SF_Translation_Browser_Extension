@@ -1132,7 +1132,12 @@
     sel.addEventListener('change', () => {
       picks += 1;
       chosenLang = targetLang = sel.value;
+      const reasons = () => [...root.querySelectorAll('.no-access .warn')].map((e) => e.textContent);
+      const before = reasons();
       drawPlaces();
+      // The focus stays on this list: a screen reader is told the reasons this language brought (issue #198).
+      const added = new Set(reasons().filter((t) => !before.includes(t)));
+      if (added.size) announce([...added].join(' '));
       ask({ type: 'sftl:translateInto', lang: chosenLang }, 3000).catch(() => {});
     });
     // Another tab, or the page before this one, may have picked. A pick made while this asks wins.

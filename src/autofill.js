@@ -637,6 +637,11 @@ globalThis.sftlAutofill = (() => {
       return finish();
     }
     const found = await ask({ type: 'sftl:translationsTab', flexipage: page.tagName.toLowerCase(), object: p?.object || null }, 20000).catch((e) => ({ error: e.message }));
+    // Without View Setup Salesforce hides the page's setup, not its tab (issue #198).
+    if (/'FlexiPage' is not supported/.test(found?.error || '')) {
+      toast('Click the Translations tab on this page, then add or edit the row for your language and Save. Opening it for you needs the View Setup and Configuration permission.');
+      return finish();
+    }
     if (found?.error) {
       toast(`Could not read the tabs of this record page: ${found.error}`, true);
       return finish();

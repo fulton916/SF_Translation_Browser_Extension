@@ -108,7 +108,7 @@ test('Rename Tabs list: the object is not there, or no row can be edited', async
   page.close();
 
   const locked = await open('/ui/setup/RenameTabPage', renameHome('<tr><td></td><td>Widgets</td></tr>'), pending(CUSTOM));
-  assert.match(await locked.finished(), /^Salesforce does not let your user translate this here\..*Customize Application/);
+  assert.match(await locked.finished(), /^Salesforce does not let your user translate this here\..*Manage Translation/);
   locked.close();
 });
 
@@ -374,6 +374,13 @@ test('record data: clicks the Translations tab the page metadata names', async (
   assert.equal(await page.finished(), 'Opened the Translations tab. Add or edit the row for your language, then Save.');
   assert.deepEqual(page.clicked, ['tab7']);
   assert.deepEqual(page.sentOf('sftl:translationsTab'), [{ type: 'sftl:translationsTab', flexipage: FLEXIPAGE, object: 'Product2' }]);
+  page.close();
+});
+
+test('record data without View Setup: the tab is on the page, so the message says to click it (#198)', async () => {
+  const page = await openRecord({ 'sftl:translationsTab': { error: "sObject type 'FlexiPage' is not supported." } });
+  assert.match(await page.finished(), /^Click the Translations tab on this page, .* needs the View Setup and Configuration permission\.$/);
+  assert.deepEqual(page.clicked, []);
   page.close();
 });
 
