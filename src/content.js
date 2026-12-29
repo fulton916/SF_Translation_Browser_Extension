@@ -852,9 +852,12 @@
     loadWorkbenchEditor(box, r);
   }
 
+  // An org with its own namespace: a read can be a retrieve of up to 2 minutes, and a save has two (translationRead.js).
+  const WORKBENCH_LOAD_MS = 150 * 1000;
+  const WORKBENCH_SAVE_MS = 290 * 1000;
   function loadWorkbenchEditor(box, r, after = null) {
     box.replaceChildren(el('div', 'muted', 'Reading the translations…'));
-    ask({ type: 'sftl:workbenchEdit', op: 'load', target: r.edit }, 30000)
+    ask({ type: 'sftl:workbenchEdit', op: 'load', target: r.edit }, WORKBENCH_LOAD_MS)
       .then((res) => {
         if (res?.error) throw new Error(res.error);
         renderWorkbenchEditor(box, r, res);
@@ -890,7 +893,7 @@
           grammar: item.grammar?.[lang.code] || null,
           onRemove: (status, b) => guidedRemove(box, r, item, i, lang, status, b),
           send: (op, text) =>
-            ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, 60000).then((res) => {
+            ask({ type: 'sftl:workbenchEdit', op: 'save', target: item.target, language: lang.code, value: text }, WORKBENCH_SAVE_MS).then((res) => {
               if (res?.error) throw Object.assign(new Error(res.error), { code: res.code || null });
               dropPendingRemove(box, i, lang.code); // a new value replaces a Remove not done yet
               const message = !res.readBack
@@ -989,7 +992,7 @@
     if (p.reading) return void (p.again = true);
     p.reading = true;
     p.again = false;
-    ask({ type: 'sftl:workbenchEdit', op: 'reread', target: p.r.edit, language: p.code }, 30000)
+    ask({ type: 'sftl:workbenchEdit', op: 'reread', target: p.r.edit, language: p.code }, WORKBENCH_LOAD_MS)
       .then((res) => {
         if (res?.error) throw new Error(res.error);
         if (!pendingRemoves.has(p)) return; // saved over or removed meanwhile

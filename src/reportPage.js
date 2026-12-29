@@ -1074,7 +1074,7 @@ function saveImported() {
   $('import-status').textContent = saves.size ? 'Waiting for the saves before it…' : 'Saving…';
   const api = {
     namespace: forReport.namespace ?? null,
-    read: (type, names, targets) => readMetadataXml(session, type, names, { items: translationItems(targets) }),
+    read: (type, names, targets) => readMetadataXml(session, type, names, { items: translationItems(targets), maxWaitMs: 10 * 60 * 1000 }),
     soap: (kind, body) => soapCall(session, kind, '', body),
     saveWorkbench: (t, l, v, options) => saveWorkbenchTranslation(session, t, l, v, options),
     saveLabel: (x) => saveLabelTranslation(session, x),

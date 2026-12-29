@@ -551,7 +551,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
           const r = byRow.get(e.id);
           let again;
           try {
-            again = await readRecords(call.type, [rec]);
+            again = await readRecords(call.type, [{ ...rec, entries: [e] }]);
           } catch (e2) {
             if (sessionEnded(e2)) {
               signedOut = true;

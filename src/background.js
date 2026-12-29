@@ -11,6 +11,7 @@ import { loadOrgIndex, loadOrgSectionTranslations, loadOrgFieldSetTranslations, 
 import { plainReadError } from './readErrors.js';
 import { addEntry, getEntries, formatEntries, pathDetails } from './logStore.js';
 import { loadLabelEditor, saveLabelTranslation } from './labelEdit.js';
+import { forgetTranslationFiles } from './translationRead.js';
 import { workbenchTarget, loadWorkbenchEditor, saveWorkbenchEdit, workbenchRemoveLink, rereadAfterRemove, ORG_WIDE_KINDS } from './workbenchEdit.js';
 import { loadMyLanguage, switchMyLanguage } from './myLanguage.js';
 import { reportPath } from './report.js';
@@ -378,7 +379,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const { op, target, language, value } = msg;
   getSession(sender.tab.url)
     .then((session) => {
-      if (op === 'load') return loadWorkbenchEditor(session, target);
+      if (op === 'load') {
+        forgetTranslationFiles(session.host);
+        return loadWorkbenchEditor(session, target);
+      }
       if (op === 'save') return saveWorkbenchEdit(session, target, language, value);
       if (op === 'reread') return rereadAfterRemove(session, target, language);
       throw new Error(`Unknown Workbench edit: ${op}`);

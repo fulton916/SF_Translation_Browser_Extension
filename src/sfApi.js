@@ -18,7 +18,7 @@ export const API_VERSION = 'v67.0';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 // What was read from an org, by host or "host|…". Every cache made with hostCache is emptied by forgetOrgCaches.
 const hostCaches = [];
-const hostCache = () => {
+export const hostCache = () => {
   const cache = new Map();
   hostCaches.push(cache);
   return cache;
@@ -64,14 +64,15 @@ const retryAt = (e) => (e instanceof SfError && !sessionEnded(e) && e.status !==
 
 /**
  * The one cache of org reads: a promise per key, kept `ttl` ms (5 minutes). A rejection is not kept, so the next lookup
- * tries again; `refusedTtl` keeps one that Salesforce sent (its answer, or trouble) that long.
+ * tries again; `refusedTtl` keeps one that Salesforce sent (its answer, or trouble) that long. `fromEnd`: `ttl` counts
+ * from the answer, not from the call (a slow read).
  * `load(or)`: `.catch(or(x))` gives x in place of a failed read, or of one failed part of it. The result is then kept as
  * usual when the failure was Salesforce's answer (isAnswer), and else only until retryAt.
  */
-function cached(cache, key, refresh, load, { ttl = CACHE_TTL_MS, refusedTtl = 0 } = {}) {
+export function cached(cache, key, refresh, load, { ttl = CACHE_TTL_MS, refusedTtl = 0, fromEnd = false } = {}) {
   const hit = cache.get(key);
   if (!refresh && hit && Date.now() - hit.at < hit.ttl) return hit.promise;
-  const entry = { at: Date.now(), ttl };
+  const entry = { at: Date.now(), ttl: fromEnd ? Infinity : ttl };
   // Only this read: a newer one can have taken its place.
   const drop = () => {
     if (cache.get(key) === entry) cache.delete(key);
@@ -86,6 +87,7 @@ function cached(cache, key, refresh, load, { ttl = CACHE_TTL_MS, refusedTtl = 0 
   };
   entry.promise = load(or);
   cache.set(key, entry);
+  if (fromEnd) entry.promise.then(() => Object.assign(entry, { at: Date.now(), ttl }), () => {});
   entry.promise.catch((e) => {
     if (refusedTtl && (isAnswer(e) || retryAt(e))) Object.assign(entry, { at: Date.now(), ttl: refusedTtl });
     else drop();
@@ -839,6 +841,8 @@ export function parsePipelineMetricTranslations(xml) {
 }
 
 const metricTranslationCache = hostCache();
+/** How long a lookup waits for a retrieve (an org with its own namespace, translationRead.js): its other results count too. */
+export const LOOKUP_WAIT_MS = 15 * 1000;
 
 /**
  * The renamed metric names translated into `language` (Translation Workbench → Pipeline Inspection Metric
@@ -847,7 +851,7 @@ const metricTranslationCache = hostCache();
 export function loadPipelineMetricTranslations(session, language, { refresh = false } = {}) {
   if (!/^[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?$/.test(language || '')) return Promise.resolve(null);
   return cached(metricTranslationCache, `${session.host}|${language}`, refresh, () =>
-    readMetadataXml(session, 'Translations', [language], { items: { PipelineInspMetricConfig: ['*'] } }).then(async (xml) => {
+    readMetadataXml(session, 'Translations', [language], { items: { PipelineInspMetricConfig: ['*'] }, maxWaitMs: LOOKUP_WAIT_MS }).then(async (xml) => {
       // The metrics' rows name them without the org's own namespace (loadPipelineMetrics).
       const list = parsePipelineMetricTranslations(xml);
       const own = list.some((t) => t.name.includes('__')) ? await loadOwnNamespace(session) : null;

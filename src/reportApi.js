@@ -4,7 +4,7 @@
 // Org reads for the missing-translations report (issue #14). Read-only: only queries, readMetadata, listMetadata
 // and retrieve, never a create, update or delete.
 
-import { API_VERSION, askMetadataAgain, knownNamespace, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, readPathStepTranslations, SfError, xmlBlocks, xmlValue } from './sfApi.js';
+import { API_VERSION, askMetadataAgain, queryAll, soapCall, sfFetch, sessionEnded, loadOrgData, loadOwnNamespace, loadTimelines, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadVerificationFields, loadExplanationTemplates, loadLookupFilters, readPathStepTranslations, SfError, xmlBlocks, xmlValue } from './sfApi.js';
 import { retrievePartFiles, retrieveParts } from './metadataRetrieve.js';
 import { loadRecordAlerts, loadRecordAlertFields, ownRecordAlertNames } from './recordAlerts.js';
 import { loadDataConnectors, loadDataConnectorFiles, ownConnectorNames, withDataConnectorTranslations } from './dataConnectors.js';
@@ -54,7 +54,7 @@ import {
 import { flowItems, flowsToCheck, parseFlowTranslations, parseFlowVersion } from './reportFlows.js';
 import { loadReportChat } from './chatApi.js';
 import { plainReadError } from './readErrors.js';
-import { ownColumn, ownRows, ownWhere, plainName, qualify } from './ownNamespace.js';
+import { inNamespace, ownColumn, ownRows, ownWhere, plainName, qualify } from './ownNamespace.js';
 import { readMetadataXml } from './translationRead.js';
 
 /**
@@ -100,16 +100,11 @@ export async function readMetadata(session, type, fullNames, onProgress, { batch
   const failed = [];
   let next = 0;
   let done = 0;
-  // Not read: the report says so (loadMissingTranslations), and reads as in an org without one.
-  const own = await knownNamespace(session).catch((e) => {
-    if (sessionEnded(e) || session.signal?.aborted) throw e;
-    return null;
-  });
   const worker = async () => {
     while (next < chunks.length) {
       const chunk = chunks[next++];
       try {
-        Object.assign(out, metadataRecords(await readMetadataXml(session, type, chunk, { own })));
+        Object.assign(out, metadataRecords(await readMetadataXml(session, type, chunk)));
       } catch (e) {
         if (sessionEnded(e) || session.signal?.aborted) throw e;
         failed.push({ names: chunk, error: e });
@@ -565,18 +560,35 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
   const plain = (names) => names.map((n) => plainName(n, own));
   const types = { CustomTab: plain(webTabs.filter((t) => API_NAME.test(t))), CustomApplication: plain(ownApps), CustomPageWebLink: plain(homeLinks), PipelineInspMetricConfig: metrics.map((m) => m.DeveloperName), QuickAction: plain([...globalActions.keys()]), ReportType: plain(ownReportTypes), Prompt: plain(ownPrompts.map((p) => p.DeveloperName)), Flow: plain(flowNames), Translations: trNames };
   let refused = null;
+  const lost = []; // the packages that failed twice, in an org with a namespace: [{ error, types }]
   const files = await retrievePartFiles(session, retrieveParts(types, codes), {
     pollMs,
     onProgress: (d, n) => n > 1 && part('files', `${label} translations ${d} of ${n}`),
-    onFailed: (e) => notes.push(`A part of the retrieve of ${label} translations failed, its texts read on their own: ${e?.message || e}`),
+    keepLanguages: !!own,
+    onFailed: (e, failedTypes) => {
+      if (own) lost.push({ error: e, types: failedTypes });
+      else notes.push(`A part of the retrieve of ${label} translations failed, its texts read on their own: ${e?.message || e}`);
+    },
   }).catch((e) => {
     if (e?.status === 401 || session.signal?.aborted) throw e;
     refused = e;
     notes.push(`Retrieve of ${label} translations failed${own ? '' : ', each language read on its own'}: ${e?.message || e}`);
     return new Map();
   });
+  // What a failed package asked for is not checked: its items are named, and the other packages' items keep their rows.
+  const lostFlows = new Set();
+  for (const { error, types: { Flow: flows, Translations, ...others } } of lost) {
+    for (const f of flows || []) lostFlows.add(f);
+    if (flows) warnings.push(`Flow text of ${flows.map((f) => inNamespace(f, own)).join(', ')} not checked: ${plainReadError(error)}`);
+    if (!Object.values(others).some((n) => n.length)) continue;
+    warnings.push(`${what.filter((w) => w !== 'flow text').join(', ').replace(/, ([^,]*)$/, ' and $1').replace(/^./, (c) => c.toUpperCase())} not checked: ${plainReadError(error)}`);
+    for (const list of [webTabs, ownApps, homeLinks, metrics, ownReportTypes, ownPrompts]) list.length = 0;
+    globalActions.clear();
+  }
+  const flowsRead = activeFlows.filter((d) => !lostFlows.has(plainName(d.ApiName, own)));
   const xml = Object.fromEntries(trNames.filter((c) => files.has(`translations/${c}.translation`)).map((c) => [c, files.get(`translations/${c}.translation`)]));
-  const left = trNames.filter((c) => !(c in xml));
+  // The org default file holds the master texts of the package with the tabs and apps only.
+  const left = trNames.filter((c) => !(c in xml) && (c !== orgDefault || !lost.length || webTabs.length || ownApps.length || homeLinks.length));
   if (left.length) {
     const inLanguages = partly((n) => `${trWhat} in ${n}`);
     const onUnread = (failed) => {
@@ -607,7 +619,7 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
   };
   // A flow Salesforce could not put in the zip has no entry in the retrieved Translations files: say so.
   // With no language file read, the warnings above already name every language.
-  const absent = files.size && codes.some((c) => xml[c] != null) ? flowNames.filter((f) => !files.has(`flows/${plainName(f, own)}.flow`) && !Object.values(xml).some((x) => [f, plainName(f, own)].some((n) => x.includes(`<fullName>${n}</fullName>`)))) : [];
+  const absent = files.size && codes.some((c) => xml[c] != null) ? flowNames.filter((f) => !lostFlows.has(plainName(f, own)) && !files.has(`flows/${plainName(f, own)}.flow`) && !Object.values(xml).some((x) => [f, plainName(f, own)].some((n) => x.includes(`<fullName>${n}</fullName>`)))) : [];
   if (absent.length) warnings.push(`Flow text of ${absent.join(', ')} not checked: Salesforce left ${absent.length > 1 ? 'them' : 'it'} out of the files it sent.`);
   const tabs = [];
   const appRows = [];
@@ -651,7 +663,7 @@ async function flowAndTabStage({ session, org, own, codes, orgDefault, soft, par
   const promptsAbsent = promptFiles.length ? ownPrompts.map((p) => p.DeveloperName).filter((n) => promptFiles.some((names) => !names.has(n))) : [];
   if (promptsAbsent.length) warnings.push(`In-App Guidance prompts ${promptsAbsent.join(', ')} not checked: Salesforce left ${promptsAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
   if (typesAbsent.length) warnings.push(`Report types ${typesAbsent.join(', ')} not checked: Salesforce left ${typesAbsent.length > 1 ? 'them' : 'it'} out of the translation files it sent.`);
-  const flows = activeFlows.length ? await flowTextItems(session, { codes, translations: xml, definitions: activeFlows, files, part, soft, partly, warnings, own }) : [];
+  const flows = flowsRead.length ? await flowTextItems(session, { codes, translations: xml, definitions: flowsRead, files, part, soft, partly, warnings, own }) : [];
   part('files', '');
   return { tabs, apps: appRows, homeLinks: homeLinkRows, metrics: metricRows, globalActions: globalActionRows, reportTypes: reportTypeRows, prompts: promptRows, flows };
 }

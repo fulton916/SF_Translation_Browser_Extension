@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { ITEM_TYPE, isOwnItem } from '../src/report.js';
 import { buildGotoUrl, locate, namespaceOf, SOURCE } from '../src/locator.js';
 import { inNamespace, isPackaged, ownRows, ownWhere, plainName, qualify, qualifyFullName, translationReadName, translationSaveName, withOwnNames, withPlainNames } from '../src/ownNamespace.js';
-import { readMetadataXml, translationItems } from '../src/translationRead.js';
+import { forgetTranslationFiles, readMetadataXml, translationItems } from '../src/translationRead.js';
 import { saveImport, STATUS } from '../src/reportImport.js';
 import { loadMissingTranslations, objectsToCheck, ownReportTypes, reportObjects, withOwnNamespace } from '../src/reportApi.js';
 import { SAVE_KIND, saveTarget } from '../src/reportSave.js';
@@ -126,7 +126,7 @@ const listed = (type) => (LISTED[type] || []).map(([n, ns, state = 'unmanaged'])
 
 let count = 0;
 /** Points fetch at the fake org; `retrieve` false: every retrieve fails. Returns { session, urls, bodies }. */
-function fakeOrg({ namespace = 'acme', retrieve = true, unread = false } = {}) {
+function fakeOrg({ namespace = 'acme', retrieve = true, unread = false, noFrench = false } = {}) {
   const urls = [];
   const bodies = [];
   const json = (records) => ({ ok: true, json: async () => ({ done: true, records }) });
@@ -142,6 +142,7 @@ function fakeOrg({ namespace = 'acme', retrieve = true, unread = false } = {}) {
         const root = (tag, inner) => `<?xml version="1.0" encoding="UTF-8"?>\n<${tag} xmlns="http://soap.sforce.com/2006/04/metadata">${inner}</${tag}>`;
         const translations = root('Translations', translationsFile('', 'Aide'));
         const files = { 'translations/en_US.translation': translations, 'translations/fr.translation': translations, 'flows/Intake.flow': root('Flow', FLOW), 'reportTypes/Paints.reportType': root('ReportType', '<label>Paints</label><description>All paints</description>') };
+        if (noFrench) delete files['translations/fr.translation'];
         return soap(`<result><done>true</done><status>Succeeded</status><zipFile>${storedZip(files).toString('base64')}</zipFile></result>`);
       }
       if (/<s:upsertMetadata>/.test(body)) return soap([...body.matchAll(/<s:metadata [^>]*><s:fullName>([^<]+)</g)].map((m) => (/^acme__.*__c-|-acme__/.test(m[1]) ? `<result><errors><message>no CustomField named c.x found</message><statusCode>INVALID_CROSS_REFERENCE_KEY</statusCode></errors><fullName>${m[1]}</fullName><success>false</success></result>` : `<result><fullName>${m[1]}</fullName><success>true</success></result>`)).join(''));
@@ -360,7 +361,42 @@ test('#194: a tab and a standard value are read with their translations; a tab f
   const { session, bodies } = fakeOrg();
   assert.deepEqual(await loadWorkbenchTranslations(session, { kind: 'standardValueSetValue', valueSet: 'LeadSource', value: 'Web' }, ['fr']), { fr: 'Toile' });
   assert.deepEqual(await loadWorkbenchTranslations(session, { kind: 'customTab', name: 'acme__Help' }, ['fr']), { fr: 'Aide' });
-  assert.match(bodies.find((b) => /<s:retrieve>/.test(b)), /<s:types><s:members>Help<\/s:members><s:name>CustomTab<\/s:name><\/s:types><s:types><s:members>fr<\/s:members><s:name>Translations<\/s:name>/);
+  assert.match(bodies.find((b) => /<s:retrieve>/.test(b)), /<s:types><s:members>Help<\/s:members><s:name>CustomTab<\/s:name><\/s:types><s:types><s:members>\*<\/s:members><s:name>Translations<\/s:name>/);
+});
+
+const TAB = { kind: 'customTab', name: 'acme__Help' };
+const retrieves = (bodies) => bodies.filter((b) => /<s:retrieve>/.test(b)).length;
+
+test('#194: a retrieve is used again for a few seconds, but never after a save or for a new load', async () => {
+  const { session, bodies } = fakeOrg();
+  await Promise.all([loadWorkbenchTranslations(session, TAB, ['fr']), loadWorkbenchTranslations(session, TAB, ['fr'])]);
+  assert.equal(retrieves(bodies), 1);
+  assert.deepEqual(await saveWorkbenchTranslation(session, TAB, 'fr', 'Aide'), { language: 'fr', saved: 'Aide', readBack: true });
+  assert.equal(retrieves(bodies), 2, 'the read-back asks Salesforce');
+  await loadWorkbenchTranslations(session, TAB, ['fr']);
+  assert.equal(retrieves(bodies), 2);
+  forgetTranslationFiles(session.host);
+  await loadWorkbenchTranslations(session, TAB, ['fr']);
+  assert.equal(retrieves(bodies), 3);
+});
+
+test('#194: a language the retrieve left out, or a namespace that was not read, is an error and not "no translation"', async () => {
+  await assert.rejects(loadWorkbenchTranslations(fakeOrg({ noFrench: true }).session, TAB, ['fr']), /left the translations in fr out/);
+  const { session, bodies } = fakeOrg({ unread: true });
+  await assert.rejects(readMetadataXml(session, 'StandardValueSetTranslation', ['LeadSource-fr']), (e) => e.status === 503);
+  assert.equal(bodies.length, 0);
+});
+
+test('#194 lookup: does not wait past 15 seconds for the flows, and says so', async (t) => {
+  const { session } = fakeOrg();
+  await loadOwnNamespace(session);
+  const answer = globalThis.fetch;
+  globalThis.fetch = (u, init) => (/<s:retrieve>/.test(String(init?.body)) ? new Promise(() => {}) : answer(u, init));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const read = loadFlowTranslations(session, 'fr');
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(await read, { map: null, warning: 'Flow translations not searched: Salesforce is still preparing them. Look up the text again in a minute.' });
 });
 
 test('#194 lookups: section, field set and flow translations come from the files that have them', async () => {
@@ -528,6 +564,49 @@ test('#194 report: a translated own item is not missing; one whose translations 
   assert.ok(!without.items.some((i) => [ITEM_TYPE.TAB, ITEM_TYPE.APP, ITEM_TYPE.FLOW, ITEM_TYPE.PROMPT].includes(i.type)));
   assert.ok(without.items.some((i) => i.type === ITEM_TYPE.FIELD_LABEL && i.translation === 'Contrat de service'));
   assert.ok(!refused.bodies.some((b) => /<s:readMetadata><s:type>Translations</.test(b)));
+});
+
+test('#194 report: a flow retrieve that failed leaves out its own flows only, with the reason', async () => {
+  const flows = ROWS.find(([re]) => re.test('FROM FlowDefinitionView '))[1];
+  const more = Array.from({ length: 11 }, (_, i) => own({ ApiName: `Step${i}`, DurableId: `3000000000001${i + 10}AAA`, Label: `Step${i}`, ActiveVersionId: `3010000000001${i + 10}AAA`, LatestVersionId: `3010000000001${i + 10}AAA`, ProcessType: 'Flow', VersionNumber: 1 }));
+  flows.push(...more);
+  try {
+    const { session } = fakeOrg();
+    const answer = globalThis.fetch;
+    const lostOnes = [];
+    globalThis.fetch = (u, init) => {
+      const body = String(init?.body ?? '');
+      if (!/<s:retrieve>/.test(body) || !body.includes('<s:members>Step0</s:members>')) return answer(u, init);
+      lostOnes.push([...body.matchAll(/<s:members>(Step\d+)</g)].map((m) => `acme__${m[1]}`));
+      return Promise.resolve({ ok: false, status: 500, text: async () => '<faultstring>busy</faultstring>' });
+    };
+    const report = await loadMissingTranslations(session, { pollMs: 1 });
+    const lost = lostOnes[0];
+    assert.ok(lost.length && lost.length < more.length && !lost.includes('acme__Intake'), String(lost));
+    const said = report.warnings.filter((w) => w.startsWith('Flow text of acme__Step0'));
+    assert.equal(said.length, 1, report.warnings.join('\n'));
+    assert.ok(lost.every((f) => said[0].includes(f)) && /busy/.test(said[0]), said[0]);
+    assert.ok(!report.warnings.some((w) => /left the language/i.test(w)), report.warnings.join('\n'));
+    assert.ok(report.items.some((i) => i.type === ITEM_TYPE.TAB && i.translation === 'Aide'), 'the tabs came');
+    const flowRows = report.items.filter((i) => i.type === ITEM_TYPE.FLOW).map((i) => i.name);
+    assert.ok(flowRows.some((n) => n.includes('Intake')), String(flowRows));
+    assert.ok(!flowRows.some((n) => lost.some((f) => n.includes(f))), String(flowRows));
+  } finally {
+    flows.splice(-more.length);
+  }
+});
+
+test('#194 import: after a group is refused, each row is read with its own item only', async () => {
+  const { session } = fakeOrg();
+  const row = (n, name) => ({ row: n, status: STATUS.NEW, translation: 'Aide', item: { translated: false }, target: { kind: SAVE_KIND.WORKBENCH, language: 'fr', target: { kind: 'customTab', name } } });
+  const reads = [];
+  await saveImport([row(2, 'acme__Help'), row(3, 'acme__Shop')], {
+    namespace: 'acme',
+    read: async (type, list, targets) => (reads.push(targets.map((t) => t.name)), `<records><fullName>fr</fullName>${['acme__Help', 'acme__Shop'].map((n) => `<customTabs><label><!-- x --></label><name>${n}</name></customTabs>`).join('')}</records>`),
+    soap: async () => '<result><errors><message>no</message><statusCode>X</statusCode></errors><fullName>fr</fullName><success>false</success></result>',
+    saveWorkbench: async () => ({ readBack: true, saved: 'Aide' }),
+  });
+  assert.deepEqual(reads, [['acme__Help', 'acme__Shop'], ['acme__Help'], ['acme__Shop']]);
 });
 
 test('#116 report: in an org without a namespace the queries and the rows stay as they were', async () => {
