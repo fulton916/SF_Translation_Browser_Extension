@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../src/pointerTarget.js';
 
-const { composedAncestors, deepElementAt, innermostAt, shortcutPath, insideId, visibleText } = globalThis.sftlPointer;
+const { composedAncestors, deepElementAt, innermostAt, shortcutPath, fieldHighlight, insideId, visibleText } = globalThis.sftlPointer;
 
 const el = (props = {}) => ({ nodeType: 1, parentNode: null, ...props });
 const child = (parent, props = {}) => el({ parentNode: parent, ...props });
@@ -78,6 +78,14 @@ test('shortcutPath prefers the selected text element when the pointer is elsewhe
   // Blank selection is ignored.
   const blank = { ...selection, toString: () => '   ' };
   assert.equal(shortcutPath({ pointerPath: [pointed], selection: blank })[0].id, 'pointed');
+});
+
+test('fieldHighlight: the highlighted part of a text field, its value when the type does not tell', () => {
+  const field = el({ tagName: 'INPUT', value: 'Large size', selectionStart: 0, selectionEnd: 5 });
+  assert.equal(fieldHighlight(field), 'Large');
+  assert.equal(fieldHighlight(el({ tagName: 'INPUT', value: 'a@b.example', selectionStart: null })), 'a@b.example');
+  assert.equal(fieldHighlight(el({ tagName: 'BUTTON', value: 'Large' })), '');
+  assert.equal(fieldHighlight(null), '');
 });
 
 test('visibleText drops screen-reader-only labels', () => {

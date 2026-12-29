@@ -155,6 +155,110 @@ test('Alt+Shift+T looks up the element under the pointer, but not the panel itse
   page.close();
 });
 
+// The shortcut by keyboard (#207). Chrome sends a first mousemove when a page loads under a resting pointer.
+const KEYS = `${FIELD}<button id="save">Save</button><a id="link" href="#x">All Widgets</a><a id="skip" class="slds-assistive-text" href="#y">Skip to Main Content</a>
+  <div data-target-selection-name="sfdc:RecordField.Widget__c.Size__c"><label class="slds-form-element__label" for="size">Size</label>
+    <div class="slds-form-element__control"><input id="size" value="Large"></div></div>
+  <div class="slds-form-element__control"><button id="stage" role="combobox" aria-label="Stage">Closed</button></div>
+  <span id="by">Owner</span><div id="rich" role="textbox" tabindex="0" aria-labelledby="by">Some notes</div>
+  <table><tr><td>Other <input id="classic" type="submit" value="Go"></td></tr></table>`;
+const keys = async () => {
+  const page = await openPage({ url: RECORD, html: KEYS });
+  const { window } = page;
+  const key = (init) => (window.document.activeElement || window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, composed: true, ...init }));
+  return Object.assign(page, {
+    move: (id, x) => $(page, id).dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, composed: true, screenX: x, screenY: 5 })),
+    point: (id, type) => $(page, id).dispatchEvent(new window.MouseEvent(type, { bubbles: true, composed: true })),
+    tab: (id) => (key({ key: 'Tab' }), $(page, id).focus()),
+    look() {
+      key({ code: 'KeyT', altKey: true, shiftKey: true });
+      return page.receive({ type: 'sftl:getTarget' });
+    },
+  });
+};
+
+test('Alt+Shift+T with the pointer never moved: the focused button, link or field', async () => {
+  const page = await keys();
+  const texts = { save: 'Save', link: 'All Widgets', skip: 'Skip to Main Content', size: 'Size', stage: 'Stage', rich: 'Owner', classic: 'Go', help: 'The color of the finished widget.' };
+  for (const [id, text] of Object.entries(texts)) {
+    page.tab(id);
+    assert.equal(page.look().text, text, id);
+  }
+  page.tab('size');
+  const { hints } = page.look();
+  assert.deepEqual([hints.fieldPart, hints.selectionNames], ['label', ['sfdc:RecordField.Widget__c.Size__c']]);
+  page.tab('stage');
+  assert.equal(page.look().hints.fieldPart, 'label');
+  page.close();
+});
+
+test('Alt+Shift+T: the focus and the pointer, whichever the user moved last', async () => {
+  const page = await keys();
+  page.move('label', 10); // the page loaded under the pointer
+  page.tab('save');
+  assert.equal(page.look().text, 'Save');
+  page.move('value', 10); // the page scrolled under it
+  assert.equal(page.look().text, 'Save');
+  page.move('label', 11);
+  assert.equal(page.look().text, 'Paint Color', 'moved after the focus');
+  page.tab('link');
+  assert.equal(page.look().text, 'All Widgets', 'focus moved after the pointer');
+  page.move('label', 12);
+  page.tab('save');
+  page.tab('link');
+  assert.equal(page.look().text, 'All Widgets', 'away and back to the same link');
+  page.move('label', 13);
+  page.point('label', 'pointerdown');
+  $(page, 'save').focus(); // what a click on a text in a focusable box does
+  page.point('label', 'pointerup');
+  assert.equal(page.look().text, 'Paint Color', 'a click is the pointer');
+  page.close();
+});
+
+test('Alt+Shift+T: the highlight Tab puts on a field is left out, one the user made is not', async () => {
+  const page = await keys();
+  // jsdom's Selection does not hold a field's highlight, as Chrome's does.
+  let highlight = '';
+  const real = page.window.getSelection.bind(page.window);
+  page.window.getSelection = () => (highlight ? { rangeCount: 1, getRangeAt: () => ({ commonAncestorContainer: $(page, 'size').parentNode }), toString: () => highlight } : real());
+  const size = $(page, 'size');
+  const keyup = () => page.document.activeElement.dispatchEvent(new page.window.KeyboardEvent('keyup', { key: 'Tab', bubbles: true, composed: true }));
+  const sent = () => page.sentOf('sftl:shortcut').at(-1).selectionText;
+  page.tab('size');
+  size.select();
+  highlight = 'Large';
+  keyup();
+  assert.deepEqual([page.look().text, sent()], ['Size', '']);
+  page.tab('save');
+  keyup();
+  assert.deepEqual([page.look().text, sent()], ['Save', ''], 'the focus moved on');
+  page.move('label', 10);
+  page.move('label', 11);
+  assert.deepEqual([page.look().text, sent()], ['Paint Color', ''], 'the pointer moved on');
+  size.focus();
+  page.point('size', 'pointerdown');
+  page.look();
+  assert.equal(sent(), 'Large', 'highlighted by the user');
+  page.close();
+});
+
+test('Alt+Shift+T in the open panel: again the pointed text after a pointer lookup, nothing after a focus lookup', async () => {
+  const page = await keys();
+  page.move('label', 10);
+  page.move('label', 11);
+  page.look();
+  page.showPanel({ state: 'loading', text: 'Paint Color', focus: true });
+  page.look();
+  assert.equal(page.sentOf('sftl:shortcut').length, 2);
+  page.tab('save');
+  page.look();
+  page.showPanel({ state: 'loading', text: 'Save', focus: true });
+  page.panel().querySelector('.panel').focus();
+  page.look();
+  assert.equal(page.sentOf('sftl:shortcut').length, 3);
+  page.close();
+});
+
 test('the scripts loaded again into a page that has them: one shortcut message, and the right-click is kept', async () => {
   const page = await openPage({ url: RECORD, html: FIELD });
   const { window } = page;

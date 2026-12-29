@@ -66,6 +66,39 @@ globalThis.sftlPointer = (() => {
     return path;
   }
 
+  const FIELD_ROLE = /^(textbox|searchbox|combobox|listbox|checkbox|radio|switch|spinbutton|slider)$/;
+  const BUTTON_TYPE = /^(button|submit|reset|image)$/i;
+
+  /** True for a field to fill in or choose from, not for a button (Lightning's picklists are button[role=combobox]). */
+  function isField(el) {
+    if (el.tagName === 'INPUT') return !BUTTON_TYPE.test(el.type || '');
+    return /^(SELECT|TEXTAREA)$/.test(el.tagName) || FIELD_ROLE.test(el.getAttribute?.('role') || '') || el.isContentEditable === true;
+  }
+
+  /**
+   * What the shortcut describes for the element with the keyboard focus (#207): { path, name }. A field's own text is
+   * what someone typed or chose, so its label is looked up, like pointing at the label. name: the text to use
+   * when the path does not give it (a field with no label on the page: aria-label, title or placeholder), else ''.
+   */
+  function focusTarget(el) {
+    // "Skip to Main Content": screen-reader-only text that shows while it has the focus.
+    const skipLink = /\b(slds-assistive-text|assistiveText)\b/.test(el.getAttribute('class') || '');
+    if (!isField(el)) return { path: composedAncestors(el), name: skipLink ? String(el.innerText || '').trim() : '' };
+    const attr = (a) => (el.getAttribute(a) || '').trim();
+    const root = el.getRootNode();
+    const byId = attr('aria-labelledby').split(/\s+/).filter(Boolean).map((id) => root.getElementById?.(id));
+    const label = [...(el.labels || []), ...byId].find((l) => l && visibleText(l));
+    if (label) return { path: composedAncestors(label), name: '' };
+    return { path: composedAncestors(el), name: attr('aria-label') || attr('title') || attr('placeholder') };
+  }
+
+  /** The highlighted part of a text field's value, '' for another element. Some types (email, number) only tell the value. */
+  function fieldHighlight(el) {
+    if (!/^(INPUT|TEXTAREA)$/.test(el?.tagName || '')) return '';
+    const value = String(el.value || '');
+    return (el.selectionStart == null ? value : value.slice(el.selectionStart, el.selectionEnd)).trim();
+  }
+
   /**
    * True when the path is inside the element with this id (the extension's own panel host): the
    * shortcut over the panel looked up the panel's own text (C-09: "No match found").
@@ -151,5 +184,5 @@ globalThis.sftlPointer = (() => {
     return null;
   }
 
-  return { composedAncestors, deepElementAt, innermostAt, shortcutPath, insideId, visibleText, relatedListApiNear };
+  return { composedAncestors, deepElementAt, innermostAt, shortcutPath, focusTarget, fieldHighlight, insideId, visibleText, relatedListApiNear };
 })();
