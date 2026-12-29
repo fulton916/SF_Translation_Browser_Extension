@@ -782,7 +782,8 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
   // It also says which of a set's other fields are there (issue #141: they decide who sees its values).
   const used = sets.flatMap((s) => s.uses.map((f) => f.split('.')));
   const objectNames = [...new Set(used.map(([object]) => object))];
-  // FieldDefinition leaves out the parts of a name (Salutation): the object's Name field says whether it is there.
+  // FieldDefinition leaves out the parts of a name (Salutation): the object's Name field says whether it is there, and
+  // its label is the one the Workbench tree files the Salutation values under (Contact → Name; test org, Dec 2026).
   const existsAs = (f) => f.replace(/\.Salutation$/, '.Name');
   const fieldNames = [...new Set(used.flatMap(([, field]) => (field === 'Salutation' ? [field, 'Name'] : [field])))];
   const defs = objectNames.length
@@ -793,7 +794,10 @@ async function standardValueSetStage({ session, org, codes, soft, partly, notes,
       })
     : [];
   const treeLabel = new Map((defs || []).map((d) => [`${d.EntityDefinition?.QualifiedApiName}.${d.QualifiedApiName}`, d.Label || d.QualifiedApiName]));
-  const fieldOf = (s) => (treeLabel.has(`${s.object}.${s.field}`) ? [{ label: treeLabel.get(`${s.object}.${s.field}`) }] : []);
+  const fieldOf = (s) => {
+    const label = treeLabel.get(existsAs(`${s.object}.${s.field}`));
+    return label ? [{ label }] : [];
+  };
   const checked = sets.filter((s) => translated.has(s.name) || (s.object && (!defs || fieldOf(s).length)));
   // A set named "<Object><Field>" whose field is not there is another object's (IdeaThemeStatus) or not "<Object><Field>"
   // at all (WorkTypeDefApptType): the log names it, so a set that should be checked can be added to report.js.

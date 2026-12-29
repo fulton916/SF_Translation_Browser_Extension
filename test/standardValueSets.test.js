@@ -153,7 +153,7 @@ test('the report reads the standard value sets of the org\'s objects, names each
     ['LeadStatus: Closed - Converted', 'Lead', null],
     ['LeadStatus: Working - Contacted', 'Lead', 'En cours - Contacté'],
     ['CareItemStatus: Open', null, 'Ouvert'],
-    ['Salutation: Dr.', null, 'Dr'],
+    ['Salutation: Dr.', null, 'Dr'], // no Contact in this org's object list
   ]);
   assert.deepEqual(rows.find((i) => i.valueSet === 'Salutation').usedBy, ['Contact.Salutation'], 'a name part is not in FieldDefinition: the Name field stands for it');
   const closed = rows.find((i) => i.master === 'Closed - Converted');
@@ -161,4 +161,42 @@ test('the report reads the standard value sets of the org\'s objects, names each
   assert.deepEqual(closed.usedBy, ['Lead.Status'], 'only fields the org has');
   assert.equal(rows.find((i) => i.valueSet === 'CareItemStatus').usedBy, undefined);
   assert.deepEqual(out.missing.filter((i) => i.valueSet).map((i) => i.name), ['LeadStatus: Closed - Converted']);
+});
+
+test('untranslated Salutation values are listed, under the Name field of the Workbench tree (issue #218)', async () => {
+  const { loadMissingTranslations } = await import('../src/reportApi.js');
+  const read = [];
+  const run = async (nameField) => {
+    read.length = 0;
+    globalThis.fetch = async (u, init = {}) => {
+      const url = decodeURIComponent(String(u));
+      if (init.method === 'POST') {
+        // No set holds a translation yet.
+        if (/<s:listMetadata>/.test(init.body)) return { ok: true, text: async () => '<listMetadataResponse></listMetadataResponse>' };
+        const names = /StandardValueSetTranslation/.test(init.body) ? [...String(init.body).matchAll(/<s:fullNames>([^<]+)</g)].map((m) => m[1]) : [];
+        read.push(...names);
+        const records = names.filter((n) => n === 'Salutation-fr').map((n) => `<records xsi:type="StandardValueSetTranslation"><fullName>${n}</fullName><valueTranslation><masterLabel>Mr.</masterLabel><translation><!-- Mr. --></translation></valueTranslation></records>`);
+        return { ok: true, text: async () => `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body><readMetadataResponse><result>${records.join('')}</result></readMetadataResponse></soapenv:Body></soapenv:Envelope>` };
+      }
+      if (/\/sobjects$/.test(url)) return { ok: true, json: async () => ({ sobjects: [{ name: 'Contact', label: 'Contact', custom: false }] }) };
+      if (/userinfo/.test(url)) return { ok: true, json: async () => ({ language: 'en_US' }) };
+      let rows = [];
+      if (/FROM Organization/.test(url)) rows = [{ Id: '00D000000000006AAA', LanguageLocaleKey: 'en_US' }];
+      else if (/FROM Translation$/.test(url)) rows = [{ Language: 'fr', IsActive: true }];
+      else if (/FROM FieldDefinition/.test(url)) rows = nameField ? [{ EntityDefinition: { QualifiedApiName: 'Contact' }, QualifiedApiName: 'Name', Label: 'Name' }] : [];
+      return { ok: true, json: async () => ({ records: rows, done: true }) };
+    };
+    return loadMissingTranslations({ host: `svs218${nameField ? 'a' : 'b'}.my.salesforce.com`, sid: 's' });
+  };
+  const out = await run(true);
+  const [row, ...more] = out.missing.filter((i) => i.valueSet);
+  assert.equal(more.length, 0);
+  assert.deepEqual([row.name, row.object, row.translated], ['Salutation: Mr.', 'Contact', false]);
+  assert.equal(row.goto.object, 'Contact');
+  assert.equal(row.goto.parent, 'Name', 'the tree files the values under Name, not Salutation');
+  assert.deepEqual(row.goto.rows, ['Mr.']);
+  assert.ok(!out.notes.some((n) => /field was not found: .*Salutation/.test(n)), out.notes.join(' | '));
+  const none = await run(false);
+  assert.ok(!read.includes('Salutation-fr'), 'no Name field: not checked');
+  assert.ok(none.notes.some((n) => /field was not found: .*Salutation/.test(n)));
 });
