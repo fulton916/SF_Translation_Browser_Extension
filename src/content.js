@@ -1313,7 +1313,7 @@
       .conf.confirmed::before { content: '\\2713  '; }
       .card-confirmed-none { border: 2px solid var(--warn); background: var(--warn-bg); box-shadow: 0 0 0 3px rgba(164,70,26,.15); }
       .conf.confirmed-none { font-size: 12px; font-weight: 700; color: var(--panel); background: #6f6659; padding: 2px 8px; border-radius: 10px; }
-      .steps { margin: 6px 0 4px 18px; padding: 0; } .steps li { margin: 1px 0; }
+      .steps { margin: 6px 0 4px 18px; padding: 0; overflow-wrap: anywhere; } .steps li { margin: 1px 0; }
       .notes { margin: 4px 0 0 16px; padding: 0; color: var(--muted); font-size: 12px; word-break: break-word; }
       .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
       .btn { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 12px;
