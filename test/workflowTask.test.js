@@ -5,6 +5,7 @@
 // SFTL_Widget__c.SFTL_Review_Widget), with made-up names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/noNamespace.js';
 import { parseWorkflowTaskTranslations, workbenchEntry, saveWorkbenchTranslation, workflowTaskComment, READ_FIRST_KINDS } from '../src/sfApi.js';
 import { workbenchTarget, ORG_WIDE_KINDS } from '../src/workbenchEdit.js';
 import { ITEM_TYPE, ITEM_TYPES, parseObjectTranslation, objectItems } from '../src/report.js';
@@ -229,6 +230,9 @@ test('Import CSV: a workflow task subject is saved on its own (it reads its reco
   const soap = [];
   const single = [];
   const api = {
+    read(type, names) {
+      return this.soap('metadata', `<s:readMetadata><s:type>${type}</s:type>${names.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`);
+    },
     async soap(kind, body) {
       soap.push(body.slice(0, 18));
       if (body.startsWith('<s:upsertMetadata>')) return '<result><fullName>Demo_Gadget__c-fr</fullName><success>true</success></result>';

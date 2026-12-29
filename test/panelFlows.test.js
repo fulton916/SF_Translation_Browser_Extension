@@ -6,6 +6,7 @@
 // shapes the dev org returned (Dec 2026), with made-up names.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/noNamespace.js';
 import { locate } from '../src/locator.js';
 import { parseFlow, loadFlowTranslations, withFlowTranslations, clearOrgIndexMemory } from '../src/orgIndex.js';
 import { flowItems, flowTexts, flowVersionFromMetadata, parseFlowTranslations, parseFlowVersion } from '../src/reportFlows.js';

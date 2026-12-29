@@ -717,6 +717,7 @@ Salesforce makes to its own pages: those, and everything about layout, are teste
 | `src/report.js` | Missing translations report: pure logic, no browser code (unit tested) |
 | `src/metadataRetrieve.js` | Report: Metadata API retrieves for the flow text, web tabs and more of every language (many flows are shared out over up to 5 at a time), and reading their zip files (unit tested) |
 | `src/reportApi.js` | Report: reads the org (read-only queries, readMetadata, listMetadata and retrieve) |
+| `src/translationRead.js` | Reads translation files with readMetadata, and the names and the retrieve an org with its own namespace needs |
 | `src/reportCompare.js` | Report: what changed since the last run (pure logic, unit tested) |
 | `src/reportRuns.js` | Report: keeps the runs to compare with, compressed (unit tested) |
 | `src/reportFlows.js` | Report: flow text, from the Translations metadata and each active flow version (pure logic, unit tested) |

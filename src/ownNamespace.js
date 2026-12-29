@@ -7,7 +7,7 @@
 //
 // How Salesforce names an own item there (Developer Edition org with a namespace, Dec 2026):
 // - describe, readMetadata names and what they return: with the prefix (acme__SLA__c, "Account-acme__Account Layout").
-//   readMetadata of the name without it returns nothing.
+//   readMetadata of the name without it returns nothing. Translation files have names of their own (translationRead.js).
 // - SOQL and Tooling rows: NamespacePrefix 'acme' and a name without it (Name, DeveloperName, ApiName).
 // - listMetadata: the name without it, and <namespacePrefix>acme</namespacePrefix>.
 // - retrieve: asked for without it, and the files (their names, and the names in a Translations file) have none.
@@ -69,6 +69,33 @@ export function qualifyFullName(type, fullName, own) {
   if (at < 0) return qualify(fullName, own);
   const parent = fullName.slice(0, at);
   return `${parent.includes('__') ? inNamespace(parent, own) : parent}${fullName[at]}${qualify(fullName.slice(at + 1), own)}`;
+}
+
+/**
+ * The name readMetadata takes for a translation file with the org's translations in it (translationRead.js):
+ * "Account-fr" → "Account-acme__fr", the standard value set file "LeadSource-fr" → "acme__LeadSource-fr".
+ */
+export function translationReadName(type, fullName, own) {
+  if (type === 'StandardValueSetTranslation') return qualify(fullName, own);
+  const at = type === 'CustomObjectTranslation' ? String(fullName).lastIndexOf('-') + 1 : 0;
+  return at ? fullName.slice(0, at) + qualify(fullName.slice(at), own) : fullName;
+}
+
+/**
+ * The name upsertMetadata takes for a translation file: an own object's without the prefix ("Widget__c-fr"). With it,
+ * Salesforce takes the object for one named "c" and refuses the save. The items in the file keep theirs.
+ */
+export const translationSaveName = (type, fullName, own) => (type === 'CustomObjectTranslation' ? plainName(fullName, own) : fullName);
+
+/** The inside of a retrieved Translations file with the org's prefix on each own item's name, as readMetadata names it. */
+export function withOwnNames(xml, own) {
+  let depth = 0; // 1: an item (<customTabs>), 2: its own elements; deeper names are parts of it (a flow's screen)
+  return String(xml).replace(/<!--[\s\S]*?-->|<(\/?)([\w:-]+)[^>]*?(\/?)>([^<]*)/g, (all, close, tag, empty, text) => {
+    if (!tag || empty) return all;
+    depth += close ? -1 : 1;
+    if (close || depth !== 2 || !/^(name|fullName)$/.test(tag) || !text.trim()) return all;
+    return `<${tag}>${inNamespace(text.trim(), own)}`;
+  });
 }
 
 /** Row and parent names to look for on the Workbench page, each own name also without its prefix. */

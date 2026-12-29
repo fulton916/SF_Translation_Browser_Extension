@@ -96,7 +96,7 @@ export async function retrieveFiles(session, types, { pollMs = POLL_MS, maxWaitM
       const files = await unzipText(Uint8Array.from(atob(zip.replace(/\s+/g, '')), (c) => c.charCodeAt(0)));
       return new Map([...files].map(([path, text]) => [path, insideRoot(text, path)]));
     }
-    if (Date.now() - started > maxWaitMs) throw new SfError(408, `The retrieve did not finish in ${Math.round(maxWaitMs / 60000)} minutes.`);
+    if (Date.now() - started > maxWaitMs) throw new SfError(408, `The retrieve did not finish in ${maxWaitMs >= 120_000 ? `${Math.round(maxWaitMs / 60_000)} minutes` : `${Math.round(maxWaitMs / 1000)} seconds`}.`);
   }
 }
 
@@ -122,10 +122,11 @@ export function retrieveParts(types, flowLanguages) {
  * retrieveFiles of several packages at the same time, their files as one Map. A Translations file is in more than one
  * of them, each time with its own package's items: their XML is joined, and one that a package asked for and did not
  * get is left out, as the other packages' items alone would look complete. A package that fails is asked for once
- * more, unless it ran out of time. One that fails again is told to `onFailed(error)` and the other packages' files are
- * kept; throws when every one failed, the session ended or the read was cancelled. `onProgress(done, total)`.
+ * more, unless it ran out of time. One that fails again is told to `onFailed(error, types)` and the other packages' files
+ * are kept (`keepLanguages`: also what they have of the Translations files the failed one asked for); throws when every
+ * one failed, the session ended or the read was cancelled. `onProgress(done, total)`.
  */
-export async function retrievePartFiles(session, parts, { onProgress, onFailed, ...options } = {}) {
+export async function retrievePartFiles(session, parts, { onProgress, onFailed, keepLanguages = false, ...options } = {}) {
   const ended = (e) => e?.status === 401 || session.signal?.aborted;
   const failed = [];
   let done = 0;
@@ -138,17 +139,17 @@ export async function retrievePartFiles(session, parts, { onProgress, onFailed, 
         })
         .catch((e) => {
           if (ended(e)) throw e;
-          failed.push(e);
-          return new Map();
+          failed.push([e, types]);
+          return null;
         });
       onProgress?.(++done, parts.length);
       return files;
     })
   );
-  if (failed.length === parts.length) throw failed[0];
-  for (const e of failed) onFailed?.(e);
+  if (failed.length === parts.length) throw failed[0][0];
+  for (const f of failed) onFailed?.(...f);
   const out = new Map();
-  for (const files of sent) for (const [path, xml] of files) out.set(path, path.startsWith('translations/') && out.has(path) ? out.get(path) + xml : xml);
-  parts.forEach(({ Translations = [] }, i) => Translations.map((l) => `translations/${l}.translation`).forEach((path) => sent[i].has(path) || out.delete(path)));
+  for (const files of sent) for (const [path, xml] of files || []) out.set(path, path.startsWith('translations/') && out.has(path) ? out.get(path) + xml : xml);
+  parts.forEach(({ Translations = [] }, i) => Translations.map((l) => `translations/${l}.translation`).forEach((path) => (sent[i] ? sent[i].has(path) : keepLanguages) || out.delete(path)));
   return out;
 }

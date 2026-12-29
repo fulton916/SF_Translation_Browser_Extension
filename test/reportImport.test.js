@@ -5,6 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/noNamespace.js';
 import { ITEM_TYPE, labelItems, nameCheck, objectItems, parseObjectTranslation, renamedItems, toCsv } from '../src/report.js';
 import { rowKey } from '../src/reportSave.js';
 import { ReportRows, reportTexts } from '../src/reportRows.js';
@@ -291,6 +292,9 @@ function fakeApi({ upsert, read, before, saveWorkbench, saveLabel } = {}) {
   let written = false;
   return {
     calls,
+    read(type, names) {
+      return this.soap('metadata', `<s:readMetadata><s:type>${type}</s:type>${names.map((n) => `<s:fullNames>${n}</s:fullNames>`).join('')}</s:readMetadata>`);
+    },
     async soap(kind, body) {
       calls.push(body.slice(0, 40));
       if (body.startsWith('<s:upsertMetadata>')) {

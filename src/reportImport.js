@@ -12,6 +12,7 @@ import { RENAME_KINDS, readsFirst, WORKBENCH_MESSAGES, workbenchEntry, checkUpse
 import { MESSAGES as LABEL_MESSAGES } from './labelEdit.js';
 import { MID_FORMULA, parseObjectTranslation, shownName, tabName } from './report.js';
 import { htmlToText } from './locator.js';
+import { translationSaveName } from './ownNamespace.js';
 
 export const STATUS = { NEW: 'new', CHANGED: 'changed', SAME: 'same', SKIPPED: 'skipped' };
 
@@ -363,11 +364,11 @@ export function planBatches(saves) {
   return calls;
 }
 
-/** The upsertMetadata body of one call. Entries in schema order (A to Z by element, stable). */
-export function upsertBody(call) {
+/** The upsertMetadata body of one call. Entries in schema order (A to Z by element, stable). `own`: the org's own namespace, or null. */
+export function upsertBody(call, own = null) {
   const records = call.records.map((rec) => {
     const xml = [...rec.entries].sort((a, b) => (topTag(a.xml) < topTag(b.xml) ? -1 : topTag(a.xml) > topTag(b.xml) ? 1 : 0)).map((e) => e.xml).join('');
-    return `<s:metadata xsi:type="s:${call.type}"><s:fullName>${escapeXml(rec.fullName)}</s:fullName>${xml}</s:metadata>`;
+    return `<s:metadata xsi:type="s:${call.type}"><s:fullName>${escapeXml(translationSaveName(call.type, rec.fullName, own))}</s:fullName>${xml}</s:metadata>`;
   });
   return `<s:upsertMetadata>${records.join('')}</s:upsertMetadata>`;
 }
@@ -392,7 +393,8 @@ const isLabelNoAccess = (e) => e?.message === LABEL_MESSAGES.noSavePermission ||
 
 /**
  * Saves the New and Changed rows of an import. `rows`: matchImport's (others are left out).
- * `api`: { soap(kind, body) → XML, saveWorkbench(target, language, value, { check }) → { saved, readBack },
+ * `api`: { namespace (the org's own, or null), read(type, names, targets) → readMetadata XML of the files `targets` are
+ * saved in, soap(kind, body) → XML, saveWorkbench(target, language, value, { check }) → { saved, readBack },
  * saveLabel({ labelId, language, value, check }) → { saved, editor }, forget() (drop the org's cached reads) }.
  * Each text is read just before its write (checkCurrent): a row changed in the org after the run is not written.
  * `stopped()`: true once Cancel is clicked; checked before each call. `onProgress(done, total)`.
@@ -428,8 +430,8 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
     return true;
   };
   const readRecords = async (type, records) => {
-    const names = records.map((rec) => `<s:fullNames>${escapeXml(rec.fullName)}</s:fullNames>`).join('');
-    const xml = await api.soap('metadata', `<s:readMetadata><s:type>${type}</s:type>${names}</s:readMetadata>`);
+    const targets = records.flatMap((rec) => rec.entries.map((e) => byRow.get(e.id).target.target));
+    const xml = await api.read(type, records.map((rec) => rec.fullName), targets);
     return new Map(xmlBlocks(xml, 'records').map((x) => [xmlValue(x, 'fullName'), x]));
   };
   const workbench = todo.filter((r) => r.target.kind === SAVE_KIND.WORKBENCH);
@@ -497,7 +499,9 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
     entries = records.flatMap((rec) => rec.entries);
     let results;
     try {
-      results = upsertResults(await api.soap('metadata', upsertBody({ type: call.type, records })));
+      results = upsertResults(await api.soap('metadata', upsertBody({ type: call.type, records }, api.namespace)));
+      // Salesforce answers with the names it was sent.
+      results = new Map(records.map((rec) => [rec.fullName, translationSaveName(call.type, rec.fullName, api.namespace)]).filter(([, sent]) => results.has(sent)).map(([name, sent]) => [name, results.get(sent)]));
     } catch (e) {
       if (sessionEnded(e)) {
         signedOut = true;
@@ -547,7 +551,7 @@ export async function saveImport(rows, api, { stopped = () => false, onProgress 
           const r = byRow.get(e.id);
           let again;
           try {
-            again = await readRecords(call.type, [rec]);
+            again = await readRecords(call.type, [{ ...rec, entries: [e] }]);
           } catch (e2) {
             if (sessionEnded(e2)) {
               signedOut = true;
