@@ -11,10 +11,12 @@ import { loadMissingTranslations } from '../src/reportApi.js';
 // As Salesforce sends them (dev org, December 2026, user without Modify Metadata).
 const REFUSED = 'INSUFFICIENT_ACCESS: use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions';
 const FAULT = `<soapenv:Fault><faultcode>sf:INSUFFICIENT_ACCESS</faultcode><faultstring>${REFUSED}</faultstring></soapenv:Fault>`;
-const RAW = /INSUFFICIENT_ACCESS|Failed to fetch|not supported|INVALID_TYPE|readMetadata|sObject/;
+const RAW = /INSUFFICIENT_ACCESS|INVALID_FIELD|No such column|SELECT|Failed to fetch|not supported|INVALID_TYPE|readMetadata|sObject/;
 const refused = () => ({ ok: false, status: 500, text: async () => FAULT });
 const rows = (records) => ({ ok: true, status: 200, json: async () => ({ done: true, records }) });
 const hidden = (type) => ({ ok: false, status: 400, text: async () => JSON.stringify([{ message: `sObject type '${type}' is not supported.`, errorCode: 'INVALID_TYPE' }]) });
+// PathAssistant is readable without View Setup, its RecordTypeId is not (issue #214).
+const PATH_COLUMN = "\nSobjectType, SobjectProcessField, RecordTypeId, IsActive FROM PathAssistant\n                                  ^\nERROR at Row:1:Column:74\nNo such column 'RecordTypeId' on entity 'PathAssistant'. If you are attempting to use a custom field, be sure to append the '__c' after the custom field name. Please reference your WSDL or the describe call for the appropriate names.";
 const session = { host: 'refused.my.salesforce.com', sid: 's' };
 
 beforeEach(() => {
@@ -30,6 +32,7 @@ test('plainReadError: each kind of refusal names its permission', () => {
     [type('WebLink'), 'this needs the Customize Application permission.'],
     [type('ValidationRule'), 'this needs the View Setup and Configuration permission.'],
     [new SfError(400, "\nSELECT Id FROM BotVersion LIMIT 1\n               ^\nERROR at Row:1:Column:16\nsObject type 'BotVersion' is not supported.", 'INVALID_TYPE'), READ_MESSAGES.setupOrFeature],
+    [new SfError(400, PATH_COLUMN, 'INVALID_FIELD'), 'this needs the View Setup and Configuration permission.'],
     [type('SomethingNew'), READ_MESSAGES.notInOrg],
     [new SfError(500, 'Unknown type', 'INVALID_TYPE'), READ_MESSAGES.notInOrg],
     [new SfError(403, 'no', 'INSUFFICIENT_ACCESS_OR_READONLY'), READ_MESSAGES.noAccess],
@@ -44,6 +47,8 @@ test('plainReadError: each kind of refusal names its permission', () => {
 test('plainReadError: an error that is not about access keeps its own message', () => {
   assert.equal(plainReadError(new SfError(408, 'Salesforce did not answer within 60 seconds')), 'Salesforce did not answer within 60 seconds');
   assert.equal(plainReadError('text'), 'text');
+  const other = "No such column 'Nope' on entity 'PathAssistant'.";
+  assert.equal(plainReadError(new SfError(400, other, 'INVALID_FIELD')), other, 'a column no permission is known for');
   assert.equal(isMetadataRefusal(new SfError(500, 'INSUFFICIENT_ACCESS: no', 'INSUFFICIENT_ACCESS')), false);
 });
 
@@ -164,6 +169,14 @@ test('panel: org data without View Setup names that permission', async () => {
   globalThis.fetch = async (url) => (/FROM ExternalString/.test(decodeURIComponent(String(url))) ? hidden('ExternalString') : rows([]));
   const org = await loadOrgData({ host: 'nosetup.my.salesforce.com', sid: 's' }, { refresh: true });
   assert.ok(org.warnings.includes('Custom labels not searched: this needs the View Setup and Configuration permission.'), org.warnings.join('\n'));
+});
+
+test('panel: paths without View Setup name that permission, and no query text (#214)', async () => {
+  const refusedColumn = { ok: false, status: 400, text: async () => JSON.stringify([{ message: PATH_COLUMN, errorCode: 'INVALID_FIELD' }]) };
+  globalThis.fetch = async (url) => (/RecordTypeId.* FROM PathAssistant$/.test(decodeURIComponent(String(url)).replace(/\+/g, ' ')) ? refusedColumn : rows([]));
+  const org = await loadOrgData({ host: 'nopaths.my.salesforce.com', sid: 's' }, { refresh: true });
+  assert.equal(org.paths, null);
+  assert.deepEqual(org.warnings.filter((w) => /^Paths/.test(w)), ['Paths not searched: this needs the View Setup and Configuration permission.']);
 });
 
 test('report: no note shows a raw Salesforce error or "Failed to fetch"', async () => {

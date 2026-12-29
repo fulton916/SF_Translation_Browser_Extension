@@ -35,6 +35,9 @@ const VIEW_SETUP_OR_FEATURE = new Set(['BotDefinition', 'BotVersion', 'Conversat
 // Product specification types, identity verification fields and explanation templates are not named above: View Setup
 // does not show them, and the permission that does comes with a feature's license (Health Cloud org, Dec 2026).
 const CUSTOMIZE_OR_FEATURE = new Set(['PipelineInspMetricConfig']);
+// Columns hidden from a user who can read the rest of the object ("No such column 'X' on entity 'Y'", INVALID_FIELD).
+// The paths are not read without theirs: a record type's path would look like the path of every record (issue #214).
+const VIEW_SETUP_COLUMNS = new Set(['PathAssistant.RecordTypeId']);
 
 /**
  * Salesforce refuses this user every Metadata API call: "INSUFFICIENT_ACCESS: use of the Metadata API requires a user
@@ -52,6 +55,8 @@ export function plainReadError(e) {
   if (object && VIEW_SETUP.has(object)) return needs('View Setup and Configuration');
   if (object && VIEW_SETUP_OR_FEATURE.has(object)) return READ_MESSAGES.setupOrFeature;
   if (object && CUSTOMIZE_OR_FEATURE.has(object)) return READ_MESSAGES.customizeOrFeature;
+  const [, column, entity] = /No such column '(\w+)' on entity '(\w+)'/.exec(message) || [];
+  if (VIEW_SETUP_COLUMNS.has(`${entity}.${column}`)) return needs('View Setup and Configuration');
   if (object || code === 'INVALID_TYPE') return READ_MESSAGES.notInOrg;
   if (/^INSUFFICIENT_ACCESS/.test(code) || /^INSUFFICIENT_ACCESS/.test(message)) return READ_MESSAGES.noAccess;
   // Chrome's words for a call that got no answer.
