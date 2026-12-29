@@ -4221,6 +4221,16 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   const results = [];
   const add = (r) => r && results.push(r);
   const areas = detectAreas(hints);
+  // The fields the clicked element names (e.g. sfdc:RecordField.Account.Industry)
+  const confirmedFields = (hints.selectionNames || [])
+    .map(parseSelectionName)
+    .filter((s) => s && s.kind === 'RecordField' && s.object)
+    .map((s) => `${s.object}.${s.name}`);
+  // Highlights panel fields carry no RecordField name: the item's label names the field.
+  if (areas.has('highlightsField') && !confirmedFields.length && hints.fieldPart) {
+    const cf = fieldByShownLabel(describes, record, hints.highlightsLabel || (hints.fieldPart === 'label' ? text : null));
+    if (cf) confirmedFields.push(cf);
+  }
 
   if (needle) {
     // 1. Custom labels (master value, then existing translations)
@@ -4299,6 +4309,16 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
     // 5b. Lookup filter messages of the lookup fields of the objects in play (issue #17)
     addLookupFilterResults(org, needle, add);
 
+    // How exact an address's coordinates are (Contact.MailingGeocodeAccuracy: Address, City, Zip...). Record pages do not
+    // show these values, so address headings only share words with them (issue #226). They count when you point at
+    // the field itself, or for the whole text of a table cell (a row's first cell can be a th in the tbody; a column
+    // header is in the thead) or of a value in a related list tile: those name no field.
+    const onTags = hints.tags || [];
+    const inTile = hints.listHeader === false && hints.fieldPart !== 'label' && !onTags.includes('dt');
+    const inCell = !onTags.includes('thead') && (onTags.includes('td') || onTags.includes('tbody') || inTile);
+    const accuracyValueShown = (d, f, mt) =>
+      !/GeocodeAccuracy$/.test(f.name) || confirmedFields.includes(`${d.name}.${f.name}`) || (inCell && mt === 'exact');
+
     // 6. Context objects: fields, help text, picklists, record types, quick actions
     for (const d of describes) {
       for (const f of d.fields || []) {
@@ -4308,13 +4328,13 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
         if (hm) add(helpTextResult(org, d, f, hm));
         for (const pv of f.picklistValues || []) {
           const pm = matchType(needle, pv.label);
-          if (pm) add(picklistResult(org, d, f, pv, pm));
+          if (pm && accuracyValueShown(d, f, pm)) add(picklistResult(org, d, f, pv, pm));
         }
         // Inactive values (from the field metadata; describe has active values only). Records still show them.
         for (const v of org.valueSets?.[`${d.name}.${f.name}`]?.values || []) {
           if (v.active || (f.picklistValues || []).some((pv) => pv.value === v.value)) continue;
           const pm = matchType(needle, v.label);
-          if (pm) add(picklistResult(org, d, f, { label: v.label, value: v.value, active: false }, pm));
+          if (pm && accuracyValueShown(d, f, pm)) add(picklistResult(org, d, f, { label: v.label, value: v.value, active: false }, pm));
         }
       }
       for (const rt of d.recordTypeInfos || []) {
@@ -4445,16 +4465,7 @@ export function locate({ text, hints = {}, org = {}, describes = [], dataTransla
   }
   if (areas.has('richText')) demoteSameTextLabels(results, 'a Rich Text component shows typed text, not a custom label.');
 
-  // Boost matches confirmed by the clicked element (e.g. sfdc:RecordField.Account.Industry)
-  const confirmedFields = (hints.selectionNames || [])
-    .map(parseSelectionName)
-    .filter((s) => s && s.kind === 'RecordField' && s.object)
-    .map((s) => `${s.object}.${s.name}`);
-  // Highlights panel fields carry no RecordField name: the item's label names the field.
-  if (areas.has('highlightsField') && !confirmedFields.length && hints.fieldPart) {
-    const cf = fieldByShownLabel(describes, record, hints.highlightsLabel || (hints.fieldPart === 'label' ? text : null));
-    if (cf) confirmedFields.push(cf);
-  }
+  // Boost matches confirmed by the clicked element (confirmedFields, above).
   const aboutField = (r, cf) => r.key.endsWith(cf) || r.key.includes(cf + '.');
   for (const r of results) {
     if (r.confidence === 'exact' && confirmedFields.some((cf) => aboutField(r, cf))) r.confidence = 'confirmed';

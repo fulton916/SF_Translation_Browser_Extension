@@ -916,3 +916,62 @@ test('translated validation message at the top of the page: a part is only a gue
   const same = { ...topOrg, validationTranslations: [{ object: 'Invoice__c', name: 'Name_Reserved', errorMessage: 'This invoice name is reserved.' }] };
   assert.equal(topRules('This invoice name is reserved.', same).length, 1);
 });
+
+// ---------- address accuracy picklists (issue #226) ----------
+const accuracyValues = (labels) => ['Address', 'City', 'State', 'Zip'].map((value, i) => ({ label: labels[i], value, active: true }));
+const contactDescribe = (labels, mailing = 'Mailing Address') => ({
+  name: 'Contact',
+  label: 'Contact',
+  custom: false,
+  fields: [
+    { name: 'MailingAddress', label: mailing, custom: false, type: 'address', picklistValues: [] },
+    { name: 'MailingGeocodeAccuracy', label: 'Mailing Geocode Accuracy', custom: false, type: 'picklist', picklistValues: accuracyValues(labels) },
+    { name: 'Place__c', label: 'Place', custom: true, type: 'picklist', picklistValues: [{ label: labels[0], value: 'Address', active: true }] },
+  ],
+  recordTypeInfos: [],
+  quickActions: [],
+});
+const ACCURACY = 'picklist:Contact.MailingGeocodeAccuracy.';
+// Every card: the ones listed and the ones behind "Show similar texts".
+const contactKeys = (text, describe, hints = {}, orgData = {}) => {
+  const { results, more } = locate({ text, org: { ...org, ...orgData }, describes: [describe], hints });
+  return [...results, ...more].map((r) => r.key);
+};
+const english = contactDescribe(['Address', 'City', 'State', 'Zip']);
+
+test('address headings on a New Contact page list no address accuracy value (issue #226)', () => {
+  const pages = [
+    [english, ['Mailing Address', 'Address Information', 'Address', 'Mailing City']],
+    [contactDescribe(['地址', '城市', '省', '邮编'], '邮寄地址'), ['邮寄地址', '地址信息']],
+    [contactDescribe(['住所', '市区郡', '都道府県', '郵便番号'], '住所(郵送先)'), ['住所情報', '住所(郵送先)']],
+  ];
+  const addressField = { selectionNames: ['sfdc:RecordField.Contact.MailingAddress'], fieldPart: 'label' };
+  for (const [describe, texts] of pages) {
+    for (const text of texts) {
+      for (const hints of [{}, addressField]) {
+        assert.deepEqual(contactKeys(text, describe, hints).filter((k) => k.includes('GeocodeAccuracy.')), [], text);
+      }
+    }
+  }
+  // Another picklist's value with the same words is still a similar text.
+  assert.ok(contactKeys('Mailing Address', english).includes('picklist:Contact.Place__c.Address'));
+  // Inactive values, read from the field's value set, are left out too.
+  const valueSets = { 'Contact.MailingGeocodeAccuracy': { values: [{ label: 'Block', value: 'Block', active: false }] } };
+  assert.deepEqual(contactKeys('Block', english, {}, { valueSets }).filter((k) => k.startsWith(ACCURACY)), []);
+});
+
+test('the address accuracy field itself still finds its values (issue #226)', () => {
+  const field = { selectionNames: ['sfdc:RecordField.Contact.MailingGeocodeAccuracy'], fieldPart: 'value' };
+  const { results } = locate({ text: 'Address', org, describes: [english], hints: field });
+  assert.equal(results.find((r) => r.key === `${ACCURACY}Address`)?.confidence, 'confirmed');
+  // A table cell (a list or report column) names no field: its whole text counts, a part of it does not.
+  const cell = { tags: ['span', 'td', 'tr', 'table'] };
+  assert.ok(contactKeys('Zip', english, cell).includes(`${ACCURACY}Zip`));
+  assert.ok(!contactKeys('Mailing Address', english, cell).includes(`${ACCURACY}Address`));
+  // Also a row's first cell (th in the tbody) and a related list tile's value; not a column header or a tile's label.
+  const finds = (hints) => contactKeys('City', english, hints).includes(`${ACCURACY}City`);
+  assert.ok(finds({ tags: ['span', 'th', 'tr', 'tbody', 'table'] }));
+  assert.ok(finds({ tags: ['span', 'dd', 'dl'], listHeader: false }));
+  assert.ok(!finds({ tags: ['span', 'th', 'tr', 'thead', 'table'] }));
+  assert.ok(!finds({ tags: ['span', 'dt', 'dl'], listHeader: false }));
+});
