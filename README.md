@@ -115,7 +115,8 @@ Inspection metric names, which that edition lacks, on a Health Cloud org.
 
 ## Reading the panel
 
-**By keyboard:** Alt+Shift+T puts the focus in the panel. **Tab** moves through it and **Escape** closes it, and the focus
+**By keyboard:** Alt+Shift+T looks up the highlighted text. With nothing highlighted, it looks up the button, link or field that
+has the focus (a field: its label), or the text under the mouse if you moved the mouse after the focus. It puts the focus in the panel. **Tab** moves through it and **Escape** closes it, and the focus
 goes back to where it was. In the editor, a translation you typed but did not save takes a second **Escape**. A screen
 reader hears the search, the result and each save. A right-click leaves the focus on the page.
 
@@ -689,7 +690,7 @@ Salesforce makes to its own pages: those, and everything about layout, are teste
 |---|---|
 | `manifest.json` | Chrome extension setup (permissions, scripts) |
 | `src/background.js` | Right-click menu, Salesforce API calls, opens translation pages, writes the log |
-| `src/pointerTarget.js` | Picks the element the Alt+Shift+T shortcut describes: the highlighted text, else the element under the pointer (unit tested) |
+| `src/pointerTarget.js` | Picks the element the Alt+Shift+T shortcut describes: the highlighted text, else the focused element or the one under the pointer, whichever moved last (unit tested) |
 | `src/pageTexts.js` | Check this page: collects the texts one frame shows and skips record data (unit tested) |
 | `src/pageCheck.js` | Check this page: one list from every frame, lookups a few at a time, cache, row status and order (unit tested) |
 | `src/panelText.js` | Status names, languages and other words the panel and the Check this page tab share (unit tested) |

@@ -7,6 +7,7 @@
 globalThis.sftlTargetCapture = (() => {
   const { ON_SITE, logEvent, focusedDeep, deepFind } = globalThis.sftlPageTools; // src/pageTools.js
   const HINT_ATTRS = ['data-target-selection-name', 'field-name', 'data-field-api-name', 'data-api-name', 'object-api-name', 'data-id'];
+  const PANEL = 'sftl-panel-host';
   let lastTarget = null;
 
   /**
@@ -23,20 +24,61 @@ globalThis.sftlTargetCapture = (() => {
       true
     );
 
-    // Keyboard shortcut Alt+Shift+T: same lookup as the right-click menu, for the element under the mouse
-    // (or the highlighted text). A page listener, not chrome.commands, so automated key presses reach it too.
+    // Keyboard shortcut Alt+Shift+T: same lookup as the right-click menu, for the highlighted text, the
+    // element with the keyboard focus or the one under the mouse, whichever the user moved last (#207). A page listener, not chrome.commands, so automated key presses reach it too.
     // pointermove too: Chrome sends no mousemove over disabled buttons (C-02: calendar "Today").
     let pointerPath = null;
     let pointerXY = null;
+    // The focused element when the pointer was last used: another one now means the focus moved later. Compared, not
+    // heard: a focus move inside one shadow root sends the document no event.
+    let focusAtPointer = null;
+    let screenXY = null;
+    let byFocus = false; // the last lookup was of the focused element
+    let cameFrom = null; // the element the last lookup left the focus on
+    let backFromPanel = false; // the pointer was used while the panel had the focus
+    const startedAt = Date.now();
+    const pointerUsed = () => {
+      const now = focusedDeep();
+      // The focus is in the panel: the element that gets it back when the panel closes is no new choice.
+      backFromPanel = inPanel(now);
+      focusAtPointer = window.top !== window && cameFrom && !document.hasFocus() ? cameFrom : now;
+      byFocus = false;
+    };
     const onPointer = (e) => {
       pointerPath = e.composedPath();
       pointerXY = [e.clientX, e.clientY];
+      // Chrome also sends a move when the page loads or scrolls under a pointer at rest: a first one while the page
+      // loads, and one at the same place on the screen, are not the user's.
+      const moved = screenXY ? screenXY[0] !== e.screenX || screenXY[1] !== e.screenY : Date.now() - startedAt > 2000;
+      screenXY = [e.screenX, e.screenY];
+      if (moved) pointerUsed();
     };
+    // A click moves the focus between its down and its up: the pointer is still what the user moved last.
+    // Tab into a filled field highlights its value, and Chrome keeps that highlight when the focus moves on (seen live):
+    // nobody chose this text, so the shortcut leaves it out. A click or a key that highlights makes it the user's own.
+    let tabHighlight = '';
+    const noteTab = (e) => {
+      if (e.key !== 'Tab') return;
+      const text = String(window.getSelection() || '').trim();
+      if (text && text === globalThis.sftlPointer.fieldHighlight(focusedDeep())) tabHighlight = text;
+    };
+    document.addEventListener('pointerdown', () => (pointerUsed(), (tabHighlight = '')), true);
+    document.addEventListener('pointerup', pointerUsed, true);
+    window.addEventListener('keyup', noteTab, true);
+    const inPanel = (el) => globalThis.sftlPointer.insideId(globalThis.sftlPointer.composedAncestors(el), PANEL);
+
+    /** The element with the keyboard focus, when the focus moved after the pointer; else null. */
+    function focusChosen() {
+      const el = focusedDeep();
+      if (!el || el === document.body || el === document.documentElement || el === focusAtPointer) return null;
+      // The panel takes the focus when it opens: after a lookup by pointer, the pointer still decides.
+      if (inPanel(el) && pointerPath && !byFocus) return null;
+      return el;
+    }
     document.addEventListener('mousemove', onPointer, { capture: true, passive: true });
     document.addEventListener('pointermove', onPointer, { capture: true, passive: true });
     // A frame forgets its focused element when the focus moves to the panel in the top page (seen live: a Setup
     // page's frame). Focusing the frame again, as closing the panel does, puts it back (issue #136). A click forgets it.
-    let cameFrom = null;
     if (window.top !== window) {
       window.addEventListener(
         'focus',
@@ -54,22 +96,47 @@ globalThis.sftlTargetCapture = (() => {
     window.addEventListener(
       'keydown',
       (e) => {
+        // The keyboard moved the focus away: coming back to the same element is a new choice.
+        const now = focusedDeep();
+        if (!inPanel(now)) {
+          if (backFromPanel) focusAtPointer = now;
+          else if (now !== focusAtPointer) focusAtPointer = null;
+          backFromPanel = false;
+          noteTab(e);
+          // In another element these keys leave the field's highlight as it is.
+          const inField = tabHighlight && globalThis.sftlPointer.fieldHighlight(now) === tabHighlight;
+          if ((inField && /^(Arrow|Home$|End$|Page)/.test(e.key)) || ((e.ctrlKey || e.metaKey) && e.code === 'KeyA')) tabHighlight = '';
+        }
         if (!(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyT') || !window.__sftlAlive()) return;
         if (isOff() || (ON_SITE && !e.isTrusted)) return;
         e.preventDefault();
         e.stopPropagation();
-        // Highlighted text: its own element; else the element under the pointer (src/pointerTarget.js).
+        // Highlighted text: its own element; else the focused element or the one under the pointer (src/pointerTarget.js).
         let path = (pointerPath || []).filter((n) => n instanceof Element);
+        let name = '';
+        let selection = window.getSelection();
+        if (tabHighlight && String(selection || '').trim() === tabHighlight) selection = null;
+        const focused = focusChosen();
         try {
-          path = globalThis.sftlPointer?.shortcutPath({ doc: document, selection: window.getSelection(), pointerPath, pointerXY }) || path;
+          if (focused) {
+            const target = globalThis.sftlPointer.focusTarget(focused);
+            // A bot message's box: its text is the message, not its label (describeTarget reads it from the box).
+            const own = globalThis.sftlPointer.composedAncestors(focused);
+            const message = focused.tagName === 'TEXTAREA' && chatHints(own).chat === 'bot' && chatHints(own).chatPart === 'message';
+            // Highlighted text is looked up as itself, not as the field's label.
+            const plain = message || Boolean(String(selection || '').trim());
+            path = globalThis.sftlPointer.shortcutPath({ doc: document, selection, pointerPath: plain ? own : target.path });
+            if (!plain) name = target.name;
+          } else path = globalThis.sftlPointer.shortcutPath({ doc: document, selection, pointerPath, pointerXY });
         } catch (err) {
           logEvent('warn', 'shortcut', 'Could not read the element under the pointer', { error: String(err) });
         }
         // Pointing at this extension's own panel: nothing to look up.
-        if (globalThis.sftlPointer?.insideId(path, 'sftl-panel-host')) return;
-        lastTarget = { path, at: Date.now() };
+        if (globalThis.sftlPointer?.insideId(path, PANEL)) return;
+        lastTarget = { path, name, at: Date.now() };
+        byFocus = Boolean(focused);
         cameFrom = focusedDeep();
-        const selectionText = String(window.getSelection() || '').trim();
+        const selectionText = String(selection || '').trim();
         chrome.runtime.sendMessage({ type: 'sftl:shortcut', selectionText }, () => void chrome.runtime.lastError);
       },
       true
@@ -230,6 +297,11 @@ globalThis.sftlTargetCapture = (() => {
       text = icon.help || icon.label || text;
       hints.helpLabel = icon.label || null;
       hints.fieldPart = null;
+    }
+    // The focused element's own name (focusTarget in src/pointerTarget.js): a field's label, not its value.
+    if (path === lastTarget?.path && lastTarget.name) {
+      text = lastTarget.name;
+      if (hints.fieldPart === 'value') hints.fieldPart = 'label';
     }
     return { text, hints, url: location.href };
   }
@@ -465,6 +537,9 @@ globalThis.sftlTargetCapture = (() => {
   }
 
   function elementText(path) {
+    // A classic page's buttons are input elements: their text is their value.
+    const top = path[0];
+    if (top?.tagName === 'INPUT' && /^(button|submit|reset)$/.test(top.type) && top.value.trim()) return top.value.trim();
     for (const el of path.slice(0, 6)) {
       if (isAssistive(el)) continue;
       const t = visibleText(el);
