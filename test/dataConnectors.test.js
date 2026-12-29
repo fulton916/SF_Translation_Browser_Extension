@@ -5,6 +5,7 @@
 // read live in the dev org (Dec 2026, test connector SFTL_Test_Connector); Ids are made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 import { locate, dataConnectorHits, dataConnectorNeedsFiles, isConnectorSetupPage, SOURCE } from '../src/locator.js';
 import { parseDataConnectorFile, groupDataConnectors, withDataConnectorTranslations, ownConnectorNames, loadDataConnectors, loadDataConnectorFiles } from '../src/dataConnectors.js';
 import { ITEM_TYPE, ITEM_TYPES, dataConnectorItems } from '../src/report.js';
@@ -328,7 +329,7 @@ test('#24: loadDataConnectors reads the four lists and their LocalizedValue rows
   assert.match(urls[4], /WHERE ParentId IN \('2QG000000000001AAA','2QG000000000009AAA','2QL000000000001AAA'/);
   await loadDataConnectors({ host: 'dc.my.salesforce.com', sid: 's' });
   assert.equal(urls.length, 5, 'kept 5 minutes');
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'DataConnector\' is not supported.","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('sObject type \'DataConnector\' is not supported.');
   assert.deepEqual(await loadDataConnectors({ host: 'dc-none.my.salesforce.com', sid: 's' }), { items: [] });
   // Parts read, translations refused: an error, not every text untranslated.
   globalThis.fetch = async (u) => (decodeURIComponent(u).includes('LocalizedValue') ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' } : { ok: true, json: async () => ({ done: true, records: CONNECTORS }) });

@@ -1090,9 +1090,13 @@ async function lookup({ text, hints, urls, refresh = false, batch = false }) {
     }
   }
   // Nothing confirmed: a Data Cloud data connector's text is searched too (issue #24). An org without data connectors
-  // answers with an empty list, kept 5 minutes. Not warned here: on an unrelated page a failed read only means no card.
+  // answers with an empty list, kept 5 minutes. Warned only on the connector setup page: elsewhere a failed read only
+  // means no card.
   if (orgWide && needle) {
-    let dataConnectors = await loadDataConnectors(session, { refresh }).catch(() => null);
+    let dataConnectors = await loadDataConnectors(session, { refresh }).catch((e) => {
+      if (isConnectorSetupPage(urls)) warnings.push(`Data connectors not read: ${plainReadError(e)}`);
+      return null;
+    });
     const hits = dataConnectors?.items.length ? dataConnectorHits(dataConnectors, needleWith(dataConnectors), { contains: isConnectorSetupPage(urls) }) : [];
     // A matched text: which text a translation is, and which languages translate it, are named only in the
     // connector's file (one retrieve of the org's own connectors, kept 5 minutes). A failed retrieve (no Metadata API

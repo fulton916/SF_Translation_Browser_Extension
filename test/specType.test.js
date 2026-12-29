@@ -114,11 +114,11 @@ test('#27: groupSpecTypes and loadSpecTypes; an org without Product Catalog Mana
   assert.equal(urls.length, 2);
   globalThis.fetch = hiddenOrg('sObject type \'ProductSpecificationType\' is not supported.');
   assert.deepEqual(await loadSpecTypes({ host: 'st-none.my.salesforce.com', sid: 's' }), []);
-  // Types read, translations refused: an error, not every name untranslated.
+  // Types read, their translations failed: an error, not every name untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')
-    ? { ok: false, status: 400, text: async () => '[{"message":"sObject type \'ProductSpecificationTypeLocalization\' is not supported.","errorCode":"INVALID_TYPE"}]' }
+    ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' }
     : { ok: true, json: async () => ({ done: true, records: [{ Id: 'S1', DeveloperName: 'A', MasterLabel: 'A' }] }) };
-  await assert.rejects(loadSpecTypes({ host: 'st-nolocal.my.salesforce.com', sid: 's' }));
+  await assert.rejects(loadSpecTypes({ host: 'st-nolocal.my.salesforce.com', sid: 's' }), /boom/);
 });
 
 test('#27: the report lists each type name per language, translated or missing; package types are left out', () => {

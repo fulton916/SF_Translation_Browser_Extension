@@ -133,11 +133,11 @@ test('#26: groupVerificationFields and loadVerificationFields; an org without th
   assert.equal(urls.length, 1);
   globalThis.fetch = hiddenOrg('sObject type \'IdentityVerificationProcFld\' is not supported.');
   assert.deepEqual(await loadVerificationFields({ host: 'iv-none.my.salesforce.com', sid: 's' }), []);
-  // Fields read, translations refused: an error, not every label untranslated.
+  // Fields read, their translations failed: an error, not every label untranslated.
   globalThis.fetch = async (u) => decodeURIComponent(u).includes('Localization')
-    ? { ok: false, status: 400, text: async () => '[{"message":"sObject type \'IdentityVerificationProcFldLocalization\' is not supported.","errorCode":"INVALID_TYPE"}]' }
+    ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' }
     : { ok: true, json: async () => ({ done: true, records: [{ Id: 'F1', MasterLabel: 'A', CustomFieldLabel: 'Ac' }] }) };
-  await assert.rejects(loadVerificationFields({ host: 'iv-nolocal.my.salesforce.com', sid: 's' }));
+  await assert.rejects(loadVerificationFields({ host: 'iv-nolocal.my.salesforce.com', sid: 's' }), /boom/);
 });
 
 test('#26: the report lists each Custom Field Label per language; no label, inactive and package fields are left out', () => {

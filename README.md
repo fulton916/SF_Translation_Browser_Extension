@@ -81,11 +81,11 @@ Log in to Salesforce. Your user needs:
 When a source can't be read, the panel and the report name the permission it needs. Each was tested on a Developer
 Edition org by giving a Minimum Access user one permission at a time (December 2026); Timeline names and Pipeline
 Inspection metric names, which that edition lacks, on a Health Cloud org.
-- Salesforce gives the same answer for a feature the org does not have and one your user can't use. With Modify
-  Metadata, the extension asks which features the org has, and says nothing about one it does not have. Without it, the
-  note says "or this org does not have the feature".
-- Product specification types, identity verification fields and Decision Explainer messages need access that comes with
-  the feature's license, so their note names no permission.
+- Salesforce gives the same answer for a feature the org does not have and one your user can't use. With Modify All
+  Data, the extension asks which features the org has, and says nothing about one it does not have. Without it,
+  Salesforce's list also leaves out what your user can't see, so the note says "or this org does not have it".
+- Product specification types, identity verification fields, Decision Explainer messages, record alerts and data
+  connectors: their note names no permission. For the first three it comes with the feature's license.
 - **Switch my language** needs no extra permission: tested as an admin and as a Minimum Access user. When Salesforce
   refuses the save (for example a validation rule on User), the panel shows the reason and nothing is written.
 - For **Go to translation**, the permissions of the screen it opens. When your user can't use that screen in the

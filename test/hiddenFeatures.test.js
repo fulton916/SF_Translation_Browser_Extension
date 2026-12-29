@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify, or distribute this software without written permission.
 
-// Issue #139: "sObject type 'X' is not supported" means the org has no X, or this user cannot read it.
+// Issues #139 and #213: "sObject type 'X' is not supported" means the org has no X, or this user cannot read it.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   forgetMetadataRefusals, loadExplanationTemplates, loadForecastColumns, loadPipelineMetrics, loadPrompts, loadSpecTypes, loadTimelines, loadVerificationFields,
 } from '../src/sfApi.js';
+import { loadRecordAlerts } from '../src/recordAlerts.js';
+import { loadDataConnectors } from '../src/dataConnectors.js';
 import { READ_MESSAGES, plainReadError } from '../src/readErrors.js';
-import { hiddenOrg, refusal, typeList } from './helpers/hiddenOrg.js';
+import { hiddenOrg, permissions, refusal, typeList } from './helpers/hiddenOrg.js';
 
 const FEATURES = [
   [loadForecastColumns, 'ForecastingColumnDefinition', 'ForecastingType', READ_MESSAGES.setupOrFeature],
@@ -17,9 +19,10 @@ const FEATURES = [
   [loadExplanationTemplates, 'ExplainabilityMsgTemplate', 'ExplainabilityMsgTemplate', READ_MESSAGES.notInOrg],
   [loadPrompts, 'Prompt', 'Prompt', READ_MESSAGES.notInOrg],
   [loadPipelineMetrics, 'PipelineInspMetricConfig', 'PipelineInspMetricConfig', READ_MESSAGES.customizeOrFeature],
+  [loadRecordAlerts, 'RecordAlertCategory', 'RecordAlertCategory', READ_MESSAGES.notInOrg, { categories: [], templates: [] }],
+  [loadDataConnectors, 'DataConnector', 'DataConnector', READ_MESSAGES.notInOrg, { items: [] }],
 ];
 const notSupported = (object) => `sObject type '${object}' is not supported.`;
-const METADATA_REFUSED = 'INSUFFICIENT_ACCESS: use of the Metadata API requires a user with the ModifyAllData or ModifyMetadata permissions';
 
 let calls = [];
 const counted = (org) => (url, init) => (calls.push(decodeURIComponent(url)), org(url, init));
@@ -31,9 +34,9 @@ beforeEach(() => {
 });
 
 test('a feature the org does not have: an empty list, no note', async () => {
-  for (const [load, object] of FEATURES) {
+  for (const [load, object, , , empty = []] of FEATURES) {
     globalThis.fetch = counted(hiddenOrg(notSupported(object), ['CustomObject']));
-    assert.deepEqual(await load(newSession()), [], object);
+    assert.deepEqual(await load(newSession()), empty, object);
   }
 });
 
@@ -51,21 +54,34 @@ test('a feature the org has and this user cannot read: the read fails, kept unti
   }
 });
 
-test('a user who cannot use the Metadata API: not known which, so the read fails', async () => {
+// Health Cloud scratch org, Dec 2026 (issue #213): describeMetadata leaves out the types this user cannot see.
+test('a user without Modify All Data: the list of types is not the org\'s, so the read fails without asking for it', async () => {
   for (const [load, object, , note] of FEATURES) {
-    globalThis.fetch = counted(async (url) =>
-      String(url).includes('/Soap/m/')
-        ? { ok: false, status: 500, text: async () => `<soapenv:Fault><faultcode>sf:INSUFFICIENT_ACCESS</faultcode><faultstring>${METADATA_REFUSED}</faultstring></soapenv:Fault>` }
-        : refusal(notSupported(object))
-    );
+    calls = [];
+    globalThis.fetch = counted(hiddenOrg(notSupported(object), ['CustomObject'], { modifyAll: false }));
     await assert.rejects(load(newSession()), (e) => plainReadError(e) === note, object);
+    assert.ok(!calls.some((u) => u.includes('/Soap/m/')), object);
   }
+});
+
+test('the user\'s permissions: refused, the read fails; not answered, it is tried again', async () => {
+  globalThis.fetch = async () => refusal(notSupported('TimelineObjectDefinition'));
+  await assert.rejects(loadTimelines(newSession()), (e) => plainReadError(e) === READ_MESSAGES.setupOrFeature);
+  const session = newSession();
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('UserPermissionAccess')) throw new TypeError('Failed to fetch');
+    return refusal(notSupported('TimelineObjectDefinition'));
+  };
+  await assert.rejects(loadTimelines(session), (e) => plainReadError(e) === READ_MESSAGES.unreachable);
+  globalThis.fetch = hiddenOrg(notSupported('TimelineObjectDefinition'));
+  assert.deepEqual(await loadTimelines(session), []);
 });
 
 test('the list of types did not answer: the read fails with that, and is tried again', async () => {
   const session = newSession();
   globalThis.fetch = async (url) => {
     if (String(url).includes('/Soap/m/')) throw new TypeError('Failed to fetch');
+    if (String(url).includes('UserPermissionAccess')) return permissions(true);
     return refusal(notSupported('TimelineObjectDefinition'));
   };
   await assert.rejects(loadTimelines(session), (e) => plainReadError(e) === READ_MESSAGES.unreachable);
@@ -97,4 +113,28 @@ test('Translation Workbench off (translations hidden, records read): the records
       ? refusal(notSupported('ForecastingColumnDefinitionLocalization'))
       : { ok: true, json: async () => ({ done: true, records: [{ Id: 'C1', DeveloperName: 'A', MasterLabel: 'A' }] }) };
   assert.deepEqual((await loadForecastColumns(newSession()))[0].translations, []);
+});
+
+// Scratch org with Translation Workbench off, Dec 2026: every *Localization object is hidden from an admin too.
+test('Translation Workbench off: timelines, types, verification fields, templates and record alerts untranslated', async () => {
+  const row = { Id: 'R1', DeveloperName: 'A', MasterLabel: 'A', CustomFieldLabel: 'A', Message: 'A' };
+  globalThis.fetch = async (u) => {
+    const object = /FROM (\w+)/.exec(decodeURIComponent(u))?.[1];
+    return object?.endsWith('Localization') ? refusal(notSupported(object)) : { ok: true, json: async () => ({ done: true, records: [row] }) };
+  };
+  for (const load of [loadTimelines, loadSpecTypes, loadVerificationFields, loadExplanationTemplates]) {
+    const list = await load(newSession());
+    assert.deepEqual(list.map((r) => [r.Id, r.translations]), [['R1', []]], load.name);
+  }
+  const alerts = await loadRecordAlerts(newSession());
+  for (const items of [alerts.categories, alerts.templates]) assert.deepEqual(items.map((r) => [r.Id, r.local]), [['R1', []]]);
+});
+
+test('data connectors: the report\'s read and the lookup\'s are kept apart, a refusal too', async () => {
+  const session = newSession();
+  globalThis.fetch = counted(hiddenOrg(notSupported('DataConnector'), ['DataConnector']));
+  await assert.rejects(loadDataConnectors(session));
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ done: true, records: [] }) });
+  assert.deepEqual(await loadDataConnectors(session, { localized: false }), { items: [] });
+  await assert.rejects(loadDataConnectors(session));
 });

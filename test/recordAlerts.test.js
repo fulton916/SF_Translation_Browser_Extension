@@ -5,6 +5,7 @@
 // in a Health Cloud org (Dec 2026), with made-up names and Ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hiddenOrg } from './helpers/hiddenOrg.js';
 import { locate, recordAlertPage, recordAlertHits, recordAlertLanguagesToRead, SOURCE } from '../src/locator.js';
 import { parseRecordAlertTranslations, groupRecordAlerts, withRecordAlertFields, ownRecordAlertNames, loadRecordAlerts, loadRecordAlertFields } from '../src/recordAlerts.js';
 import { ITEM_TYPE, ITEM_TYPES, recordAlertItems } from '../src/report.js';
@@ -211,7 +212,7 @@ test('#28: loadRecordAlerts reads both lists and their Localization rows; an org
   assert.equal(urls.length, 4);
   await loadRecordAlerts({ host: 'ra.my.salesforce.com', sid: 's' });
   assert.equal(urls.length, 4, 'kept 5 minutes');
-  globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => '[{"message":"sObject type \'RecordAlertCategory\' is not supported.","errorCode":"INVALID_TYPE"}]' });
+  globalThis.fetch = hiddenOrg('sObject type \'RecordAlertCategory\' is not supported.');
   assert.deepEqual(await loadRecordAlerts({ host: 'ra-none.my.salesforce.com', sid: 's' }), { categories: [], templates: [] });
   // Items read, translations refused: an error, not every text untranslated.
   globalThis.fetch = async (u) => (decodeURIComponent(u).includes('Localization') ? { ok: false, status: 500, text: async () => '[{"message":"boom","errorCode":"UNKNOWN"}]' } : { ok: true, json: async () => ({ done: true, records: CATEGORIES }) });
